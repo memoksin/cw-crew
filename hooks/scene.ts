@@ -13,7 +13,7 @@ export type Ev = {
   note?: string                                         // tool: the model's own few-word summary (Bash description)
   ok?: boolean; sub?: string; sid?: string; turns?: number; denied?: number; out?: number
   ctx?: number; mid?: string                            // assistant steps: context size, message id
-  cost?: number; cin?: number; nin?: number; win?: number // result: USD, cached / new input tokens, context window
+  cost?: number; cin?: number; nin?: number; win?: number // result: USD, cached / new input tokens; any event: context window
   add?: number; del?: number; files?: number; rc?: number // diff; accept_end
 }
 export type Meta = {
@@ -80,10 +80,11 @@ export function runState(run: Run, now: number): RunView {
   const trail: Kind[] = [], times: number[] = []
   let arg = '', note = '', thought = '', lastTool: Ev | undefined, lastDenied: Ev | undefined, lastError: Ev | undefined
   let result: Ev | undefined, accept: Ev | undefined, accepted: Ev | undefined, blocked = 0
-  let ctx = 0, add = 0, del = 0, files = 0, pending = 0
+  let ctx = 0, win = 0, add = 0, del = 0, files = 0, pending = 0
   const mids = new Set<string>()
   for (const ev of run.events) {
     if (ev.ctx) ctx = ev.ctx
+    if (ev.win) win = ev.win
     if (ev.mid) mids.add(ev.mid)
     // the model only writes or thinks again once its tool results are back
     if (ev.e === 'think' || ev.e === 'text') pending = 0
@@ -109,7 +110,7 @@ export function runState(run: Run, now: number): RunView {
   const lastAt = run.events[run.events.length - 1]?.t ?? start
   const base = {
     arg, note, trail, times, blocked, lastAt, turns: result?.turns ?? 0, out: result?.out ?? 0,
-    runTurns: result?.turns ?? mids.size, ctx, win: result?.win ?? 0, cost: result?.cost,
+    runTurns: result?.turns ?? mids.size, ctx, win, cost: result?.cost,
     cin: result?.cin ?? 0, nin: result?.nin ?? 0, add, del, files,
     accept: accepted ? { ok: accepted.ok !== false, rc: accepted.rc } : undefined,
     rc: run.rc, sub: result?.sub,
@@ -148,7 +149,7 @@ export function buildWorkers(runs: Run[], now: number): Worker[] {
   const bySid = new Map<string, Worker>()
   const workers: Worker[] = []
   const used: Record<Role, number> = { scout: 0, coder: 0, reviewer: 0 }
-  // A live run learns its model's context window from any finished run of that model.
+  // Reuse a reported window for other runs of the same model.
   const windows = new Map<string, number>()
   for (const run of sorted) for (const ev of run.events) if (ev.win) windows.set(run.meta.model, ev.win)
   for (const run of sorted) {
@@ -471,12 +472,10 @@ export type Hit = { key: string; x: number; y: number; w: number; h: number; lab
 const iconOf = (w: Worker, f: number) =>
   w.state === 'done' ? '✓' : w.state === 'failed' ? '✗' : w.state === 'ask' ? '?'
   : w.state === 'blocked' || w.state === 'error' ? '!' : SPIN[f % SPIN.length] ?? ' '
-// Window by model name, used only when no run has reported a real one (`result.win` wins).
+// Window by model name, used only when no event has reported a real one.
 export const defaultWindow = (model: string): number => {
   const m = model.toLowerCase()
   if (/\[1m\]/.test(m) || /claude-[a-z]+-5-5|fable-5-|^(haiku|sonnet|opus|fable)$/.test(m)) return 1_000_000
-  if (/gpt-6\.1-sol/.test(m)) return 475_000
-  if (/gpt-6-(luna|astra)/.test(m)) return 258_000
   return 200_000
 }
 

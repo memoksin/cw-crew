@@ -129,8 +129,8 @@ def model_rank:
   if test("haiku|luna") then 1
   elif test("claude-sonnet-4-6") then 2
   elif test("claude-opus-4-6") then 3
-  elif test("claude-sonnet-5-5|sol") then 4
-  elif test("claude-opus-5-5|astra") then 5
+  elif test("sonnet|sol") then 4
+  elif test("opus|astra") then 5
   else 0 end;
 
 def norm_task:

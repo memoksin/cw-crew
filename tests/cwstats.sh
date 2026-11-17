@@ -134,6 +134,13 @@ printf '{"role":"coder","model":"claude-sonnet-5-5","session":"","resume":"","ta
 printf '0\n' > "$tsess/$tb2.done"
 check "two runs with empty session, same task, medium then high, are NOT escalated" 'e=$(CW_LOG_DIR="$tsess" bash "$here/bin/cwstats" --days 1 --export); echo "$e" | jq -e "[.tables.by_role_model_effort[].runs] | add == 2" >/dev/null && echo "$e" | jq -e "[.tables.by_role_model_effort[].escalated_pct] | add == 0" >/dev/null'
 
+trank=$t/test-model-rank; mkdir -p "$trank"
+for model in haiku sonnet opus; do
+  case $model in haiku) offset=0 ;; sonnet) offset=1 ;; opus) offset=2 ;; esac
+  printf '{"role":"coder","model":"%s","session":"rank-test","task":"Same task for alias escalation","start":%d,"effort":"medium"}\n' "$model" "$((recent + offset))" > "$trank/20261029-130000-coder-$offset.meta"
+  printf '0\n' > "$trank/20261029-130000-coder-$offset.done"
+done
+check "alias model ranks detect Haiku to Sonnet to Opus escalation" 'e=$(CW_LOG_DIR="$trank" bash "$here/bin/cwstats" --days 1 --export); echo "$e" | jq -e "[.tables.by_role_model_effort[] | select(.model == \"haiku\" or .model == \"sonnet\") | .escalated_pct] == [100,100]" >/dev/null && echo "$e" | jq -e ".tables.by_role_model_effort[] | select(.model == \"opus\") | .escalated_pct == 0" >/dev/null'
 
 echo
 [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

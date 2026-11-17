@@ -31,6 +31,7 @@ chmod +x "$t/bin/claude"
 export PATH="$t/bin:$PATH" FAKE=$t CW_LOG_DIR=$t/logs CW_WT_ROOT=$t/wt CW_JEV=0 CW_CODEX=0
 unset CW_REVIEWER_MODEL CW_SCOUT_MODEL CW_CODER_MODEL CW_TIMEOUT CW_ENTRYPOINT CW_CODEX CW_CODEX_MAX CW_PRIORITY CW_SKIP CW_API_KEY CW_API_KEYCHAIN CW_API_RETRY GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_KEY_1 GIT_CONFIG_KEY_2 GIT_CONFIG_VALUE_0 GIT_CONFIG_VALUE_1 GIT_CONFIG_VALUE_2
 fails=0
+unset CW_CODEX_MODELS_TTL CW_CODEX_LUNA CW_CODEX_SOL CW_CODEX_ASTRA
 ok() { echo "ok   $1"; }
 no() { echo "FAIL $1"; fails=$((fails + 1)); }
 check() { if eval "$2"; then ok "$1"; else no "$1"; fi; }
@@ -58,7 +59,7 @@ check "meta line names the role" 'grep -q "^\[cw reviewer .* rc=0 " "$t/err"'
 check "diff inlined: tracked change" 'grep -q "^+TWO" "$t/prompt" && grep -qF "<diff of=\"uncommitted changes\">" "$t/prompt"'
 check "diff inlined: untracked file" 'grep -q "^+++ b/b.txt" "$t/prompt"'
 check "spec and task inlined" 'grep -q "Spec: keep two lines." "$t/prompt" && grep -q "Check the rename." "$t/prompt"'
-check "default model Sonnet, effort low" 'arg claude-sonnet-5-5 && arg low'
+check "default model Sonnet, effort low" 'arg sonnet && arg low'
 check "read-only tools, dontAsk, no web" 'arg Read,Bash && arg dontAsk && ! grep -qwE "Edit|Write|WebFetch|WebSearch" "$t/args"'
 check "short turn limit" 'arg 20'
 check "live marker gone once the run is done" '[ -d "$CW_LOG_DIR/live" ] && [ -z "$(ls -A "$CW_LOG_DIR/live")" ]'
@@ -97,19 +98,19 @@ check "cwls shows a finished reviewer as done" 'CW_FLEET=$t/fleet "$here/bin/cwl
 
 # Other roles keep their setup.
 "$here/bin/cw" scout <<< "x" >/dev/null 2>&1
-check "scout unchanged: Haiku, low, read-only, 40 turns" 'arg claude-haiku-5-5 && arg low && arg Read,Bash && arg 40 && ! grep -q "<diff" "$t/prompt"'
+check "scout unchanged: Haiku, low, read-only, 40 turns" 'arg haiku && arg low && arg Read,Bash && arg 40 && ! grep -q "<diff" "$t/prompt"'
 "$here/bin/cw" coder <<< "x" >/dev/null 2>&1
-check "coder unchanged: Sonnet, medium, edits" 'arg claude-sonnet-5-5 && arg medium && arg Read,Edit,Write,Bash'
+check "coder unchanged: Sonnet, medium, edits" 'arg sonnet && arg medium && arg Read,Edit,Write,Bash'
 
 # Tiers: Claude tiers pick the model; any other name is rejected.
 "$here/bin/cw" scout -M opus <<< "x" >/dev/null 2>&1
-check "-M opus picks Opus 5.5" 'arg claude-opus-5-5'
+check "-M opus picks the Opus alias" 'arg opus'
 "$here/bin/cw" coder -r sid-1 -e high <<< "x" >/dev/null 2>&1
-check "Claude resume keeps the newest model even with explicit effort" 'arg claude-opus-5-5 && arg high'
+check "Claude resume keeps the newest model even with explicit effort" 'arg opus && arg high'
 "$here/bin/cw" coder -r sid-1 -M sonnet <<< "x" >/dev/null 2>&1
-check "explicit -M wins over the resumed model" 'arg claude-sonnet-5-5'
+check "explicit -M wins over the resumed model" 'arg sonnet'
 FAKE_TURNS=1 "$here/bin/cw" coder -M opus -D "$t" -D "$r" <<< "x" >/dev/null 2>"$t/err"; rc=$?
-check "auto-continue keeps Opus and all -D dirs" '[ $rc = 0 ] && grep -q "auto-continuing sid=sid-1" "$t/err" && arg claude-opus-5-5 && arg --resume && [ "$(grep -c -- --add-dir "$t/args")" = 2 ] && arg "$t" && arg "$r"'
+check "auto-continue keeps Opus and all -D dirs" '[ $rc = 0 ] && grep -q "auto-continuing sid=sid-1" "$t/err" && arg opus && arg --resume && [ "$(grep -c -- --add-dir "$t/args")" = 2 ] && arg "$t" && arg "$r"'
 FAKE_STOP=142 "$here/bin/cw" coder -C "$t" <<< "x" >/dev/null 2>"$t/err"; rc=$?
 check "no result: newest init sid in timeout meta and resume directory" '[ $rc = 142 ] && grep -qE "^\[cw coder .* rc=142 sid=sid-stop [0-9]+s log=.*\.err\]$" "$t/err" && [ "$(cat "$CW_LOG_DIR/dirs/sid-stop")" = "$t" ]'
 "$here/bin/cw" coder -T true <<< "x" >/dev/null 2>&1
@@ -161,6 +162,20 @@ check "no CW_ENTRYPOINT: inherited label is scrubbed" '[ ! -s "$t/ep" ]'
 # Codex tiers: a fake codex records its args and prompt and plays the JSONL of FAKE_CX.
 cat > "$t/bin/codex" <<'C'
 #!/usr/bin/env bash
+if [ "$1 $2" = 'debug models' ]; then
+  echo call >> "$FAKE/catalog-calls"
+  [ "${FAKE_CATALOG:-ok}" != fail ] || exit 1
+  [ "${FAKE_CATALOG:-ok}" != invalid ] || { echo not-json; exit 0; }
+  echo '{"models":[
+    {"slug":"gpt-6-luna","visibility":"list","context_window":272000,"effective_context_window_percent":95},
+    {"slug":"gpt-6.9-sol","visibility":"list","context_window":500000,"effective_context_window_percent":95},
+    {"slug":"gpt-6.10-sol","visibility":"list","context_window":1000001,"effective_context_window_percent":95},
+    {"slug":"gpt-99-sol","visibility":"hide"},
+    {"slug":"gpt-99-sol-preview","visibility":"list"},
+    {"slug":"gpt-6.2-astra","visibility":"list","context_window":1000000,"effective_context_window_percent":95}
+  ]}'
+  exit 0
+fi
 if [ "$1" = app-server ]; then
   read -r _; read -r _; read -r _
   echo '{"id":1,"result":{}}'
@@ -193,18 +208,35 @@ cxdefaults() {
 }
 rm -f "$t/args" "$t/cxargs"
 CW_CODEX=1 CW_CODEX_TTL=0 "$here/bin/cw" coder -M sol <<< "do it" > "$t/out" 2>"$t/err"; rc=$?
-check "-M sol runs Codex, report and meta line" '[ $rc = 0 ] && grep -q "DONE cx" "$t/out" && grep -q "^\[cw coder codex/gpt-6.1-sol .*rc=0 success sid=cx-1 turns=2 new_in=40 cache_r=60 out=7" "$t/err" && [ ! -e "$t/args" ]'
+check "-M sol runs Codex, report and meta line" '[ $rc = 0 ] && grep -q "DONE cx" "$t/out" && grep -q "^\[cw coder codex/gpt-6.10-sol .*rc=0 success sid=cx-1 turns=2 new_in=40 cache_r=60 out=7" "$t/err" && [ ! -e "$t/args" ]'
 check "Codex coder: lean flags, workspace sandbox, task on stdin" 'cx "agents.enabled=false" && cx "--ignore-user-config" && cx "permissions.cw.extends=\":workspace\"" && cx "web_search=\"disabled\"" && grep -q "do it" "$t/cxprompt"'
 check "Codex denies common credentials and workspace secrets without user config" 'cxdefaults'
-check "Codex meta: quota for the pane, session marker" 'jq -e "select(.model==\"codex/gpt-6.1-sol\") | .quota.five == 80 and .quota.week == 97 and .quota.bucket == \"Codex\"" "$(ls -t "$CW_LOG_DIR"/*-coder-*.meta | head -1)" >/dev/null && [ "$(cat "$CW_LOG_DIR/dirs/cx-1.codex")" = gpt-6.1-sol ]'
+check "Codex meta: quota for the pane, session marker" 'jq -e "select(.model==\"codex/gpt-6.10-sol\") | .quota.five == 80 and .quota.week == 97 and .quota.bucket == \"Codex\"" "$(ls -t "$CW_LOG_DIR"/*-coder-*.meta | head -1)" >/dev/null && [ "$(cat "$CW_LOG_DIR/dirs/cx-1.codex")" = gpt-6.10-sol ]'
 check "Codex events reach the pane format" 'grep -q "\"e\":\"tool\",\"tool\":\"Bash\"" "$(ls -t "$CW_LOG_DIR"/*-coder-*.events | head -1)"'
 ev=$(ls -t "$CW_LOG_DIR"/*-coder-*.events | head -1)
 check "Codex events: the command is the note" 'jq -e "select(.e==\"tool\") | .note == \"ls\"" "$ev" >/dev/null'
+check "catalog window is floored and present before the result" 'jq -se ".[0].e == \"init\" and .[0].win == 950000" "$ev" >/dev/null'
+CW_CODEX=1 FAKE_CATALOG=fail "$here/bin/cw" coder -M sol <<< "go" >/dev/null 2>&1
+check "catalog cache is reused by default" 'cx gpt-6.10-sol && [ "$(wc -l < "$t/catalog-calls" | tr -d " ")" = 1 ]'
+CW_CODEX=1 CW_CODEX_MODELS_TTL=0 FAKE_CATALOG=fail "$here/bin/cw" coder -M sol <<< "go" >/dev/null 2>&1
+check "expired catalog failure uses Sol fallback, not stale catalog" 'cx gpt-6.2-sol'
+CW_CODEX=1 CW_CODEX_MODELS_TTL=0 FAKE_CATALOG=invalid "$here/bin/cw" coder -M astra <<< "go" >/dev/null 2>&1
+check "invalid catalog uses Astra fallback" 'cx gpt-6.2-astra'
+CW_CODEX=1 CW_CODEX_MODELS_TTL=0 FAKE_CATALOG=fail "$here/bin/cw" scout -M luna <<< "go" >/dev/null 2>&1
+check "catalog failure uses Luna fallback" 'cx gpt-6-luna'
+CW_CODEX=1 CW_CODEX_MODELS_TTL=0 CW_CODEX_SOL=pinned-sol "$here/bin/cw" coder -M sol <<< "go" >/dev/null 2>&1
+check "model pins override catalog selection" 'cx pinned-sol'
+CW_CODEX=1 CW_CODEX_MODELS_TTL=0 "$here/bin/cw" coder -M sol <<< "go" >/dev/null 2>&1
+check "TTL zero refreshes catalog after failures" 'cx gpt-6.10-sol && [ "$(wc -l < "$t/catalog-calls" | tr -d " ")" = 6 ]'
+jq '.models' "$CW_LOG_DIR/dirs/.codex-models" > "$t/catalog-array"
+cat "$t/catalog-array" > "$CW_LOG_DIR/dirs/.codex-models"
+CW_CODEX=1 "$here/bin/cw" coder -M sol <<< "go" >/dev/null 2>&1
+check "a bare-array catalog also resolves versions and windows" 'cx gpt-6.10-sol && jq -se ".[0].win == 950000" "$(ls -t "$CW_LOG_DIR"/*-coder-*.events | head -1)" >/dev/null'
 FAKE_THINK='**Checking the listing** of the repo for the long summary that goes past sixty characters' CW_CODEX=1 CW_CODEX_TTL=0 "$here/bin/cw" coder -M sol <<< "go" >/dev/null 2>&1
 ev=$(ls -t "$CW_LOG_DIR"/*-coder-*.events | head -1)
 check "Codex events: a reasoning summary becomes a one-line note of at most 60 chars" 'jq -e "select(.e==\"think\") | .note | startswith(\"Checking the listing\") and length <= 60" "$ev" >/dev/null'
 CW_CODEX=1 CW_CODEX_TTL=0 "$here/bin/cw" coder -r cx-1 <<< "go on" >/dev/null 2>"$t/err"
-check "a Codex session resumes on Codex with its model" 'grep -qx resume "$t/cxargs" && grep -qx cx-1 "$t/cxargs" && cx gpt-6.1-sol'
+check "a Codex session resumes on Codex with its model" 'grep -qx resume "$t/cxargs" && grep -qx cx-1 "$t/cxargs" && cx gpt-6.10-sol'
 CW_CODEX_DENY="$t/private:$HOME/.ssh" CW_CODEX_DENY_GLOBS='**/secret.json:**/.env' CW_CODEX=1 CW_CODEX_TTL=0 "$here/bin/cw" scout -w <<< "x" >/dev/null 2>"$t/err"
 check "CW_CODEX=1: scout defaults to Luna, read-only, -w turns web on" 'cx gpt-6-luna && cx "permissions.cw.extends=\":read-only\"" && cx "web_search=\"live\""'
 check "Codex env denies add to defaults without duplicate TOML keys" 'cxdefaults && cx "\"$t/private\"=\"deny\"" && cx "\"**/secret.json\"=\"deny\"" && [ "$(grep -oF "\"$HOME/.ssh\"=\"deny\"" "$t/cxargs" | wc -l | tr -d " ")" = 1 ] && [ "$(grep -oF "\"**/.env\"=\"deny\"" "$t/cxargs" | wc -l | tr -d " ")" = 1 ]'
@@ -219,13 +251,13 @@ rm -f "$t/args"; CW_DENY="$t/shared" CW_DENY_GLOBS='**/fake.secret' CW_CODEX_ONL
 sbx=$(grep -m1 '^{"language"' "$t/args" | jq -c .sandbox)
 check "Claude sandbox: on, no unsandboxed retry, denies the list and glob matches in the work dir, grants run outside" 'jq -e --arg h "$HOME" --arg t "$t" ".enabled and .autoAllowBashIfSandboxed and (.allowUnsandboxedCommands == false) and (.filesystem.denyRead | index(\$h + \"/.ssh\") != null and index(\$t + \"/shared\") != null and (map(endswith(\"sbx/fake.secret\")) | any) and (map(endswith(\"a/fake.secret\")) | any) and (map(test(\"node_modules|ok.txt|cxonly\")) | any | not)) and (.filesystem.allowWrite | index(\"/tmp\") != null and index(\$h + \"/Library/Caches\") != null) and .excludedCommands[0] == \"curl -s https://x.test\" and (.excludedCommands | index(\"swift test *\") != null)" <<< "$sbx" >/dev/null && grep -q "PERMISSION: Bash(<exact command>)" "$t/args"'
 rm -f "$t/args"; CW_CODEX=1 CW_CODEX_TTL=0 "$here/bin/cw" coder -a 'Bash(ls)' <<< "x" >/dev/null 2>&1
-check "-a keeps the run on Claude" 'arg claude-sonnet-5-5'
+check "-a keeps the run on Claude" 'arg sonnet'
 rm -f "$t/args"; CW_CODEX=0 "$here/bin/cw" coder -M sol <<< "x" >/dev/null 2>"$t/err"
-check "codex tiers off: sol falls back to Sonnet" 'arg claude-sonnet-5-5 && grep -q "codex tiers are off" "$t/err"'
+check "codex tiers off: sol falls back to Sonnet" 'arg sonnet && grep -q "codex tiers are off" "$t/err"'
 rm -f "$t/args"; FAKE_USED=95 CW_CODEX=1 CW_CODEX_TTL=0 "$here/bin/cw" scout <<< "x" >/dev/null 2>"$t/err"
-check "limit at CW_CODEX_MAX: scout falls back to Haiku" 'arg claude-haiku-5-5 && grep -q "Codex limit at 95% used" "$t/err"'
+check "limit at CW_CODEX_MAX: scout falls back to Haiku" 'arg haiku && grep -q "Codex limit at 95% used" "$t/err"'
 rm -f "$t/args"; FAKE_CX=limit CW_CODEX=1 CW_CODEX_TTL=0 "$here/bin/cw" coder -M sol <<< "x" >/dev/null 2>"$t/err"; rc=$?
-check "limit mid-run, no changes: rerun on Claude" 'arg claude-sonnet-5-5 && grep -q "rerunning on Claude" "$t/err" && [ $rc = 0 ]'
+check "limit mid-run, no changes: rerun on Claude" 'arg sonnet && grep -q "rerunning on Claude" "$t/err" && [ $rc = 0 ]'
 rm -f "$t/args"; git stash -qu 2>/dev/null; FAKE_CX=edit CW_CODEX=1 CW_CODEX_TTL=0 "$here/bin/cw" coder -M sol <<< "x" >/dev/null 2>"$t/err"; rc=$?
 check "limit mid-run with changes: stops for the lead" '[ ! -e "$t/args" ] && [ $rc != 0 ] && grep -q "usage_limit" "$t/err"'
 git checkout -q -- a.txt 2>/dev/null
@@ -242,7 +274,7 @@ export CW_PRIORITY=codex:api:claude CW_CODEX=0 CW_CODEX_TTL=0 CW_API_KEY=priorit
 oldlogs=$CW_LOG_DIR; export CW_LOG_DIR=$t/priority-logs
 rm -f "$t/args" "$t/cxargs"
 FAKE_USED=99 "$here/bin/cw" coder <<< "x" >/dev/null 2>"$t/err"; rc=$?
-check "priority: Codex at 99% still runs with CW_CODEX=0" '[ $rc = 0 ] && cx gpt-6.1-sol && [ ! -e "$t/args" ] && grep -qx "cw: provider=codex" "$t/err"'
+check "priority: Codex at 99% still runs with CW_CODEX=0" '[ $rc = 0 ] && cx gpt-6.10-sol && [ ! -e "$t/args" ] && grep -qx "cw: provider=codex" "$t/err"'
 rm -f "$t/cxargs"
 FAKE_USED=100 "$here/bin/cw" coder <<< "x" >/dev/null 2>"$t/err"; rc=$?
 check "priority: Codex at 100% skips to API with the key" '[ $rc = 0 ] && [ ! -e "$t/cxargs" ] && [ "$(cat "$t/key")" = set ] && grep -qx "cw: provider=api (skipped codex: Codex limit at 100% used)" "$t/err"'
@@ -267,20 +299,20 @@ CW_PRIORITY=api:claude FAKE_DRY=api "$here/bin/cw" coder <<< "x" >/dev/null 2>"$
 check "fallback: real usage limit still hops to next provider" '[ "$(head -1 "$t/calls")" = "api " ] && [ "$(sed -n 2p "$t/calls" | cut -c1-4)" != "api " ] && grep -q "api stopped (usage_limit); trying next provider" "$t/err" && ! grep -q "not falling back" "$t/err"'
 rm -f "$CW_LOG_DIR/dirs/.api-spent"
 CW_PRIORITY="" CW_CODEX=1 FAKE_USED=95 "$here/bin/cw" scout <<< "x" >/dev/null 2>"$t/err"; rc=$?
-check "empty priority: legacy Codex threshold and no provider diagnostic" '[ $rc = 0 ] && arg claude-haiku-5-5 && grep -q "Codex limit at 95% used" "$t/err" && ! grep -q "cw: provider=" "$t/err"'
+check "empty priority: legacy Codex threshold and no provider diagnostic" '[ $rc = 0 ] && arg haiku && grep -q "Codex limit at 95% used" "$t/err" && ! grep -q "cw: provider=" "$t/err"'
 CW_PRIORITY="" "$here/bin/cw" coder -P claude <<< "x" >/dev/null 2>"$t/err"; rc=$?
-check "empty priority: -P still works without a provider diagnostic" '[ $rc = 0 ] && arg claude-sonnet-5-5 && ! grep -q "cw: provider=" "$t/err"'
+check "empty priority: -P still works without a provider diagnostic" '[ $rc = 0 ] && arg sonnet && ! grep -q "cw: provider=" "$t/err"'
 export CW_PRIORITY=codex:claude
 rm -f "$t/args"
 "$here/bin/cw" coder -M sonnet <<< "x" >/dev/null 2>"$t/err"; rc=$?
-check "priority: -M sonnet selects level 2 on Codex" '[ $rc = 0 ] && cx gpt-6.1-sol && [ ! -e "$t/args" ]'
+check "priority: -M sonnet selects level 2 on Codex" '[ $rc = 0 ] && cx gpt-6.10-sol && [ ! -e "$t/args" ]'
 rm -f "$t/cxargs"
 "$here/bin/cw" coder -P claude -M sonnet <<< "x" >/dev/null 2>"$t/err"; rc=$?
-check "priority: -P claude forces Claude without changing level" '[ $rc = 0 ] && arg claude-sonnet-5-5 && [ ! -e "$t/cxargs" ] && [ ! -s "$t/key" ]'
+check "priority: -P claude forces Claude without changing level" '[ $rc = 0 ] && arg sonnet && [ ! -e "$t/cxargs" ] && [ ! -s "$t/key" ]'
 export CW_PRIORITY=api:claude
 : > "$t/calls"
 FAKE_DRY=api "$here/bin/cw" coder -M opus <<< "x" >/dev/null 2>"$t/err"; rc=$?
-check "priority: dry API marks spent, resumes same session on Claude, rc 0" '[ $rc = 0 ] && [ -f "$CW_LOG_DIR/dirs/.api-spent" ] && [ "$(cat "$t/calls")" = "$(printf "api \n sid-1")" ] && arg --resume && arg sid-1 && arg claude-opus-5-5 && grep -q "Continue exactly where you stopped" "$t/prompt"'
+check "priority: dry API marks spent, resumes same session on Claude, rc 0" '[ $rc = 0 ] && [ -f "$CW_LOG_DIR/dirs/.api-spent" ] && [ "$(cat "$t/calls")" = "$(printf "api \n sid-1")" ] && arg --resume && arg sid-1 && arg opus && grep -q "Continue exactly where you stopped" "$t/prompt"'
 "$here/bin/cw" coder <<< "x" >/dev/null 2>"$t/err"; rc=$?
 check "priority: later run skips recently spent API" '[ $rc = 0 ] && [ ! -s "$t/key" ] && grep -q "provider=claude (skipped api: API credit spent)" "$t/err"'
 CW_API_RETRY=0 "$here/bin/cw" coder <<< "x" >/dev/null 2>"$t/err"; rc=$?
@@ -315,7 +347,7 @@ unset CW_PRIORITY CW_API_KEY CW_CODEX CW_CODEX_TTL
 ANTHROPIC_API_KEY=inherited "$here/bin/cw" coder <<< "x" >/dev/null 2>"$t/err"; rc=$?
 check "unset priority: inherited API key still records provider Claude" '[ $rc = 0 ] && [ "$(cat "$t/key")" = set ] && jq -e ".provider == \"claude\"" "$(ls -t "$CW_LOG_DIR"/*.meta | head -1)" >/dev/null && ! grep -q "cw: provider=" "$t/err"'
 "$here/bin/cw" coder -P claude -M sonnet <<< "x" >/dev/null 2>"$t/err"; rc=$?
-check "unset priority: -P claude works without CW_PRIORITY" '[ $rc = 0 ] && arg claude-sonnet-5-5 && [ ! -s "$t/key" ]'
+check "unset priority: -P claude works without CW_PRIORITY" '[ $rc = 0 ] && arg sonnet && [ ! -s "$t/key" ]'
 export CW_LOG_DIR=$oldlogs
 rm -f "$t/bin/codex"
 

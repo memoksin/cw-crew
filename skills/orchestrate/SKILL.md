@@ -1,6 +1,6 @@
 ---
 name: orchestrate
-description: Opus orchestrates lean headless workers to save Claude limits. Scouts read, gather context, research and report; coders write code; a fresh reviewer checks risky diffs. With CW_CODEX=1, tiers spend the ChatGPT plan first and Claude Sonnet/Opus 5.5 last. Use for any multi-file reading, research or implementation work. Trigger on /orchestrate, "delegate", "use workers", "let Haiku/Sonnet do it".
+description: Opus orchestrates lean headless workers to save Claude limits. Scouts read, gather context, research and report; coders write code; a fresh reviewer checks risky diffs. With CW_CODEX=1, tiers spend the ChatGPT plan first and Claude Sonnet/Opus last. Use for any multi-file reading, research or implementation work. Trigger on /orchestrate, "delegate", "use workers", "let Haiku/Sonnet do it".
 ---
 
 # Orchestrate headless workers
@@ -15,7 +15,7 @@ Opus = lead. Plans, writes task specs, runs workers, verifies, asks for fixes, i
 | `coder` | read, edit, write, shell; commit/push/reset/clean blocked | implement a spec, run its tests |
 | `reviewer` | Read, read-only Bash; no web, no edits. cw inlines the diff | second pair of eyes on a finished diff, fresh context |
 
-Override Claude models: `CW_SCOUT_MODEL`, `CW_CODER_MODEL`, `CW_REVIEWER_MODEL`. Defaults are pinned full IDs (`claude-haiku-5-5`, `claude-sonnet-5-5`). The reviewer stays on its own model unless `-M` names a tier.
+Override Claude models: `CW_SCOUT_MODEL`, `CW_CODER_MODEL`, `CW_REVIEWER_MODEL`. Defaults use CLI aliases (`haiku`, `sonnet`) that resolve to the latest models. The reviewer stays on its own model unless `-M` names a tier.
 
 ## Provider priority (`CW_PRIORITY`)
 
@@ -35,9 +35,11 @@ Check once per session: `echo ${CW_CODEX:-0}`. On: scouts default to `luna`, cod
 
 | `-M` | Model | Window | Use | Fallback |
 |---|---|---|---|---|
-| `luna` | GPT-6 Luna | 258k | scouts, web research, small exact edits | Haiku |
-| `sol` | GPT-6.1 Sol | 475k | coders, reviewers | Sonnet |
-| `astra` | GPT-6 Astra | 258k | rare; about 5x Sol. Only for a task Sol failed twice | Opus for coders |
+| `luna` | latest GPT Luna | catalog | scouts, web research, small exact edits | Haiku |
+| `sol` | latest GPT Sol | catalog | coders, reviewers | Sonnet |
+| `astra` | latest GPT Astra | catalog | rare; about 5x Sol. Only for a task Sol failed twice | Opus for coders |
+
+Models and effective windows come from `codex debug models` (no tokens), cached for `CW_CODEX_MODELS_TTL` seconds (default 86400). `CW_CODEX_LUNA`, `CW_CODEX_SOL`, `CW_CODEX_ASTRA` pin individual models.
 
 - Limits: `cwcodex` prints percent used (5h, week) with no model call. A run falls back to Claude at `CW_CODEX_MAX` (default 90).
 - With `CW_PRIORITY` set, its list replaces `CW_CODEX` and the 90% rule.
@@ -145,7 +147,7 @@ cw reviewer <<< "Focus: the migration."                         # uncommitted ch
 - `BLOCKER` → resume the coder with those lines (`-r <sid>`), then verify yourself. Do not re-review a small fix; a second review only when the fix rewrote the change.
 - `SUGGEST` → take what is cheap and right, drop the rest. `UNSURE` → check it yourself before acting.
 - Cost: one reviewer per diff, ~3k cold start plus the diff, usually under 5 turns (limit 20). Never resume a reviewer for a new diff: a fresh one is cheaper and keeps its context clean. Default effort `low`; `-e medium` for security or data-loss risk.
-- Haiku (`CW_REVIEWER_MODEL=claude-haiku-5-5`) only for mechanical checks against an explicit list.
+- Haiku (`CW_REVIEWER_MODEL=haiku`) only for mechanical checks against an explicit list.
 
 ## Cost model (measured)
 

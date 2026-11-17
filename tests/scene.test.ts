@@ -444,16 +444,29 @@ test('the context window falls back to a per-model default, and a real one from 
   })
   const win = (model: string, w?: number) => buildWorkers([run(model, w)], (T0 + 5) * 1000)[0]?.win
   for (const m of ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-2', 'claude-sonnet[1m]']) expect(win(m)).toBe(1_000_000)
-  expect(win('gpt-6.1-sol')).toBe(475_000)
-  expect(win('gpt-6-luna')).toBe(258_000)
-  expect(win('gpt-6-astra')).toBe(258_000)
+  expect(win('gpt-6.1-sol')).toBe(200_000)
+  expect(win('gpt-6-luna')).toBe(200_000)
+  expect(win('gpt-6-astra')).toBe(200_000)
   expect(win('gpt-6.1-terra')).toBe(200_000)
   expect(win('sonnet')).toBe(1_000_000)
   expect(win('claude-3-old')).toBe(200_000)
   expect(win('claude-sonnet-5-5', 123_000)).toBe(123_000)
 })
 
+test('a live Codex run gets its window from init, without a finished run', () => {
+  const run: Run = {
+    id: 'live', meta: meta({ role: 'coder', model: 'codex/gpt-99-sol' }),
+    events: [{ e: 'init', win: 950_000, t: T0 * 1000 }],
+  }
+  expect(runState(run, T0 * 1000 + 100).win).toBe(950_000)
+  expect(buildWorkers([run], T0 * 1000 + 100)[0]?.win).toBe(950_000)
+})
+
 test('the model label names any provider except the claude subscription', () => {
+  for (const alias of ['haiku', 'sonnet', 'opus']) {
+    expect(modelLabel(alias, 'claude')).toBe(alias)
+    expect(modelLabel(alias, 'api')).toBe(`api · ${alias}`)
+  }
   expect(modelLabel('claude-sonnet-5-5', 'claude')).toBe('sonnet')
   expect(modelLabel('claude-sonnet-5-5', '')).toBe('sonnet')
   expect(modelLabel('claude-sonnet-5-5', 'api')).toBe('api · sonnet 5.5')
