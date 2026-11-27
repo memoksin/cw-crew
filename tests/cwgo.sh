@@ -18,6 +18,7 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"%s","ses
 EOF2
 chmod +x "$t/bin/claude"
 export PATH="$t/bin:$PATH" FAKE=$t CW_LOG_DIR=$t/logs CW_WT_ROOT=$t/wt CW_JEV=0 CW_CODEX=0 CW_FLEET=$t/fleet
+unset CW_PRIORITY CW_SKIP
 unset CW_REVIEWER_MODEL CW_SCOUT_MODEL CW_CODER_MODEL CW_TIMEOUT CW_APPLY_LINES
 fails=0
 ok() { echo "ok   $1"; }
