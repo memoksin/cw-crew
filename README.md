@@ -80,6 +80,9 @@ cw reviewer -B main <<< "Focus: auth."          # review this branch since main
 | `CW_CODEX` | 0 | `1` = Codex tiers `luna`, `sol`, `astra` on; scouts default to `luna`, coders and reviewers to `sol`. **Tasks and the files workers read go to OpenAI** |
 | `CW_CODEX_MAX` | 90 | percent used (5h or weekly) at which a run falls back to Claude; 100 means use Codex until the limit is fully spent |
 | `CW_PRIORITY` | — | colon-separated provider order, e.g. `codex:api:claude`; cw uses the first available provider |
+| `CW_AGY_HOME` | `~/.claude/cw-agy` | agy home for the `agy` provider (Gemini on the Antigravity CLI): symlinks to your HOME plus cw's own agents. **Tasks and the files workers read go to Google**; agy tool commands keep the network |
+| `CW_AGY_MODEL` | `gemini-4-hydrogen` | agy model base; cw adds the effort (`-low` … `-xhigh`) |
+| `CW_AGY_MIN` / `CW_AGY_TTL` | 2 / 60 | Gemini quota percent left below which agy is skipped; seconds one `/usage` reading is reused |
 | `CW_API_KEY` | — | Anthropic API key for the `api` provider; billed per token |
 | `CW_API_KEYCHAIN` | — | macOS keychain item name to read the API key from (like `CW_JEV_KEYCHAIN`) |
 | `CW_API_RETRY` | 3600 | seconds before retrying an API provider marked spent |
@@ -121,7 +124,7 @@ Set them in `~/.claude/settings.json` under `env`.
 Set the order cw should try providers:
 
 ```sh
-export CW_PRIORITY=codex:api:claude
+export CW_PRIORITY=codex:api:claude   # or agy:codex:api:claude to spend the Gemini plan first (scouts, coders)
 ```
 
 cw takes the first available provider in the list.

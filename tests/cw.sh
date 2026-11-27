@@ -436,5 +436,37 @@ rm -f "$t/calls" "$t/esc-ok"
 FAKE_TURNS=1 "$here/bin/cw" coder -X -e low -T "$acc" <<< "x" >/dev/null 2>"$t/err"; rc=$?
 check "escalate: -X survives the turn-limit auto-continue" '[ $rc = 0 ] && grep -q "auto-continuing" "$t/err" && grep -q "escalating effort low→medium" "$t/err"'
 
+# agy provider: fake agy (quota via /usage, stream-json run) inside a fake sandbox-exec that records its profile.
+cat > "$t/bin/agy" <<'A'
+#!/usr/bin/env bash
+if [ "$2" = /usage ]; then printf 'Gemini Models\tWeekly Limit Remaining\t%s%%\tx\nGemini Models\tFive Hour Limit Remaining\t90%%\tx\n' "${FAKE_AGY_LEFT:-80}"; exit 0; fi
+printf '%s\n' "$@" > "$FAKE/agyargs"; printf '%s' "$HOME" > "$FAKE/agyhome"
+[ -n "${FAKE_AGY_LIMIT:-}" ] && { echo '{"event":"init","conversation_id":"c-1"}'; echo 'RESOURCE_EXHAUSTED: quota' >&2; exit 1; }
+echo '{"event":"init","conversation_id":"c-1"}'
+echo '{"event":"step_update","step_update":{"step_type":"tool","state":"ACTIVE","tool_name":"read_file","tool_info":{"parameters":{"Path":"/r/a.txt"}}}}'
+echo '{"event":"step_update","step_update":{"step_type":"tool","state":"DONE","tool_name":"read_file"}}'
+echo '{"event":"step_update","step_update":{"step_type":"agent_response","state":"DONE"}}'
+echo '{"event":"result","result":{"conversation_id":"c-1","status":"SUCCESS","response":"DONE agy","num_turns":1,"usage":{"input_tokens":5,"output_tokens":2,"cache_read_tokens":3}}}'
+A
+printf '#!/usr/bin/env bash\ncp "$2" "$FAKE/sb"; shift 2; exec "$@"\n' > "$t/bin/sandbox-exec"; chmod +x "$t/bin/agy" "$t/bin/sandbox-exec"
+export CW_LOG_DIR=$t/agy-logs CW_AGY_HOME=$t/ahome CW_AGY_TTL=0
+out=$(CW_PRIORITY=agy:claude "$here/bin/cw" scout <<< "x" 2>"$t/err"); rc=$?
+check "agy: scout runs Hydrogen in the box, quota and contract 2 in meta" '[ $rc = 0 ] && [ "$out" = "DONE agy" ] && grep -q "\[cw scout agy/gemini-4-hydrogen-low .* rc=0 success sid=c-1 turns=1" "$t/err" && grep -qx -- "--agent" "$t/agyargs" && grep -qx cw-scout "$t/agyargs" && [ "$(cat "$t/agyhome")" = "$CW_AGY_HOME" ] && jq -e ".quota.home == \"agy\" and .quota.week == 80 and .contract == 2" "$(ls -t "$CW_LOG_DIR"/*.meta | head -1)" >/dev/null'
+check "agy: scout box blocks all work-dir writes, .git and deny list" '! grep -qF "(require-not (subpath \"$(pwd -P)\"))" "$t/sb" && grep -qF "(subpath \"$(pwd -P)/.git\")" "$t/sb" && grep -qF "/.ssh\")" "$t/sb" && grep -qF "env" "$t/sb"'
+check "agy: scout agent is read-only" 'grep -qx "tools: \[read_file, run_command\]" "$CW_AGY_HOME/.gemini/antigravity-cli/agents/cw-scout.md"'
+CW_PRIORITY=agy:claude "$here/bin/cw" coder <<< "x" >/dev/null 2>"$t/err"; rc=$?
+check "agy: coder may write its work dir, git push/commit denied by rule" '[ $rc = 0 ] && grep -q "agy/gemini-4-hydrogen-medium" "$t/err" && grep -qF "(require-not (subpath \"$(pwd -P)\"))" "$t/sb" && grep -qF "command(git push)" "$t/agyargs"'
+CW_PRIORITY=agy:claude "$here/bin/cw" coder -M opus <<< "x" >/dev/null 2>"$t/err"; rc=$?
+check "agy: level 3 skips agy" '[ $rc = 0 ] && grep -q "provider=claude (skipped agy: agy (Gemini Hydrogen) is level 2)" "$t/err" && arg opus'
+printf 'one\nTHREE\n' > a.txt
+CW_PRIORITY=agy:claude "$here/bin/cw" reviewer <<< "x" >/dev/null 2>"$t/err"; rc=$?
+check "agy: reviewer skips agy" '[ $rc = 0 ] && grep -q "skipped agy: agy runs scouts and coders only" "$t/err"'
+git checkout -q a.txt
+CW_PRIORITY=agy:claude FAKE_AGY_LEFT=1 "$here/bin/cw" scout <<< "x" >/dev/null 2>"$t/err"; rc=$?
+check "agy: low Gemini quota skips agy" '[ $rc = 0 ] && grep -q "skipped agy: Gemini quota at 90% (5h) / 1% (week) left" "$t/err"'
+CW_PRIORITY=agy:claude FAKE_AGY_LIMIT=1 "$here/bin/cw" scout <<< "x" >/dev/null 2>"$t/err"; rc=$?
+check "agy: quota out mid-run reruns fresh on the next provider" '[ $rc = 0 ] && grep -q "agy stopped (usage_limit), no file changes; trying next provider" "$t/err" && ! arg --resume'
+rm -f "$t/bin/agy" "$t/bin/sandbox-exec"; unset CW_AGY_HOME CW_AGY_TTL
+
 "$here/bin/cwwt" rm w1 >/dev/null 2>&1
 echo; [ $fails = 0 ] && echo "all passed (0 failures)" || { echo "$fails failed"; exit 1; }

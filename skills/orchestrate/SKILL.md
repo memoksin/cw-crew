@@ -29,6 +29,8 @@ Check once per session: `[ -n "${CW_PRIORITY:-}" ] && echo set`. When set, cw pi
 
 Never choose or avoid a provider to save a limit; limits are spent in order until empty. Use `-P provider` only for a technical need (images or visual review → `claude` or `api`; network or `-a` → not `codex`) and tell the user why. When a provider runs dry, cw moves on by itself. A Codex coder with file changes stops: hand its tree to a fresh worker.
 
+`agy` (Gemini 4 Hydrogen, Google AI plan) counts as level 2 and takes scouts and coders at level 1 or 2; it skips reviewers, level 3, `-a` and `-S`. It runs in a macOS `sandbox-exec` box: work-dir-only writes (scouts none), `.git` and the deny list blocked for files and shell. **Its network stays open, and tasks plus the files it reads go to Google.**
+
 ## Codex tiers (`CW_CODEX=1`): spend the ChatGPT plan first
 
 Check once per session: `echo ${CW_CODEX:-0}`. On: scouts default to `luna`, coders and reviewers to `sol`. Pass `-M haiku|sonnet|opus` to stay on Claude.

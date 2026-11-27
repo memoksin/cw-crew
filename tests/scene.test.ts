@@ -427,6 +427,13 @@ test('a Codex worker shows its quota gauge and home on the card', () => {
   const plain = buildWorkers([{ id: 'p', meta: meta(), events: [{ e: 'init', t: T0 * 1000 + 100 }] }], now)
   expect(gauges(plain[0]!, now).map(g => g.name)).toEqual(['context', 'turns', 'time'])
 })
+test('an agy worker tags its quota gauge gem', () => {
+  const quota = { home: 'agy', bucket: 'Gemini Models', five: 90, week: 80 }
+  const run: Run = { id: 'a', meta: meta({ model: 'agy/gemini-4-hydrogen-low', provider: 'agy', quota }), events: [{ e: 'init', t: T0 * 1000 + 100 }] }
+  const now = T0 * 1000 + 1000
+  const q = gauges(buildWorkers([run], now)[0]!, now)[0]!
+  expect([q.short, q.value, q.note]).toEqual(['gem', '80% left', 'agy: 5h 90% · wk 80%'])
+})
 
 test('a tool note shows what the worker is doing and clears on the next plain step', async () => {
   const run = (events: Run['events']): Run => ({ id: 'n1', meta: meta({ role: 'coder' }), events })

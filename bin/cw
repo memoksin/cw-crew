@@ -11,7 +11,8 @@
 #   -W name: run in a git worktree in <repo>/.crew (cwwt create name; reused if it exists). -K: extra ignored path to clone
 #     into it (besides <repo>/.cw-copy). Merge back with: cwwt diff|apply|rm name. A resume (-r) returns to the run's dir.
 #   -M tier: luna|sol|astra (Codex, ChatGPT plan quota) or haiku|sonnet|opus (Claude). See the tier block.
-#   CW_PRIORITY=codex:api:claude: first available provider; -M picks only the level. -P forces one provider (also without CW_PRIORITY).
+#   CW_PRIORITY=agy:codex:api:claude: first available provider; -M picks only the level. -P forces one provider (also without CW_PRIORITY).
+#     agy (Gemini on the Antigravity CLI, Google AI quota) runs only level-2 scouts and coders, inside a macOS sandbox-exec box.
 #   -D dir: extra directory the worker may read (repeatable; e.g. screenshots under /tmp for a review).
 #   -a rule: extra --allowedTools rule the lead approved after a PERMISSION request (e.g. -a 'Bash(rm /abs/file)').
 #   reviewer: read-only, no web. cw inlines the diff to review: -W name = that worktree's changes (cwwt diff),
@@ -47,9 +48,9 @@ if [ -n "${CW_PRIORITY:-}" ] || [ -n "$forced" ]; then
   priority=1; IFS=: read -ra providers <<< "${CW_PRIORITY:-$forced}"
   [ ${#providers[@]} -gt 0 ] || { echo "cw: empty provider list" >&2; exit 2; }
   for p in "${providers[@]}"; do
-    case $p in codex|api|claude) ;; *) echo "cw: unknown provider: $p" >&2; exit 2 ;; esac
+    case $p in agy|codex|api|claude) ;; *) echo "cw: unknown provider: $p" >&2; exit 2 ;; esac
   done
-  case $forced in ""|codex|api|claude) ;; *) echo "cw: unknown provider: $forced" >&2; exit 2 ;; esac
+  case $forced in ""|agy|codex|api|claude) ;; *) echo "cw: unknown provider: $forced" >&2; exit 2 ;; esac
   case ${CW_PRIORITY-} in *:) echo "cw: empty provider name" >&2; exit 2 ;; esac
   [ -z "$forced" ] || providers=("$forced")
 fi
@@ -230,6 +231,43 @@ codex_available() {
   [ -z "$resume" ] || cdx=$(cat "$mark")
   return 0
 }
+# agy keeps login and settings under $HOME: the agy home (CW_AGY_HOME) is a HOME of symlinks to the real one, with
+# cw's own agents/ (the role's tools and system prompt). Its conversations are links into the real ~/.gemini.
+agy_home() {
+  local src dst e b skip d
+  ah=${CW_AGY_HOME:-$HOME/.claude/cw-agy}
+  for d in "$HOME:$ah:.gemini" "$HOME/.gemini:$ah/.gemini:antigravity-cli" "$HOME/.gemini/antigravity-cli:$ah/.gemini/antigravity-cli:settings.json agents"; do
+    IFS=: read -r src dst skip <<< "$d"; mkdir -p "$dst"
+    for e in "$src"/.[!.]* "$src"/*; do [ -e "$e" ] || continue; b=${e##*/}
+      case " $skip " in *" $b "*) continue ;; esac
+      [ -e "$dst/$b" ] || [ -L "$dst/$b" ] || ln -s "$e" "$dst/$b"
+    done
+  done
+  mkdir -p "$ah/.gemini/antigravity-cli/agents"
+}
+agy_available() {
+  why=""
+  if [ "$role" = reviewer ]; then why="agy runs scouts and coders only"
+  elif [ "$level" = 3 ]; then why="agy (Gemini Hydrogen) is level 2"
+  elif [ ${#granted[@]} -gt 0 ]; then why="-a grants need a Claude tier"
+  elif [ -n "$schema" ]; then why="-S needs another provider"
+  elif ! command -v sandbox-exec >/dev/null; then why="agy runs only inside sandbox-exec (macOS)"
+  elif ! command -v agy >/dev/null; then why="agy not on PATH"
+  elif [ -n "$resume" ] && [ ! -f "$logdir/dirs/$resume.agy" ]; then why="session $resume is not an agy session"
+  else
+    agy_home
+    # A fleet starts workers together: one reading serves them all for CW_AGY_TTL seconds.
+    cache=$logdir/dirs/.agy-usage
+    if [ -z "$(find "$cache" -mtime -"${CW_AGY_TTL:-60}"s 2>/dev/null)" ] || [ ! -s "$cache" ]; then
+      (cd "$ah" && HOME=$ah tlimit 20 agy -p /usage < /dev/null) > "$cache.$$" 2>/dev/null && mv "$cache.$$" "$cache" || rm -f "$cache.$$" "$cache"
+    fi
+    pv() { awk -F'\t' -v w="$1" '$1 == "Gemini Models" && $2 ~ w { print $3 + 0; exit }' "$cache" 2>/dev/null; }
+    ag5=$(pv '^Five'); agw=$(pv '^Weekly')
+    if [ -z "$ag5$agw" ]; then why="no agy quota reading (signed in? run agy once)"
+    elif [ "${ag5:-100}" -lt "${CW_AGY_MIN:-2}" ] || [ "${agw:-100}" -lt "${CW_AGY_MIN:-2}" ]; then why="Gemini quota at ${ag5:-?}% (5h) / ${agw:-?}% (week) left"; fi
+  fi
+  [ -z "$why" ]
+}
 select_provider() {
   local p i first=0 last=${CW_SKIP:-} choices=("${providers[@]}")
   last=${last##*:}
@@ -237,6 +275,9 @@ select_provider() {
   if [ -n "$resume" ] && [ -f "$logdir/dirs/$resume.codex" ]; then
     [ -z "$forced" ] || [ "$forced" = codex ] || { why="a Codex session cannot resume on $forced: rerun it fresh"; return 1; }
     choices=(codex)
+  elif [ -n "$resume" ] && [ -f "$logdir/dirs/$resume.agy" ]; then
+    [ -z "$forced" ] || [ "$forced" = agy ] || { why="an agy session cannot resume on $forced: rerun it fresh"; return 1; }
+    choices=(agy)
   fi
   for ((i=0; i<${#choices[@]}; i++)); do
     [ "${choices[i]}" != "$last" ] || { first=$((i + 1)); break; }
@@ -246,6 +287,7 @@ select_provider() {
     case :${CW_SKIP:-}: in *:"$p":*) continue ;; esac
     case $p in
       codex) codex_available || : ;;
+      agy) agy_available || : ;;
       api)
         api_key=${CW_API_KEY:-$([ -n "${CW_API_KEYCHAIN:-}" ] && security find-generic-password -s "$CW_API_KEYCHAIN" -w 2>/dev/null)}
         if [ -z "$api_key" ]; then why="no API key"
@@ -262,11 +304,11 @@ if [ -z "$tier" ] && [ -n "$prev" ] && [ ! -f "$logdir/dirs/$resume.codex" ]; th
   saved_model=$(jq -r '.model // empty' "${prev%.json}.meta" 2>/dev/null)
 fi
 if [ -n "$priority" ]; then
-  select_provider || { echo "cw: ${why:-no provider left}" >&2; exit 2; }
   case $tier in
     "") [ "$role" = scout ] && level=1 || level=2 ;;
     1|haiku|luna) level=1 ;; 2|sonnet|sol) level=2 ;; 3|opus|astra) level=3 ;; *) usage ;;
   esac
+  select_provider || { echo "cw: ${why:-no provider left}" >&2; exit 2; }
   if [ "$provider" = codex ]; then
     catalog=$(codex_catalog)
     case $level in 1) cdx=$(codex_model luna) ;; 2) cdx=$(codex_model sol) ;; 3) cdx=$(codex_model astra) ;; esac
@@ -275,7 +317,8 @@ if [ -n "$priority" ]; then
     sp="$sp You run in an OS sandbox: writes outside the work dir, the network and .git are blocked, and a blocked call cannot be approved. Use your shell tool and apply_patch. Never spawn sub-agents and never wait for the user."
   else
     cdx=""
-    if [ -n "$tier" ]; then
+    if [ "$provider" = agy ]; then model=agy/${CW_AGY_MODEL:-gemini-4-hydrogen}; bucket="Gemini Models"; saved_model=""
+    elif [ -n "$tier" ]; then
       case $level in 1) model=${CW_SCOUT_MODEL:-haiku} ;; 2) model=${CW_CODER_MODEL:-sonnet} ;; 3) model=opus ;; esac
     fi
   fi
@@ -328,10 +371,10 @@ fi
 [ -n "$saved_model" ] && model=$saved_model
 
 # Contract level from the model that actually runs (a Codex fallback to Claude follows the Claude model):
-# 1 explicit (haiku, luna, any unknown/small model), 2 shorter (sonnet, sol), 3 minimal (opus, astra).
+# 1 explicit (haiku, luna, any unknown/small model), 2 shorter (sonnet, sol, agy Hydrogen), 3 minimal (opus, astra).
 case $model in
   codex/*) case ${level:-$tier} in 3|opus|astra) contract=3 ;; 2|sonnet|sol) contract=2 ;; *) contract=1 ;; esac ;;
-  *opus*) contract=3 ;; *sonnet*) contract=2 ;; *) contract=1 ;;
+  agy/*) contract=2 ;; *opus*) contract=3 ;; *sonnet*) contract=2 ;; *) contract=1 ;;
 esac
 case $contract in 1) tail_txt=" List files changed (also files outside the scope that a tool or import rewrote), commands run with results, test changes with before/after values, open issues." ;; 2) tail_txt=" List files changed, commands run with results, open issues." ;; *) tail_txt="" ;; esac
 report=$(report_for $contract)
@@ -373,6 +416,8 @@ if [ "$effort" = auto ]; then
   fi
 fi
 args+=(--effort "$effort" "${adddirs[@]+"${adddirs[@]}"}")
+# agy picks reasoning effort by model name (gemini-4-hydrogen-low ... -xhigh).
+[ "${provider:-}" != agy ] || { case $effort in max) model+=-xhigh ;; *) model+=-$effort ;; esac; }
 log="$logdir/$(date +%Y%m%d-%H%M%S)-$role-$$"
 if [ -n "$priority" ]; then while [ -e "$log.meta" ]; do log=$log-next; done; fi
 start=$(date +%s)
@@ -397,8 +442,8 @@ branch=$(git -C "$dir" branch --show-current 2>/dev/null)
 jq -nc --arg role "$role" --arg model "$model" --arg provider "$provider" --arg session "${CLAUDE_CODE_SESSION_ID:-}" --arg resume "$resume" \
   --arg task "$title" --argjson start "$start" --argjson tmo "$tmo" --argjson web "${web:-0}" --argjson pid $$ --arg effort "$effort" --arg esrc "$effort_src" --arg ep "$effort_p" --arg ej "$effort_jev" --arg name "${CW_NAME:-}" \
   --argjson maxt "$maxt" --arg branch "$branch" --arg wt "$wtname" --argjson cont "${CW_CONT:-0}" --argjson contract "$contract" \
-  --arg qhome "${cdx:+codex}" --arg bucket "${bucket:-}" --arg a5 "${cx5:-}" --arg aw "${cxw:-}" \
-  --argjson hasq "$([ -n "$cdx" ] && echo 1 || echo 0)" \
+  --arg qhome "${cdx:+codex}$([ "${provider:-}" = agy ] && echo agy)" --arg bucket "${bucket:-}" --arg a5 "${cx5:-}${ag5:-}" --arg aw "${cxw:-}${agw:-}" \
+  --argjson hasq "$({ [ -n "$cdx" ] || [ "${provider:-}" = agy ]; } && echo 1 || echo 0)" \
   --argjson acc "$([ -n "$accept" ] && echo true || echo false)" \
   '{name:$name,role:$role,model:$model,provider:$provider,session:$session,resume:$resume,task:$task,start:$start,tmo:$tmo,web:($web==1),pid:$pid,effort:$effort,effort_src:$esrc,effort_p:$ep,effort_jev:$ej,maxt:$maxt,branch:$branch,wt:$wt,cont:($cont==1),contract:$contract}
   + (if $hasq == 1 then {quota: {home: $qhome, bucket: $bucket, five: ($a5 | tonumber? // null), week: ($aw | tonumber? // null)}} else {} end) + (if $acc then {accept:true} else {} end)' \
@@ -449,7 +494,81 @@ redact() { if [ -n "${api_key:-}" ]; then CW_REDACT=$api_key perl -pe 'BEGIN { $
 # only; CW_CODEX_ONLY_DENY (paths) is Codex only too.
 denyl="$HOME/.ssh:$HOME/.aws:$HOME/.azure:$HOME/.config/gcloud:$HOME/.gnupg:$HOME/.netrc:$HOME/.config/gh:${CW_DENY:-}"
 denygl="**/.env:**/.env.*:**/*.pem:**/*.key:**/*.p8:**/*.p12:**/*.pfx:**/*.crt:**/*.cer:**/*.der:**/*.jks:**/*.keystore:**/local.properties:${CW_DENY_GLOBS:-}"
-if [ -n "$cdx" ]; then
+# Writable outside the work dir in every box: temp dirs and build/tool caches (test logs in /tmp, SwiftPM and Godot caches).
+sbw="/tmp:/private/tmp:${TMPDIR:-/tmp}:$HOME/Library/Caches:$HOME/.cache:$HOME/Library/Developer:$HOME/Library/Application Support/Godot:${CW_SANDBOX_WRITE:-}"
+if [ "${provider:-}" = agy ]; then
+  # agy runs its tools in-process and its commands not through $SHELL, so the whole agy process goes into a
+  # sandbox-exec box: writes only in the work dir (coder), temp/caches and agy's own state; .git and the deny list
+  # unreadable/unwritable for both its file tools and its shell. The network stays open: agy itself talks to Google.
+  # ponytail: no network-off for agy tool commands; seatbelt cannot filter by host, so it needs agy's own switch.
+  wd=$(cd "$dir" && pwd -P)
+  w="$HOME/.gemini:$ah:/dev:/private/var/folders:$sbw"; [ "$role" = coder ] && w="$wd:$w"
+  CW_SB_W=$w CW_SB_R=$denyl CW_SB_G=$denygl CW_SB_D=$wd perl -MCwd=realpath -e '
+    sub sq { my $s = shift; $s =~ s/([\\"])/\\$1/g; "\"$s\"" }
+    sub paths { my %u; grep { $_ ne "" && !$u{$_}++ } map { my $r = -e $_ ? realpath($_) : $_; $r =~ s{/$}{}; $r } grep { $_ ne "" } split /:/, shift }
+    my $d = $ENV{CW_SB_D};
+    print "(version 1)\n(allow default)\n";
+    print "(deny file-write* (require-all ", join(" ", map { "(require-not (subpath " . sq($_) . "))" } paths($ENV{CW_SB_W})), "))\n";
+    print "(deny file-write* (subpath ", sq("$d/.git"), "))\n";
+    my @r = map { "(subpath " . sq($_) . ")" } paths($ENV{CW_SB_R});
+    for my $g (split /:/, $ENV{CW_SB_G}) {
+      next unless $g =~ m{^\*\*/([^/]+)$};
+      (my $n = quotemeta $1) =~ s/\\\*/[^\/]*/g;
+      push @r, "(regex " . sq("^" . quotemeta($d) . "/(.*/)?$n\$") . ")";
+    }
+    print "(deny file-read* file-write* ", join(" ", @r), ")\n" if @r;' > "$log.sb"
+  # Deny rules match the command text: cw's hard and ask rules, prefix-matched, so never wider. Writes elsewhere
+  # are the box's job. A git config sends any push to a dead URL and leaves git no identity (commit/merge fail).
+  adeny=("command(bash -c)" "command(sh -c)" "command(zsh -c)" "command(eval)")
+  if [ "$role" = coder ]; then
+    while IFS= read -r r; do
+      case $r in Bash\(*\*\)) p=${r#Bash(}; p=${p%)}; p=${p#\*}; p=${p%%\**}; p=${p%% }; [ -n "$p" ] && adeny+=("command($p)") ;; esac
+    done < <(printf '%s\n' "${hard[@]}"; jq -r '.[]' <<< "$coder_ask")
+  fi
+  aset=$(jq -nc --args '{permissions: {deny: ($ARGS.positional | unique)}}' "${adeny[@]}")
+  case $role in scout) atools="read_file, run_command" ;; *) atools="read_file, write_file, edit_file, run_command" ;; esac
+  [ -n "$web" ] && atools+=", search_web"
+  aname=cw-$role${web:+-web}
+  sp="$sp You run in an OS sandbox: writes outside the work dir (scouts: all writes) and .git are blocked, secret files are unreadable, and a blocked call cannot be approved. Use run_command for shell commands (rg, git log, tests), read_file to read$([ "$role" = coder ] && echo ", edit_file and write_file to change files"). Open only files inside the workspace the task names. Cite path:line as plain text, no markdown links. No preamble, no restating the task. Never spawn sub-agents and never wait for the user."
+  put() { [ "$(cat "$1" 2>/dev/null)" = "$2" ] || { printf '%s\n' "$2" > "$1.$$" && mv "$1.$$" "$1"; }; }   # atomic: runs share it
+  put "$ah/.gemini/antigravity-cli/agents/$aname.md" "$(printf -- '---\nname: %s\ndescription: cw-crew %s\ntools: [%s]\n---\n# Instructions\n%s' "$aname" "$role" "$atools" "$sp")"
+  agyev='fromjson? |
+    if .event=="init" then {e:"init", sid:.conversation_id}
+    elif .event=="step_update" then .step_update |
+      if .step_type=="tool" then
+        if .state=="ACTIVE" then {e:"tool",tool:.tool_name,arg:((.tool_info.parameters // {} | [.[]? | strings] | first // "")|.[0:120])}
+        elif .state=="DONE" then {e:"ok"}
+        elif .state=="ERROR" then {e:(if ((.error // .tool_info // "")|tostring|test("permission|denied|not permitted";"i")) then "denied" else "error" end)}
+        else empty end
+      elif .step_type=="agent_response" and .state=="DONE" then {e:"text",ctx:((.usage.input_tokens // 0) + (.usage.cache_read_tokens // 0))}
+      else empty end
+    elif .event=="result" then .result | {e:"result",ok:(.status=="SUCCESS" and (.response // "") != ""),sub:(.status|ascii_downcase),
+      sid:.conversation_id,turns:.num_turns,denied:(.denied_actions // [] | length),out:.usage.output_tokens,
+      cin:.usage.cache_read_tokens,nin:(.usage.input_tokens // 0)}
+    else empty end | .t=(now*1000|floor)'
+  where="Workspace: $dir"; [ ${#adddirs[@]} -gt 0 ] && where+=" (also readable: $(printf '%s ' "${adddirs[@]}" | sed 's/--add-dir //g'))"
+  (cd "$dir" && tlimit "$tmo" env "${scrub[@]}" -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL -u EMAIL \
+    HOME="$ah" SHELL="$(command -v bash)" GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=url.cw-no-push://.pushInsteadOf GIT_CONFIG_VALUE_0= \
+    GIT_CONFIG_KEY_1=user.useConfigOnly GIT_CONFIG_VALUE_1=true GIT_CONFIG_KEY_2=user.name GIT_CONFIG_VALUE_2= \
+    sandbox-exec -f "$log.sb" agy -p "$where."$'\n\n'"$task" --agent "$aname" --model "${model#agy/}" --dangerously-skip-permissions \
+    --settings "$aset" --output-format stream-json "${adddirs[@]+"${adddirs[@]}"}" ${resume:+--conversation "$resume"}) 2> "$log.err" \
+    | tee "$log.jsonl" | jq -Rc --unbuffered "$agyev" > "$log.events" 2>/dev/null
+  rc=${PIPESTATUS[0]}
+  [ "$rc" = 3 ] && rc=1   # agy model error; in cw rc 3 means QUESTION
+  # agy counts one turn per prompt; count model responses so turns compare with Claude runs.
+  aturns=$(jq -Rn '[inputs | fromjson? | select(.event=="step_update" and .step_update.step_type=="agent_response" and .step_update.state=="DONE")] | length' "$log.jsonl")
+  jq -c --argjson n "$aturns" 'if .e=="result" then .turns=$n else . end' "$log.events" > "$log.events.tmp" && mv "$log.events.tmp" "$log.events"
+  lim=$(grep -qiE 'RESOURCE_EXHAUSTED|quota|rate limit' "$log.err" 2>/dev/null && echo 1)
+  jq -Rsc --arg m "$model" --argjson n "$aturns" --arg lim "$lim" '[split("\n")[] | fromjson? | select(.event=="result") | .result] | last | if . == null then null else ((.response // "") == "") as $empty
+    | {type:"result", is_error:(.status != "SUCCESS" or $empty),
+       subtype:(if .status != "SUCCESS" then (if $lim != "" or ((.response // "")|test("RESOURCE_EXHAUSTED|quota";"i")) then "usage_limit" else (.status|ascii_downcase) end)
+         elif $empty then "empty_response" else "success" end),
+       result:(.response // ""), session_id:(.conversation_id // ""), num_turns:$n,
+       usage:{input_tokens:(.usage.input_tokens // 0), cache_creation_input_tokens:0,
+         cache_read_input_tokens:(.usage.cache_read_tokens // 0), output_tokens:(.usage.output_tokens // 0)},
+       modelUsage:{($m):{}}, permission_denials:(.denied_actions // [] | map({tool_name:.action, tool_input:{display:.display_name}}))} end' \
+    "$log.jsonl" > "$log.json"
+elif [ -n "$cdx" ]; then
   # The lean start: 3.6k input tokens against 27k for a plain `codex exec`. agents.enabled is the switch that removes
   # the multi-agent tools and text; --disable multi_agent does not. Ignoring the user config also drops MCP and plugins.
   printf '%s\n' "$sp" > "$log.sp"
@@ -530,7 +649,6 @@ deny=$(jq -nc --arg p "$denyl" --arg g "$denygl" --arg h "$HOME" --argjson coder
 # Temp dirs and build/tool caches stay writable (test logs in /tmp, SwiftPM and Godot caches); CW_SANDBOX_WRITE adds more.
 # SwiftPM nests its own sandbox and signs entitlements, which fail inside ours: those builds run outside (CW_SANDBOX_EXCLUDE).
 sbx_ex=${CW_SANDBOX_EXCLUDE-swift build:swift build *:swift test:swift test *}
-sbw="/tmp:/private/tmp:${TMPDIR:-/tmp}:$HOME/Library/Caches:$HOME/.cache:$HOME/Library/Developer:$HOME/Library/Application Support/Godot:${CW_SANDBOX_WRITE:-}"
 sbx=$(cd "$dir" 2>/dev/null && { printf '%s\n' "$denyl" | tr ':' '\n'
   IFS=: read -ra gl <<< "$denygl"; nm=(); for x in "${gl[@]}"; do [[ $x == '**/'* && ${x#'**/'} != */* ]] && nm+=(-o -name "${x#'**/'}"); done
   [ ${#nm[@]} -gt 0 ] && find "$PWD" -maxdepth 6 \( -name node_modules -o -name .git \) -prune -o -type f \( "${nm[@]:1}" \) -print 2>/dev/null; } |
@@ -551,6 +669,7 @@ jq -Rc 'fromjson? | select(.type=="result")' "$log.jsonl" | tail -1 > "$log.json
 fi
 sid=$(jq -r '.session_id // empty' "$log.json" 2>/dev/null); [ -n "$sid" ] && printf '%s\n' "$dir" > "$logdir/dirs/$sid"
 [ -n "$sid" ] && [ -n "$cdx" ] && printf '%s\n' "$cdx" > "$logdir/dirs/$sid.codex"   # a resume stays on Codex, same model
+[ -n "$sid" ] && [ "${provider:-}" = agy ] && printf '%s\n' "$ah" > "$logdir/dirs/$sid.agy"   # its conversation lives in that home
 # Lines this run changed (untracked files included), for the crew pane.
 tree1=$(snap)
 if [ -n "$tree0" ] && [ -n "$tree1" ] && [ "$tree0" != "$tree1" ]; then
@@ -585,6 +704,7 @@ if [ -n "$priority" ]; then
   dry=""
   case $provider in
     codex) case $(jq -r '.subtype // ""' "$log.json" 2>/dev/null) in usage_limit|context_limit) dry=1 ;; esac ;;
+    agy) { [ -n "$lim" ] || [ "$(jq -r '.subtype // ""' "$log.json" 2>/dev/null)" = usage_limit ]; } && dry=1 ;;
     api|claude) cls=$(cw_class "$([ "$provider" = api ] && echo "$api_limit_re" || echo "$claude_limit_re")")
       case $cls in
         limit) dry=1; [ "$provider" != api ] || touch "$logdir/dirs/.api-spent" ;;
@@ -598,13 +718,13 @@ if [ -n "$priority" ]; then
       + (.[0] // {}) + {is_error:true} | .subtype = (if .subtype == "context_limit" then .subtype else "usage_limit" end) | if (.modelUsage | length) > 0 then . else .modelUsage = {($model):{}} end' "$log.json" > "$log.tmp" && mv "$log.tmp" "$log.json"
     [ "$rc" != 0 ] || rc=1
     skip=${CW_SKIP:+$CW_SKIP:}$provider
-    if { [ "$provider" != codex ] || { [ -z "$resume" ] && { [ "$role" != coder ] || { [ -n "$tree0" ] && [ "$tree1" = "$tree0" ]; }; }; }; } \
-       && (export CW_SKIP=$skip; if [ "$provider" = codex ]; then resume=""; else resume=$sid; fi; select_provider); then
+    if { [ "$provider" != codex ] && [ "$provider" != agy ] || { [ -z "$resume" ] && { [ "$role" != coder ] || { [ -n "$tree0" ] && [ "$tree1" = "$tree0" ]; }; }; }; } \
+       && (export CW_SKIP=$skip; case $provider in codex|agy) resume="" ;; *) resume=$sid ;; esac; select_provider); then
       echo "$rc" > "$log.done"; rm -f "$live"
       again=("${argv[@]}")
-      if [ "$provider" = codex ]; then
-        rm -f "$logdir/dirs/.codex-limits"
-        echo "cw: codex stopped ($(jq -r .subtype "$log.json")), no file changes; trying next provider" >&2
+      if [ "$provider" = codex ] || [ "$provider" = agy ]; then
+        rm -f "$logdir/dirs/.codex-limits" "$logdir/dirs/.agy-usage"
+        echo "cw: $provider stopped ($(jq -r .subtype "$log.json" 2>/dev/null || echo usage_limit)), no file changes; trying next provider" >&2
         CW_SKIP=$skip exec "$0" "${again[@]}" <<< "$spec"
       fi
       again+=(-r "$sid")
