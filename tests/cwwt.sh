@@ -93,7 +93,7 @@ if "$here/bin/cwwt" create broken >"$t/broken.out" 2>"$t/broken.err"; then
 fi
 [ ! -d .crew/broken ] && [ ! -e .crew/.broken.base ]
 git show-ref -q --verify refs/heads/wt/broken
-! git worktree list | grep -qF "$PWD/.crew/broken"
+if git worktree list | grep -qF "$PWD/.crew/broken"; then echo "FAIL: stale worktree still registered"; exit 1; fi
 mkdir .crew/broken
 if "$here/bin/cwwt" create broken >"$t/broken.out" 2>"$t/broken.err"; then
   echo 'FAIL: reused incomplete worktree'; exit 1
