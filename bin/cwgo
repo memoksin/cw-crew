@@ -3,7 +3,7 @@
 #   Run it with run_in_background: the notification carries the report, or the worker's QUESTION/PERMISSION.
 #   -d: start and return at once (then cwwait reports it).
 #   -A: (coder with -W and -T only) when the worker ends DONE with accept=pass, apply its worktree diff to the main
-#       tree by itself, rerun -T there (reverted on failure), then cwwt rm. A heavy diff (CW_APPLY_LINES=150 changed
+#       tree by itself, rerun -T there (attempt rollback on failure), then cwwt rm. A heavy diff (CW_APPLY_LINES=150 changed
 #       lines, CW_APPLY_FILES=4 files, or a path matching CW_APPLY_RISKY) needs a clean Claude review first.
 #   Task = the spec files joined in order (shared parts first), or stdin when no files are given.
 #   Files go to the fleet dir: NAME.task / .out / .err / .pid. A NAME already used gets .2, .3, ...
@@ -68,7 +68,7 @@ apply_worker() {
   if grep -qE '^\[cw (ASK|PERM)' "$fleet/$n.err"; then noapp "worker has an open question or permission request"; return; fi
   case $meta in *" rc=0 "*) ;; *) noapp "worker did not finish with rc=0"; return ;; esac
   case $meta in *" accept=pass"*) ;; *) noapp "no accept=pass"; return ;; esac
-  case $first in *DONE*) ;; *) noapp "report is not DONE"; return ;; esac
+  case $first in DONE|DONE[[:space:]:]*) ;; *) noapp "report is not DONE"; return ;; esac
   nums=$(cd "$root" && "$cwwt" diff "$awt" --numstat) || { noapp "cannot diff worktree $awt"; return; }
   [ -n "$nums" ] || { noapp "no changes"; return; }
   lines=$(printf '%s\n' "$nums" | awk '{ if ($1 == "-") $1 = 0; if ($2 == "-") $2 = 0; s += $1 + $2 } END { print s + 0 }')
@@ -100,7 +100,11 @@ apply_worker() {
     (cd "$root" && "$cwwt" rm "$awt") >/dev/null 2>&1
     echo "=== APPLIED $n:$stat, main accept=pass, review=$rvtag"
   else
-    (cd "$root" && git apply -R "$patch")
+    if ! (cd "$root" && git apply -R "$patch"); then
+      echo "=== ROLLBACK FAILED $n: main-tree acceptance failed; changes may remain; patch kept at $patch" >&2
+      printf '%s\n' "$out" | tail -20 >&2
+      exit 1
+    fi
     echo "=== APPLY REVERTED $n: main-tree acceptance failed"; printf '%s\n' "$out" | tail -20
   fi
   rmdir "$lock"

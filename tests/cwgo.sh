@@ -11,7 +11,7 @@ if printf '%s' "$p" | grep -q 'Review against this task spec'; then
   [ -f "$CW_FLEET/$CW_NAME.pid" ] && kill -0 "$(cat "$CW_FLEET/$CW_NAME.pid")" 2>/dev/null && echo live > "$FAKE/rv.live"
   echo "$*" >> "$FAKE/rv.called"; txt=${RV:-DONE review: clean}
 else
-  printf 'one\ntwo\nthree\n' > a.txt; printf 'x\n' > new.txt; txt=DONE
+  printf 'one\ntwo\nthree\n' > a.txt; printf 'x\n' > new.txt; txt=${REPORT:-DONE}
 fi
 echo '{"type":"system","subtype":"init","session_id":"sid-1"}'
 printf '{"type":"result","subtype":"success","is_error":false,"result":"%s","session_id":"sid-1","num_turns":1,"usage":{"input_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1},"modelUsage":{"m":{}},"permission_denials":[],"total_cost_usd":0.01}\n' "$txt"
@@ -48,11 +48,21 @@ check "light: main tree has the change, worktree gone" 'grep -q three a.txt && [
 check "light: nothing committed" '[ "$(git rev-list --count HEAD)" = 1 ]'
 reset
 
+out=$(REPORT="UNDONE: incomplete" "$here/bin/cwgo" -A w coder -W w -T true -- "$t/task.md" 2>&1); echo "$out" | grep '^==='
+check "UNDONE: NOT APPLIED, tree unchanged, worktree kept" 'echo "$out" | grep -q "^=== NOT APPLIED w: report is not DONE" && [ "$(cat a.txt)" = "$(printf "one\ntwo")" ] && [ ! -e new.txt ] && [ -d "$t/wt/w" ]'
+reset
+
 # acceptance fails in the main tree only (there .git is a directory, in the worktree a file)
 out=$("$here/bin/cwgo" -A w coder -W w -T 'if [ -d .git ]; then echo boom; exit 1; fi' -- "$t/task.md" 2>&1); echo "$out" | grep '^==='
 check "main accept fail: REVERTED" 'echo "$out" | grep -q "^=== APPLY REVERTED w:" && echo "$out" | grep -q boom'
 check "main accept fail: tree unchanged, worktree kept" '[ "$(cat a.txt)" = "$(printf "one\ntwo")" ] && [ ! -e new.txt ] && [ -d "$t/wt/w" ]'
 reset
+
+# main-tree acceptance overwrites a patched file, so the reverse patch cannot apply
+out=$("$here/bin/cwgo" -A w coder -W w -T 'if [ -d .git ]; then echo changed > a.txt; echo boom; exit 1; fi' -- "$t/task.md" 2>&1); rc=$?
+echo "$out" | grep '^==='
+check "rollback fail: nonzero, reports failure instead of REVERTED" '[ "$rc" -ne 0 ] && echo "$out" | grep -Fq "=== ROLLBACK FAILED w:" && echo "$out" | grep -Fq "$t/fleet/w.patch" && echo "$out" | grep -q boom && ! echo "$out" | grep -q "^=== APPLY REVERTED"'
+check "rollback fail: patch and worktree kept, lock released" '[ -s "$t/fleet/w.patch" ] && [ -d "$t/wt/w" ] && [ ! -d "$t/fleet/.apply.lock" ]'
 
 reset
 # heavy diff: reviewer clean -> applied
