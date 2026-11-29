@@ -201,6 +201,38 @@ test('after the first poll only live/ is listed, and a new worker shows up throu
   expect(listed.slice(1).every(p => p === `${DIR}/live`)).toBe(true)
 })
 
+test('a worker that starts and finishes between polls is announced without a live marker', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  mock.env(on, { CW_LOG_DIR: DIR, HOME: '/h' })
+  const files: Record<string, string> = { ...FILES }
+  let dirMtime = NOW - 1000
+  on('fs.list', async (_$, e) => ({ value: e.path === DIR
+    ? Object.entries(files).map(([name, text]) => ({ name, kind: 'file', size: text.length, mtimeMs: dirMtime }))
+    : [] }) as never)
+  const stat = statOf(files)
+  on('fs.stat', async ($, e) => e.path === DIR
+    ? ({ value: { kind: 'dir', size: 0, mtimeMs: dirMtime, isLink: false } }) as never
+    : stat($, e))
+  on('fs.read', async (_$, e) => {
+    const name = e.path.slice(DIR.length + 1)
+    return name in files ? { value: files[name] } as never : { deny: `no ${name}` } as never
+  })
+  const toasts: string[] = []
+  on('ui.toast', async (_$, e) => { toasts.push(e.text); return { value: undefined } as never })
+  on('session.id', async () => ({ value: 's' }) as never)
+  on('session.start', async (_$, e) => e as never)
+  for (const ev of ['command.register', 'ui.status', 'ui.log', 'ui.blit'] as const) on(ev, async () => ({ value: undefined }) as never)
+  on('ui.open', async () => ({ value: { isPlaced: true } }) as never)
+  await $.session.start({ cwd: '/w' } as never)
+  await clock.advance(500)
+  files['b.meta'] = meta('beta')
+  files['b.done'] = '0'
+  files['b.events'] = JSON.stringify({ e: 'result', ok: true, t: NOW + 500 }) + '\n'
+  dirMtime = NOW + 500
+  await clock.advance(500)
+  expect(toasts).toEqual(['✓ beta (coder) done'])
+})
+
 test('more than 3 finishes landing together merge into one toast', async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   mock.env(on, { CW_LOG_DIR: DIR, HOME: '/h' })

@@ -41,8 +41,9 @@ let status: string | undefined
 let opened = false
 let polling = false
 let lastKick = 0
-// The run dir keeps every past run: list it once per session, then only live/ (cw's marker per running worker).
+// The run dir keeps past runs: relist it only on change to catch runs that never showed up in live/.
 let scanned = false
+let dirMtime: number | undefined
 // Nothing live or unfinished: poll() skips until this time (IDLE_MS), then looks again.
 let quietUntil = 0
 const IDLE_MS = 5000
@@ -71,11 +72,14 @@ async function poll($: EngineInterface) {
     const sid = await $.session.id()
     if (sid !== session) {
       session = sid
-      metas = new Map(); runs = new Map(); seen = new Map(); scanned = false
+      metas = new Map(); runs = new Map(); seen = new Map(); scanned = false; dirMtime = undefined
     }
     const now = await $.clock.now()
     if (scanned && now < quietUntil) return
-    const entries = scanned ? await watched($) : await $.fs.list(dir).catch(() => [])
+    const mtime = (await $.fs.stat(dir).catch(() => undefined))?.mtimeMs
+    const fresh = !scanned || mtime !== dirMtime ? await $.fs.list(dir).catch(() => undefined) : undefined
+    if (fresh) dirMtime = mtime
+    const entries = fresh ?? await watched($)
     scanned = true
     const byName = new Map(entries.map(en => [en.name, en]))
 
