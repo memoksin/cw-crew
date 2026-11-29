@@ -29,6 +29,25 @@ TMPDIR="$t/tmp" "$here/bin/cwwt" apply first
 [ -z "$(ls -A "$t/tmp")" ]
 printf 'worker\n' > "$wt/worker.txt"
 "$here/bin/cwwt" diff first | grep -q '^+worker'
+mkdir "$t/bin"
+real_git=$(command -v git)
+cat > "$t/bin/git" <<'EOF'
+#!/usr/bin/env bash
+if [ "${3:-}" = apply ] && [ "${4:-}" = --binary ]; then
+  echo 'simulated real apply failure' >&2
+  exit 1
+fi
+exec "$REAL_GIT" "$@"
+EOF
+chmod +x "$t/bin/git"
+base=$(cat .crew/.first.base)
+if REAL_GIT="$real_git" PATH="$t/bin:$PATH" TMPDIR="$t/tmp" "$here/bin/cwwt" apply first 2>"$t/apply.err"; then
+  echo 'FAIL: reported success after real apply failed'; exit 1
+fi
+grep -qF 'simulated real apply failure' "$t/apply.err"
+[ "$(cat .crew/.first.base)" = "$base" ]
+[ ! -e worker.txt ]
+"$here/bin/cwwt" diff first | grep -q '^+worker'
 "$here/bin/cwwt" apply first
 [ -f worker.txt ]
 [ -z "$("$here/bin/cwwt" diff first)" ]

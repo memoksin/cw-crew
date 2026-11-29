@@ -90,7 +90,8 @@ apply)
   git -C "$wt" diff --binary "$(cat "$basef")" "$(snap)" > "$patch"
   [ -s "$patch" ] || { echo "cwwt: $name has no changes"; rm -f "$patch" "$err"; exit 0; }
   if git -C "$repo" apply --check --binary "$patch" 2>"$err"; then
-    git -C "$repo" apply --binary "$patch" && git -C "$repo" apply --stat "$patch" | tail -1
+    git -C "$repo" apply --binary "$patch" || { rm -f "$err"; die "apply failed for $name; patch kept: $patch"; }
+    git -C "$repo" apply --stat "$patch" | tail -1
     # next apply/diff only shows what comes after this
     snap > "$basef"
   else
