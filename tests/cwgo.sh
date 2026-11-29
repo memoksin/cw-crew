@@ -25,6 +25,23 @@ ok() { echo "ok   $1"; }
 no() { echo "FAIL $1"; fails=$((fails + 1)); }
 check() { if eval "$2"; then ok "$1"; else no "$1"; fi; }
 
+# Run a second launch while the first is about to write its task, before its worker starts.
+mkdir "$t/race"
+echo first > "$t/first.md"
+echo second > "$t/second.md"
+cat > "$t/race.env" <<'EOF2'
+trap 'case $BASH_COMMAND in
+  "cat "*) trap - DEBUG
+    BASH_ENV= "$CWGO" race coder -P claude -- "$FAKE/second.md" > "$FAKE/second.out" ;;
+esac' DEBUG
+EOF2
+(cd "$t/race" && CW_FLEET="$t/race-fleet" CWGO="$here/bin/cwgo" BASH_ENV="$t/race.env" "$here/bin/cwgo" race coder -P claude -- "$t/first.md") > "$t/first.out"
+check "concurrent launches keep separate tasks and reports" '
+  cmp -s "$t/first.md" "$t/race-fleet/race.task" &&
+  cmp -s "$t/second.md" "$t/race-fleet/race.2.task" &&
+  grep -q "^=== FINISHED: race$" "$t/first.out" &&
+  grep -q "^=== FINISHED: race\.2$" "$t/second.out"'
+
 r=$t/repo; mkdir -p "$r"; cd "$r" || exit 1
 git init -q -b main && git config user.email t@t && git config user.name t
 printf 'one\ntwo\n' > a.txt && git add a.txt && git commit -qm init

@@ -40,15 +40,25 @@ fi
 fleet=${CW_FLEET:-$HOME/.claude/cw-runs/fleet/$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")}
 mkdir -p "$fleet"
 n=$name; i=2
-while [ -e "$fleet/$n.err" ]; do n=$name.$i; i=$((i + 1)); done
+# Reserve the task path before reading input; the worker's .err may not exist yet.
+while :; do
+  task=$fleet/$n.task
+  if [ ! -e "$fleet/$n.err" ] && [ ! -e "$task" ] && [ ! -L "$task" ]; then
+    (set -C; : > "$task") 2>/dev/null && break
+    [ -e "$task" ] || [ -L "$task" ] || die "cannot reserve slot $n"
+  fi
+  n=$name.$i; i=$((i + 1))
+done
+trap 'rm -f "$task"' EXIT
 if [ ${#files[@]} -gt 0 ]; then
-  cat "${files[@]}" > "$fleet/$n.task" || die "cannot read spec files"
+  cat "${files[@]}" > "$task" || die "cannot read spec files"
 elif [ ! -t 0 ]; then
-  cat > "$fleet/$n.task"
+  cat > "$task"
 else
   die "no task: give spec files after -- or the task on stdin"
 fi
-[ -s "$fleet/$n.task" ] || die "empty task"
+[ -s "$task" ] || die "empty task"
+trap - EXIT
 here=$(dirname "$0")
 . "$here/cwaccept.sh"
 echo $$ > "$fleet/$n.pid"
