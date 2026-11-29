@@ -450,6 +450,7 @@ jq -nc --arg role "$role" --arg model "$model" --arg provider "$provider" --arg 
   > "$log.meta"
 # The pane polls live/ (one empty marker per running worker), not the whole run dir.
 live="$logdir/live/${log##*/}"; mkdir -p "$logdir/live"; : > "$live"
+write_done() { echo "$rc" > "$log.done.tmp" && mv "$log.done.tmp" "$log.done"; }
 # Heartbeat for the pane: stops when cw dies (killed, no .done: the marker stays) or finishes. fds closed so $(cw ...) callers never wait on it.
 ( while kill -0 $$ 2>/dev/null && [ ! -e "$log.done" ]; do touch "$log.hb"; sleep 30; done ) </dev/null >/dev/null 2>&1 &
 # A tool command that outlived its own timeout (e.g. blocked on a full pipe) keeps `claude -p` from
@@ -720,7 +721,7 @@ if [ -n "$priority" ]; then
     skip=${CW_SKIP:+$CW_SKIP:}$provider
     if { [ "$provider" != codex ] && [ "$provider" != agy ] || { [ -z "$resume" ] && { [ "$role" != coder ] || { [ -n "$tree0" ] && [ "$tree1" = "$tree0" ]; }; }; }; } \
        && (export CW_SKIP=$skip; case $provider in codex|agy) resume="" ;; *) resume=$sid ;; esac; select_provider); then
-      echo "$rc" > "$log.done"; rm -f "$live"
+      write_done; rm -f "$live"
       again=("${argv[@]}")
       if [ "$provider" = codex ] || [ "$provider" = agy ]; then
         rm -f "$logdir/dirs/.codex-limits" "$logdir/dirs/.agy-usage"
@@ -738,7 +739,7 @@ fi
 # stops here, so the lead can hand that tree to a fresh Claude worker.
 case $([ -z "$priority" ] && [ -n "$cdx" ] && jq -r '.subtype // ""' "$log.json" 2>/dev/null) in usage_limit|context_limit)
   if [ -z "$resume" ] && { [ "$role" != coder ] || { [ -n "$tree0" ] && [ "$tree1" = "$tree0" ]; }; }; then
-    echo "$rc" > "$log.done"; rm -f "$live" "$logdir/dirs/.codex-limits"
+    write_done; rm -f "$live" "$logdir/dirs/.codex-limits"
     echo "cw: codex stopped ($(jq -r .subtype "$log.json")), no file changes; rerunning on Claude" >&2
     CW_CODEX=0 exec "$0" "${argv[@]}" <<< "$spec"
   fi ;;
@@ -771,7 +772,7 @@ case $(printf '%s' "$perm" | tr '[:upper:]' '[:lower:]') in none|none[.,:\ ]*|n/
 [ -n "$q" ] && printf '%s\n' "$q" > "$log.ask"
 secs=$(( $(date +%s) - start ))
 if ! jq -e . "$log.json" >/dev/null 2>&1; then
-  echo "$rc" > "$log.done"; rm -f "$live"
+  write_done; rm -f "$live"
   echo "cw: worker produced no JSON (rc=$rc, 142 = timeout)"; tail -5 "$log.err"
   sid=$(jq -sr 'map(select(.e=="init")) | last | .sid // empty' "$log.events" 2>/dev/null)
   [ -n "$sid" ] && printf '%s\n' "$dir" > "$logdir/dirs/$sid"
@@ -816,7 +817,7 @@ $(tail -20 "$log.accept")"
   printf '{"e":"accept_end","ok":%s,"rc":%s,"t":%s}\n' "$([ $arc -eq 0 ] && echo true || echo false)" "$arc" "$(( $(date +%s) * 1000 ))" >> "$log.events"
 fi
 [ "$sch" = " schema=pass" ] && jq -c .structured_output "$log.json"
-echo "$rc" > "$log.done"; rm -f "$live"
+write_done; rm -f "$live"
 [ -n "$wtname" ] && echo "[cw WT $wtname dir=$dir  merge: cwwt diff|apply|rm $wtname]" >&2
 jq -r --arg r "$role" --arg e "$effort" --arg es "$effort_src" --arg rc "$rc" --arg s "$secs" --arg l "$log.json" '
   "[cw \($r) \(.modelUsage|keys|join(",")) effort=\($e)(\($es)) rc=\($rc) \(.subtype) sid=\(.session_id) turns=\(.num_turns)"

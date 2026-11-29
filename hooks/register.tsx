@@ -86,20 +86,14 @@ async function poll($: EngineInterface) {
     for (const en of entries) {
       if (!en.name.endsWith('.meta')) continue
       const id = en.name.slice(0, -'.meta'.length)
-      if (!metas.has(id)) {
+      let meta = metas.get(id)
+      if (meta === null) continue
+      if (!meta) {
         if (now - en.mtimeMs > DAY) { metas.set(id, null); continue }
         const text = await readText($, en.name)
-        let meta: Meta | undefined
         try { meta = text ? (JSON.parse(text) as Meta) : undefined } catch { meta = undefined }
         if (!meta) continue
-        // A resumed/restarted lead gets a new session id: keep showing the workers still running from before.
-        const hb = byName.get(`${id}.hb`)
-        const live = !byName.has(`${id}.done`) && (hb ? now - hb.mtimeMs < STALE_MS
-          : now / 1000 - meta.start < (meta.tmo ?? 3600) + 2400)   // no .hb (older cw): + cw's acceptance run
-        metas.set(id, meta.session === session || live ? meta : null)
       }
-      const meta = metas.get(id)
-      if (!meta) continue
       const run = runs.get(id) ?? { id, meta, events: [], size: -1, final: false }
       if (run.final) {
         // The lead closed the request without a resume (cwopen -x): lower the hand.
@@ -108,18 +102,26 @@ async function poll($: EngineInterface) {
       }
       const ev = byName.get(`${id}.events`)
       const done = byName.get(`${id}.done`)
+      const code = done && (await readText($, done.name))?.trim()
+      const rc = code && /^\d+$/.test(code) && Number(code) <= 255 ? Number(code) : undefined
+      const hb = byName.get(`${id}.hb`)
+      if (!metas.has(id)) {
+        // A resumed/restarted lead gets a new session id: keep showing the workers still running from before.
+        const live = rc === undefined && (hb ? now - hb.mtimeMs < STALE_MS
+          : now / 1000 - meta.start < (meta.tmo ?? 3600) + 2400)   // no .hb (older cw): + cw's acceptance run
+        if (meta.session !== session && !live) { metas.set(id, null); continue }
+        metas.set(id, meta)
+      }
       let next: Tracked = run
-      // The events file is complete once .done exists, so read it one last time then.
-      if (ev && (ev.size !== run.size || done)) {
+      // Read the events one last time when .done contains an exit code.
+      if (ev && (ev.size !== run.size || rc !== undefined)) {
         next = { ...next, events: parseEvents((await readText($, ev.name)) ?? ''), size: ev.size }
       }
-      if (done) {
-        const rc = Number.parseInt((await readText($, done.name)) ?? '', 10)
+      if (done && rc !== undefined) {
         const question = byName.has(`${id}.ask`) ? (await readText($, `${id}.ask`))?.trim() : undefined
-        next = { ...next, rc: Number.isNaN(rc) ? 1 : rc, doneAt: done.mtimeMs, question, final: true }
+        next = { ...next, rc, doneAt: done.mtimeMs, question, final: true }
       } else {
         // Not final: a heartbeat that resumes (laptop woke up) brings the worker back.
-        const hb = byName.get(`${id}.hb`)
         const died = !!hb && now - hb.mtimeMs > STALE_MS
         if (died !== (next.rc === DIED)) next = died ? { ...next, rc: DIED, doneAt: hb.mtimeMs } : { ...next, rc: undefined, doneAt: undefined }
       }

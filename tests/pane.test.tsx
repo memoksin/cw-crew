@@ -47,6 +47,38 @@ test('first sight announces recent completions and failed tests, but not old run
   expect(toasts.length).toBe(2)
 })
 
+test('an empty or invalid .done is retried until it contains an exit code', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  mock.env(on, { CW_LOG_DIR: DIR, HOME: '/h' })
+  const files: Record<string, string> = {
+    ...FILES, 'a.done': '',
+    'a.events': `${FILES['a.events']}\n${JSON.stringify({ e: 'result', ok: true, t: NOW - 1000 })}\n`,
+  }
+  on('fs.list', async (_$, e) => ({ value: e.path === DIR
+    ? Object.entries(files).map(([name, text]) => ({ name, kind: 'file', size: text.length, mtimeMs: NOW - 1000 }))
+    : [] }) as never)
+  on('fs.stat', statOf(files))
+  on('fs.read', async (_$, e) => {
+    const name = e.path.slice(DIR.length + 1)
+    return name in files ? { value: files[name] } as never : { deny: `no ${name}` } as never
+  })
+  const toasts: string[] = []
+  on('ui.toast', async (_$, e) => { toasts.push(e.text); return { value: undefined } as never })
+  on('session.id', async () => ({ value: 's' }) as never)
+  on('session.start', async (_$, e) => e as never)
+  for (const ev of ['command.register', 'ui.status', 'ui.log', 'ui.blit'] as const) on(ev, async () => ({ value: undefined }) as never)
+  on('ui.open', async () => ({ value: { isPlaced: true } }) as never)
+  await $.session.start({ cwd: '/w' } as never)
+  await clock.advance(500)
+  expect(toasts).toEqual([])
+  files['a.done'] = '0junk'
+  await clock.advance(500)
+  expect(toasts).toEqual([])
+  files['a.done'] = '0\n'
+  await clock.advance(500)
+  expect(toasts).toEqual(['✓ alpha (coder) done'])
+})
+
 for (const surface of ['terminal', 'desktop'] as const) test(`${surface}: the crew pane draws cards with a details button, opens the detail view and goes back`, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   mock.env(on, { CW_LOG_DIR: DIR, HOME: '/h' })
