@@ -70,7 +70,10 @@ ok_bool=false
 [ "$verdict" = ok ] && ok_bool=true
 now=$(date +%s)
 
-jq -nc --argjson ok "$ok_bool" --arg note "$note" --argjson t "$now" \
-  '{"ok":$ok,"note":$note,"t":$t}' > "$base.verdict"
+if ! jq -nc --argjson ok "$ok_bool" --arg note "$note" --argjson t "$now" \
+  '{"ok":$ok,"note":$note,"t":$t}' > "$base.verdict"; then
+  echo "cwmark: could not write '$base.verdict'" >&2
+  exit 1
+fi
 
 echo "cwmark: $(basename "$base") $verdict"

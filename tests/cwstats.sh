@@ -81,6 +81,10 @@ bash "$here/bin/cwmark" fake-worker bad "output mismatch"
 
 check "cwmark unknown run exits 2" 'bash "$here/bin/cwmark" nonexistent ok 2>/dev/null; [ $? = 2 ]'
 
+: > "$t/unwritable.meta"
+mkdir "$t/unwritable.verdict" || exit 1
+check "cwmark failed verdict write exits nonzero with an error and no success output" '! bash "$here/bin/cwmark" "$t/unwritable" ok >"$t/mark.out" 2>"$t/mark.err" && [ -s "$t/mark.err" ] && [ ! -s "$t/mark.out" ]'
+
 # ──── text output checks ────
 out=$(bash "$here/bin/cwstats" --days 1)
 row() { echo "$out" | grep -E "$1" | head -1; }
