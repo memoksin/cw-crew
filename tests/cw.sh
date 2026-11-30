@@ -96,6 +96,22 @@ check "-W w1: the worktree's changes" 'grep -q "^+from worker" "$t/prompt" && gr
 CW_FLEET=$t/fleet "$here/bin/cwgo" rv reviewer -W w1 <<< "x" >/dev/null 2>&1
 check "cwls shows a finished reviewer as done" 'CW_FLEET=$t/fleet "$here/bin/cwls" | grep -qE "^rv +done "'
 
+# cwwait: ignore [cw WT ...] until [cw <role> ...] arrives
+mkdir -p "$t/fleet-wt"
+echo '[cw WT w1 dir=/tmp/w1  merge: cwwt diff|apply|rm w1]' > "$t/fleet-wt/w1.err"
+sleep 15 & spid=$!; echo "$spid" > "$t/fleet-wt/w1.pid"
+(sleep 1; printf '[cw coder claude rc=0 success sid=sid-wt turns=1 1s log=%s/x.err]\n[cw ASK sid=sid-wt q=hi]\n' "$t" >> "$t/fleet-wt/w1.err") &
+out=$(CW_FLEET=$t/fleet-wt "$here/bin/cwwait" 2>&1)
+kill "$spid" 2>/dev/null || true
+check "cwwait waits past [cw WT ...] for [cw <role> ...] and open requests" 'echo "$out" | grep -q "^\[cw coder " && echo "$out" | grep -q "^OPEN w1:"'
+
+# cwopen: empty sid must not match "resume":"" in non-resumed .meta files
+mkdir -p "$t/fleet-open"
+printf '[cw coder claude rc=1 error_during_execution turns=1 1s log=%s/no.err]\n[cw ASK sid= q=why]\n' "$t" > "$t/fleet-open/qempty.err"
+touch -t 202001010000 "$t/fleet-open/qempty.err"
+printf '{"ts":"2026-01-01T00:00:00Z","resume":""}\n' > "$CW_LOG_DIR/9999-coder-x.meta"
+check "cwopen: empty sid is not answered by non-resumed runs" '! "$here/bin/cwopen" -q "" "$t/fleet-open/qempty.err" && CW_FLEET=$t/fleet-open "$here/bin/cwls" | grep -qE "^qempty +QUESTION +"'
+
 # Other roles keep their setup.
 "$here/bin/cw" scout <<< "x" >/dev/null 2>&1
 check "scout unchanged: Haiku, low, read-only, 40 turns" 'arg haiku && arg low && arg Read,Bash && arg 40 && ! grep -q "<diff" "$t/prompt"'
@@ -414,6 +430,8 @@ echo "{\"type\":\"turn.completed\",\"usage\":{}}"
 CW_CODEX=1 "$here/bin/cw" coder -M sol <<< "x" >/dev/null 2>&1
 sp=$(ls -t "$CW_LOG_DIR"/*.sp | head -1)
 check "rules: codex model_instructions_file carries the rules" 'grep -q "CX-RULES-XYZ" "$sp" && grep -q "<project-rules" "$sp"'
+CW_PRIORITY=claude "$here/bin/cw" scout <<< "x" >/dev/null 2>&1
+check "rules: CW_PRIORITY=claude includes project-rules" 'spof | grep -q "<project-rules" && spof | grep -q "CX-RULES-XYZ"'
 rm -f "$t/bin/codex"; cd "$r" || exit 1
 # Escalation on failed acceptance (-X / CW_ESCALATE=1): once, one level up, never past high.
 acc="if [ -e '$t/esc-ok' ]; then exit 0; else touch '$t/esc-ok'; echo 'FAIL boom'; exit 1; fi"

@@ -8,8 +8,11 @@
 logdir=${CW_LOG_DIR:-$HOME/.claude/cw-runs}
 # $1 sid, $2 file written when the question was asked: only a resume started after it counts
 answered() {
+  [ -n "${1:-}" ] || return 1
   local m
-  for m in $(grep -lF "\"resume\":\"$1\"" "$logdir"/*.meta 2>/dev/null); do
+  for m in "$logdir"/*.meta; do
+    [ -e "$m" ] || continue
+    grep -qF "\"resume\":\"$1\"" "$m" 2>/dev/null || continue
     [ -z "${2:-}" ] || [ "$m" -nt "$2" ] && return 0
   done
   return 1

@@ -19,7 +19,7 @@ show() {   # $1 = .err file
 if [ $# -gt 0 ]; then
   while true; do
     for f in "$@"; do
-      if grep -q '^\[cw ' "$f" 2>/dev/null; then show "$f"; exit 0; fi
+      if grep -qE '^\[cw (scout|coder|reviewer) ' "$f" 2>/dev/null; then show "$f"; exit 0; fi
     done
     sleep 10
   done
@@ -33,7 +33,7 @@ while true; do
     [ -e "$f" ] || continue
     base=${f%.err}
     [ -e "$base.seen" ] && continue
-    if grep -q '^\[cw ' "$f" 2>/dev/null; then
+    if grep -qE '^\[cw (scout|coder|reviewer) ' "$f" 2>/dev/null; then
       show "$f"; touch "$base.seen"; done_any=1
     elif [ -f "$base.pid" ] && kill -0 "$(cat "$base.pid")" 2>/dev/null; then
       running=$((running + 1))

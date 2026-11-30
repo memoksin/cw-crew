@@ -350,6 +350,7 @@ if [ -n "$cdx" ]; then
   fi
 fi
 provider=claude; [ -z "$cdx" ] || provider=codex
+fi
 # Project rules: the work dir's own instruction file (nearest to the git root wins), after the static role text.
 if [ "${CW_RULES:-1}" != 0 ] && groot=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) && [ -n "$groot" ]; then
   d=$(cd "$dir" && pwd -P); groot=$(cd "$groot" && pwd -P); rf=""
@@ -365,7 +366,6 @@ if [ "${CW_RULES:-1}" != 0 ] && groot=$(git -C "$dir" rev-parse --show-toplevel 
     [ "$(wc -c < "$rf")" -gt "$rmax" ] && rtxt+=$'\n'"[cut at $rmax bytes: Read $rf for the rest]"
     sp+=$'\n\n'"<project-rules path=\"$rf\">"$'\n'"$rtxt"$'\n</project-rules>'
   fi
-fi
 fi
 
 [ -n "$saved_model" ] && model=$saved_model
@@ -419,7 +419,7 @@ args+=(--effort "$effort" "${adddirs[@]+"${adddirs[@]}"}")
 # agy picks reasoning effort by model name (gemini-4-hydrogen-low ... -xhigh).
 [ "${provider:-}" != agy ] || { case $effort in max) model+=-xhigh ;; *) model+=-$effort ;; esac; }
 log="$logdir/$(date +%Y%m%d-%H%M%S)-$role-$$"
-if [ -n "$priority" ]; then while [ -e "$log.meta" ]; do log=$log-next; done; fi
+while [ -e "$log.meta" ]; do log=$log-next; done
 start=$(date +%s)
 tree0=$(snap)
 # Nested launches inherit the parent session's vars and can hang or refuse to start.
