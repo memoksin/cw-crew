@@ -18,7 +18,7 @@ from cwcrew import platform as plat
 from cwcrew.out import err, out
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Sequence
 
 BIN = Path(__file__).resolve().parents[2] / "bin"
 USAGE = "usage: cwgo [-d] [-A] NAME scout|coder|reviewer [cw options...] [-- spec.md...]"
@@ -71,11 +71,6 @@ def parse_args(argv: Sequence[str]) -> Options:
             break
         args.append(item)
     return Options(detach, auto, name, tuple(args), tuple(files))
-
-
-def settings_env(env: Mapping[str, str]) -> dict[str, str]:
-    """Only the CW_* settings cwgo reads: a bad CW_PRIORITY etc. is the worker's problem (it dies, cwgo reports it)."""
-    return {k: v for k, v in env.items() if k.startswith(SETTINGS)}
 
 
 def option_value(args: Sequence[str], flag: str) -> str:
@@ -234,21 +229,15 @@ def _git(root: Path, *args: str) -> tuple[int, str]:
     return done.returncode, done.stdout + done.stderr
 
 
-def _meta_state(errfile: Path) -> tuple[bool, contract.MetaLine | contract.MetaLineShort | None]:
-    """(has an open ASK/PERM line, the last `[cw coder ...]` meta line)."""
-    asked = False
-    meta: contract.MetaLine | contract.MetaLineShort | None = None
-    for line in _read(errfile).splitlines():
-        if re.match(r"\[cw (ASK|PERM)", line):
-            asked = True
-        if line.startswith("[cw coder "):
-            try:
-                parsed = contract.parse_err_line(line)
-            except contract.ContractError:
-                continue
-            if isinstance(parsed, (contract.MetaLine, contract.MetaLineShort)):
-                meta = parsed
-    return asked, meta
+def meta_state(errfile: Path) -> tuple[bool, str]:
+    """(has an ASK/PERM line, the last `[cw coder ...]` line or "").
+
+    The last line decides, parsed or not, as in bash.
+    """
+    lines = _read(errfile).splitlines()
+    asked = any(re.match(r"\[cw (ASK|PERM)", line) for line in lines)
+    metas = [line for line in lines if line.startswith("[cw coder ")]
+    return asked, metas[-1] if metas else ""
 
 
 def _review(ctx: Ctx) -> str | None:
@@ -275,15 +264,15 @@ def _review(ctx: Ctx) -> str | None:
 def apply_worker(ctx: Ctx, cfg: config.Config) -> int:  # noqa: C901, PLR0911, PLR0912
     fleet, n, root = ctx.fleet, ctx.name, ctx.root
     cwwt = str(BIN / "cwwt")
-    asked, meta = _meta_state(fleet / f"{n}.err")
+    asked, meta = meta_state(fleet / f"{n}.err")
     first = first_nonblank(_read(fleet / f"{n}.out"))
     if asked:
         _noapp(ctx, "worker has an open question or permission request")
         return 0
-    if meta is None or meta.rc != 0:
+    if not contract.has_rc(meta, 0):
         _noapp(ctx, "worker did not finish with rc=0")
         return 0
-    if not (isinstance(meta, contract.MetaLine) and meta.accept is not None and meta.accept.passed):
+    if " accept=pass" not in meta:
         _noapp(ctx, "no accept=pass")
         return 0
     if not report_is_done(first):
@@ -419,12 +408,12 @@ def start(opts: Options, fleet: Path) -> tuple[str, subprocess.Popen[str]]:
 
 def run(argv: Sequence[str]) -> int:
     opts = parse_args(argv)
-    cfg = config.current(env=settings_env(os.environ))
+    cfg = config.current_for(*SETTINGS)
     worktree = accept = ""
     root = Path()
     if opts.auto:
         worktree, accept = option_value(opts.args, "-W"), option_value(opts.args, "-T")
-        if not (opts.args[0] == "coder" and worktree and accept):
+        if not (opts.args[:1] == ("coder",) and worktree and accept):
             msg = "-A needs role coder with both -W <name> and -T <cmd>"
             raise GoError(msg)
         top = config.project_root(Path.cwd())

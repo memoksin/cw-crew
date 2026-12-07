@@ -92,9 +92,21 @@ def test_tail_lines_and_exit_code() -> None:
     assert go.exit_code(3) == 3  # noqa: PLR2004
 
 
-def test_settings_env_keeps_only_cwgo_settings() -> None:
-    env = {"CW_FLEET": "f", "CW_APPLY_LINES": "1", "CW_PRIORITY": "nonesuch", "PATH": "/bin"}
-    assert go.settings_env(env) == {"CW_FLEET": "f", "CW_APPLY_LINES": "1"}
+def test_current_for_ignores_unrelated_bad_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CW_PRIORITY", "nonesuch")
+    monkeypatch.setenv("CW_FLEET", "/f")
+    assert config.current_for(*go.SETTINGS).fleet == "/f"
+
+
+def test_last_coder_line_decides_even_when_it_does_not_parse(tmp_path: Path) -> None:
+    err = tmp_path / "w.err"
+    _ = err.write_text("[cw coder m rc=0 success accept=pass]\n[cw coder ODD rc=1]\n", encoding="utf-8")
+    assert go.meta_state(err) == (False, "[cw coder ODD rc=1]")
+
+
+def test_auto_without_role_is_a_usage_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert go.main(["-A", "n", "--", "spec.md"]) == 2  # noqa: PLR2004
 
 
 def test_open_request_hint(tmp_path: Path) -> None:

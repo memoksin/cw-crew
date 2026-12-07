@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from cwcrew import config
 from cwcrew.fleet import codex_limits, go, kill, ls, mark, stats, wait, wt
 from cwcrew.fleet import open as open_
 from cwcrew.out import err
@@ -32,4 +33,8 @@ def main(argv: Sequence[str]) -> int:
     if entry is None:
         err(f"cwcrew: {name} is not ported yet")
         return 2
-    return entry(rest)
+    try:
+        return entry(rest)
+    except config.ConfigError as e:
+        err(f"{name}: {e}")
+        return 2

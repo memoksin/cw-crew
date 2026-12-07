@@ -241,6 +241,11 @@ def current(env: Mapping[str, str] | None = None, cwd: Path | None = None, home:
     return load(env, _text(home / ".claude" / "cw.json"), project)
 
 
+def current_for(*prefixes: str) -> Config:
+    """`current()` seeing only the CW_* env settings a command reads: a bad unrelated one cannot break it."""
+    return current(env={k: v for k, v in os.environ.items() if k.startswith(prefixes)})
+
+
 def log_dir(cfg: Config, home: Path | None = None) -> Path:
     return Path(cfg.log_dir) if cfg.log_dir else (Path.home() if home is None else home) / ".claude" / "cw-runs"
 

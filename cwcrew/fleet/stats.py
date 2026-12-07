@@ -466,7 +466,7 @@ def main(argv: Sequence[str]) -> int:
         err(USAGE)
         return 2
     days, export = parsed
-    logdir = config.log_dir(config.current())
+    logdir = config.log_dir(config.current_for("CW_FLEET", "CW_LOG_DIR", "CW_WAIT_REPORT"))
     if not logdir.is_dir():
         err(f"cwstats: cannot open {logdir}: not a directory")
         return 1

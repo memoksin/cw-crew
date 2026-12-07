@@ -63,7 +63,7 @@ def describe(err_file: Path, resume_map: list[tuple[str, int]], log_dir: Path) -
 
 def main(argv: Sequence[str]) -> int:
     _ = argv
-    cfg = config.current()
+    cfg = config.current_for("CW_FLEET", "CW_LOG_DIR", "CW_WAIT_REPORT")
     fleet = config.fleet_dir(cfg)
     if not fleet.is_dir():
         err(f"cwls: no fleet at {fleet}")

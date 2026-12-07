@@ -93,7 +93,7 @@ def main(argv: Sequence[str]) -> int:
     if stdout_is_discarded():
         err(REFUSAL)
         return 2
-    cfg = config.current()
+    cfg = config.current_for("CW_FLEET", "CW_LOG_DIR", "CW_WAIT_REPORT")
     if argv:
         return wait_files(argv, cfg.wait_report)
     fleet = config.fleet_dir(cfg)
