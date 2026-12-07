@@ -49,7 +49,7 @@ class Verdict:
 def run(command: str, workdir: Path, out_file: Path, *, timeout: int, fail_re: str) -> Verdict:
     """`bash -c command` in the worker's dir, stdout+stderr to out_file; rc 142 on timeout."""
     bash = shutil.which("bash") or "bash"
-    with out_file.open("w", encoding="utf-8") as f:
+    with out_file.open("w", encoding="utf-8", newline="\n") as f:
         rc = platform.run_limited(
             [bash, "-c", command], timeout=timeout, cwd=workdir, stdout=f, stderr=subprocess.STDOUT
         )

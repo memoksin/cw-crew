@@ -233,3 +233,14 @@ def test_run_limited_times_out_with_142(tmp_path: Path) -> None:
     assert platform.run_limited([str(tmp_path / "missing")], timeout=30) == platform.NOT_FOUND_RC
     assert platform.signal_exit_code(-15) == TERM_RC
     assert platform.keychain_secret("") == ""
+
+
+def test_project_rules_walks_up_from_a_subdir_to_the_git_root(tmp_path: Path) -> None:
+    repo, sub = tmp_path / "r", tmp_path / "r" / "a" / "b"
+    sub.mkdir(parents=True)
+    _ = subprocess.run(["git", "init", "-q", str(repo)], check=True)  # noqa: S603, S607
+    _ = (repo / "AGENTS.md").write_text("RULES-XYZ\n", encoding="utf-8")
+    got = cw.project_rules(str(sub), config.load({}, None, None))
+    top = runner.git_out(sub, "rev-parse", "--show-toplevel")
+    why = f"top={top!r} realpath(sub)={os.path.realpath(sub)!r} realpath(top)={os.path.realpath(top)!r}"
+    assert "RULES-XYZ" in got, why

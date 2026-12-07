@@ -27,6 +27,10 @@ def test_is_pid_rejects_the_rest(text: str) -> None:
         ("/usr/bin/python3 -m cwcrew cw coder -t 60", True),
         ("python -m cwcrew cwkill 5", False),
         ("python -m cwcrew cwgo w coder", False),
+        (r"C:\py\python.exe C:\w\cw coder x", True),
+        (r'C:\py\python.exe "C:\my dir\cw" scout', True),
+        (r"C:\py\python.exe C:\w\mycw coder", False),
+        (r"C:\w\cwkill 5", False),
         (None, False),
     ],
 )

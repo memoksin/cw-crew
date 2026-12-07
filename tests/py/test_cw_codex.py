@@ -75,7 +75,7 @@ def get(obj: object, *path: str) -> object:
 
 def settings(env: Env) -> Json:
     lines = [a for a in env.args() if a.startswith('{"language"')]
-    assert lines, "claude got no settings JSON"
+    assert lines, f"claude got no settings JSON; last run: {env.last}"
     return cast("Json", json.loads(lines[0]))
 
 

@@ -163,7 +163,7 @@ def test_create_reuses_the_worktree_and_lists_and_paths_it(env: Env, proj: Path)
     assert (inside.rc, inside.out.strip()) == (OK, str(wt))
     listed = env.run("cwwt", "list", cwd=proj)
     assert listed.rc == OK
-    assert str(wt) in listed.out
+    assert wt.as_posix() in listed.out.replace("\\", "/")  # git prints C:/... on Windows
 
 
 def test_rm_removes_worktrees_and_their_base_files(env: Env, proj: Path) -> None:

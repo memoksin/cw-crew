@@ -95,7 +95,7 @@ def _run(  # noqa: PLR0913
 ) -> subprocess.CompletedProcess[bytes]:
     """Run argv (no shell). stdout is captured only on request; stderr is inherited unless err_to is given."""
     try:
-        return subprocess.run(  # noqa: S603
+        return platform.run(
             list(argv),
             cwd=cwd,
             env=env,
@@ -188,14 +188,14 @@ def _carry(t: Tree) -> None:
 
 def _copy_untracked(t: Tree, nul_list: bytes) -> None:
     try:
-        packer = subprocess.Popen(
-            ["tar", "--null", "-cf", "-", "-T", "-"],  # noqa: S607
+        packer = platform.popen(
+            ["tar", "--null", "-cf", "-", "-T", "-"],
             cwd=t.repo,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
         )
-        unpacker = subprocess.Popen(  # noqa: S603
-            ["tar", "-xf", "-", "-C", str(t.wt)],  # noqa: S607
+        unpacker = platform.popen(
+            ["tar", "-xf", "-", "-C", str(t.wt)],
             stdin=packer.stdout,
         )
     except OSError:
@@ -277,7 +277,7 @@ def create(t: Tree, keep: Sequence[str]) -> int:
         n = _copy_ignored(t, [*listed, *keep])
         try:
             tree = snap(t)
-            _ = t.basef.write_text(f"{tree}\n", encoding="utf-8")
+            _ = t.basef.write_text(f"{tree}\n", encoding="utf-8", newline="\n")
         except OSError:
             die(f"could not save base for {t.name}")
         done = True

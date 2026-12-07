@@ -227,7 +227,7 @@ def test_ps_failure_raises_named_error(monkeypatch: pytest.MonkeyPatch) -> None:
     def boom(*_a: object, **_k: object) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(["ps"], 2, "", "bad")
 
-    monkeypatch.setattr(plat.subprocess, "run", boom)
+    monkeypatch.setattr(plat, "run", boom)
     with pytest.raises(plat.PlatformError, match="bad"):
         _ = plat.parent_pid(1234)
 
@@ -236,7 +236,7 @@ def _fake_ps(monkeypatch: pytest.MonkeyPatch, rc: int, out: str) -> None:
     def run(*_a: object, **_k: object) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(["ps"], rc, out, "")
 
-    monkeypatch.setattr(plat.subprocess, "run", run)
+    monkeypatch.setattr(plat, "run", run)
 
 
 def test_ps_row_parsing(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -12,7 +12,10 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import IO
+from typing import IO, TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping, Sequence
 
 if sys.platform == "win32":  # pragma: no cover - Windows-only stdlib module
     import msvcrt
@@ -27,6 +30,38 @@ class PlatformError(RuntimeError):
     """An OS tool (ps, taskkill, PowerShell) failed in a way that is not 'no such process'."""
 
 
+# Untyped view of subprocess.run: its overloads cannot resolve through **kw.
+_subprocess_run: Callable[..., subprocess.CompletedProcess[Any]] = subprocess.run
+
+
+def exe(name: str, env: Mapping[str, str] | None = None) -> str:
+    """argv[0] resolved on PATH (env's, else ours), so every OS picks the same file.
+
+    CreateProcess would look in System32 and the cwd before PATH and find only .exe (npm installs .cmd).
+    Raises FileNotFoundError like subprocess does when nothing matches.
+    """
+    if any(sep and sep in name for sep in (os.sep, os.altsep)):
+        return name
+    found = shutil.which(name, path=(os.environ if env is None else env).get("PATH", os.defpath))
+    if found is None:
+        raise FileNotFoundError(2, f"{name}: not found on PATH")
+    return found
+
+
+def run(argv: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[Any]:  # noqa: ANN401
+    """subprocess.run with argv[0] resolved by exe() and UTF-8 text. The only run in cwcrew (test_portability)."""
+    if kw.get("text"):
+        kw.setdefault("encoding", "utf-8")
+    return _subprocess_run([exe(argv[0], kw.get("env")), *argv[1:]], **kw)
+
+
+def popen(argv: Sequence[str], **kw: Any) -> subprocess.Popen[Any]:  # noqa: ANN401
+    """subprocess.Popen with argv[0] resolved by exe() and UTF-8 text."""
+    if kw.get("text"):
+        kw.setdefault("encoding", "utf-8")
+    return subprocess.Popen([exe(argv[0], kw.get("env")), *argv[1:]], **kw)  # noqa: S603
+
+
 def spawn(  # noqa: PLR0913
     argv: list[str],
     *,
@@ -39,9 +74,8 @@ def spawn(  # noqa: PLR0913
 ) -> subprocess.Popen[str]:
     """Start argv as the leader of its own process group (POSIX session / Windows process group)."""
     if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
-        # CreateProcess finds only .exe on PATH; npm installs claude/codex as .cmd.
-        return subprocess.Popen(  # noqa: S603
-            [shutil.which(argv[0]) or argv[0], *argv[1:]],
+        return popen(
+            argv,
             cwd=cwd,
             env=env,
             stdin=stdin,
@@ -52,7 +86,7 @@ def spawn(  # noqa: PLR0913
             errors=errors,
             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
         )
-    return subprocess.Popen(  # noqa: S603
+    return popen(
         argv,
         cwd=cwd,
         env=env,
@@ -87,8 +121,8 @@ def _reap(pid: int) -> None:
 def kill_tree(pid: int, *, grace: float = 5.0) -> bool:
     """Stop pid and everything it started. POSIX: TERM to the group, KILL after grace. False if nothing was there."""
     if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
-        done = subprocess.run(  # noqa: S603
-            ["taskkill", "/T", "/F", "/PID", str(pid)],  # noqa: S607
+        done = run(
+            ["taskkill", "/T", "/F", "/PID", str(pid)],
             capture_output=True,
             text=True,
             check=False,
@@ -125,15 +159,15 @@ def _ps_row(pid: int) -> tuple[int, str] | None:
             f"$p = Get-CimInstance Win32_Process -Filter 'ProcessId={pid}'; "
             'if ($p) { "$($p.ParentProcessId) $($p.CommandLine)" }'
         )
-        done = subprocess.run(  # noqa: S603
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],  # noqa: S607
+        done = run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
             capture_output=True,
             text=True,
             check=False,
         )
     else:
-        done = subprocess.run(  # noqa: S603
-            ["ps", "-o", "ppid=,command=", "-p", str(pid)],  # noqa: S607
+        done = run(
+            ["ps", "-o", "ppid=,command=", "-p", str(pid)],
             capture_output=True,
             text=True,
             check=False,
@@ -173,8 +207,8 @@ def ancestors(pid: int) -> list[int]:
 def kill(pid: int) -> bool:
     """Ask one process to stop (TERM; taskkill on Windows). False if it is already gone."""
     if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
-        done = subprocess.run(  # noqa: S603
-            ["taskkill", "/F", "/PID", str(pid)],  # noqa: S607
+        done = run(
+            ["taskkill", "/F", "/PID", str(pid)],
             capture_output=True,
             text=True,
             check=False,
@@ -285,7 +319,7 @@ def keychain_secret(service: str) -> str:
     security = shutil.which("security")
     if security is None:
         return ""
-    done = subprocess.run(  # noqa: S603 - fixed tool, service name as one argv item
+    done = run(
         [security, "find-generic-password", "-s", service, "-w"],
         capture_output=True,
         text=True,

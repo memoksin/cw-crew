@@ -23,8 +23,21 @@ def is_api() -> bool:
     return "ANTHROPIC_API_KEY" in ENV
 
 
+def inline_files(args: list[str]) -> list[str]:
+    """Record --settings <file> and --system-prompt-file <file> as the inline text they carry."""
+    out: list[str] = []
+    it = iter(args)
+    for a in it:
+        if a in ("--settings", "--system-prompt-file"):
+            value = next(it, "")
+            out += ["--settings" if a == "--settings" else "--system-prompt", Path(value).read_text(encoding="utf-8")]
+        else:
+            out.append(a)
+    return out
+
+
 def main() -> int:
-    args = sys.argv[1:]
+    args = inline_files(sys.argv[1:])
     _ = (FAKE / "args").write_text("".join(a + "\n" for a in args), encoding="utf-8")
     _ = (FAKE / "prompt").write_text(sys.stdin.read(), encoding="utf-8")
     _ = (FAKE / "ep").write_text(ENV.get("CLAUDE_CODE_ENTRYPOINT", ""), encoding="utf-8")

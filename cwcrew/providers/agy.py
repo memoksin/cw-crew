@@ -91,7 +91,7 @@ def quota(cfg: Config, logdir: Path, ah: Path) -> tuple[int | None, int | None]:
     cache = logdir / "dirs" / USAGE
     if not platform.is_fresh(cache, cfg.agy_ttl) or not cache.is_file() or cache.stat().st_size == 0:
         tmp = cache.with_name(f"{USAGE}.{os.getpid()}")
-        with tmp.open("w", encoding="utf-8") as f:
+        with tmp.open("w", encoding="utf-8", newline="\n") as f:
             rc = platform.run_limited(
                 ["agy", "-p", "/usage"],
                 timeout=USAGE_SECONDS,

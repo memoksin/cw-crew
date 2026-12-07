@@ -71,6 +71,7 @@ class Env:
 
     root: Path
     vars: dict[str, str] = field(default_factory=dict[str, str])
+    last: Result | None = None  # the newest run(), so a helper's assert can show why a fake never ran
 
     @property
     def fake(self) -> Path:
@@ -146,10 +147,12 @@ class Env:
             env={**self.vars, **(env or {})},
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=timeout,
             check=False,
         )
-        return Result(done.returncode, done.stdout, done.stderr)
+        self.last = Result(done.returncode, done.stdout, done.stderr)
+        return self.last
 
     def hide(self, binary: str) -> None:
         """Take a fake off PATH, for tests about a provider that is not installed."""

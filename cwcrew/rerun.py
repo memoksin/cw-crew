@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 from dataclasses import replace
 from typing import TYPE_CHECKING, Final
@@ -25,7 +24,7 @@ def again(args: Sequence[str], stdin_text: str, env_updates: Mapping[str, str]) 
     """cw with args and the given stdin; its stdout/stderr are ours, its exit code becomes ours."""
     _ = sys.stdout.flush()
     _ = sys.stderr.flush()
-    done = subprocess.run(  # noqa: S603 - this interpreter running this package
+    done = platform.run(
         selfcall.argv("cw", *args),
         input=stdin_text + "\n",
         text=True,

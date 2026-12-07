@@ -17,7 +17,8 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 OK, FAIL, USAGE, REFUSED = 0, 1, 2, 3
-_WORKER = re.compile(r"(?:/|-m cwcrew )cw (?:coder|scout|reviewer)")  # bin/cw, or the Python port
+# bin/cw (any path separator, quoted when the path has spaces), or the Python port
+_WORKER = re.compile(r'(?:[/\\]cw"?|-m cwcrew cw) (?:coder|scout|reviewer)')
 _SHOWN = 80
 
 

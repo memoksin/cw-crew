@@ -211,8 +211,8 @@ def _noapp(ctx: Ctx, why: str) -> None:
 
 
 def _git(root: Path, *args: str) -> tuple[int, str]:
-    done = subprocess.run(  # noqa: S603
-        ["git", *args],  # noqa: S607
+    done = plat.run(
+        ["git", *args],
         cwd=root,
         capture_output=True,
         text=True,
@@ -235,12 +235,12 @@ def meta_state(errfile: Path) -> tuple[bool, str]:
 def _review(ctx: Ctx) -> str | None:
     """Run the Claude review for a heavy diff; the verdict line, or None after printing why not."""
     fleet, n = ctx.fleet, ctx.name
-    _ = (fleet / f"{n}.rv.pid").write_text(f"{os.getpid()}\n", encoding="utf-8")
+    _ = (fleet / f"{n}.rv.pid").write_text(f"{os.getpid()}\n", encoding="utf-8", newline="\n")
     prompt = "Review against this task spec:\n" + _read(fleet / f"{n}.task")
     env = selfcall.env({**os.environ, "CW_NAME": f"{n}.rv"})
     with (
-        (fleet / f"{n}.rv.out").open("w", encoding="utf-8") as fo,
-        (fleet / f"{n}.rv.log").open("w", encoding="utf-8") as fl,
+        (fleet / f"{n}.rv.out").open("w", encoding="utf-8", newline="\n") as fo,
+        (fleet / f"{n}.rv.log").open("w", encoding="utf-8", newline="\n") as fl,
     ):
         proc = plat.spawn(selfcall.argv("cw", "reviewer", "-W", ctx.worktree), cwd=ctx.root, env=env,
                           stdin=subprocess.PIPE, stdout=fo, stderr=fl)  # fmt: skip
@@ -389,11 +389,11 @@ def start(opts: Options, fleet: Path) -> tuple[str, subprocess.Popen[str]]:
     except BaseException:
         task.unlink(missing_ok=True)
         raise
-    _ = (fleet / f"{n}.pid").write_text(f"{os.getpid()}\n", encoding="utf-8")
+    _ = (fleet / f"{n}.pid").write_text(f"{os.getpid()}\n", encoding="utf-8", newline="\n")
     with task.open("rb") as fi, (fleet / f"{n}.out").open("wb") as fo, (fleet / f"{n}.err").open("wb") as fe:
         proc = plat.spawn(selfcall.argv("cw", *opts.args), env=selfcall.env({**os.environ, "CW_NAME": n}),
                           stdin=fi, stdout=fo, stderr=fe)  # fmt: skip
-    _ = (fleet / f"{n}.pid").write_text(f"{proc.pid}\n", encoding="utf-8")
+    _ = (fleet / f"{n}.pid").write_text(f"{proc.pid}\n", encoding="utf-8", newline="\n")
     out(f"started {n} (pid {proc.pid}) in {fleet}\n")
     return n, proc
 

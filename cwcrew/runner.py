@@ -51,8 +51,8 @@ def now_ms() -> int:
 
 def _git(workdir: Path, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str] | None:
     try:
-        return subprocess.run(  # noqa: S603 - fixed git, cw-controlled args
-            ["git", "-C", str(workdir), *args],  # noqa: S607 - git from PATH, like bin/cw
+        return platform.run(
+            ["git", "-C", str(workdir), *args],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -106,7 +106,7 @@ def diff_event(workdir: Path, tree0: str, tree1: str) -> contract.Event | None:
 
 
 def append_event(log: Path, ev: contract.Event) -> None:
-    with Path(f"{log}.events").open("a", encoding="utf-8") as f:
+    with Path(f"{log}.events").open("a", encoding="utf-8", newline="\n") as f:
         _ = f.write(contract.serialize_event(ev) + "\n")
 
 
@@ -208,7 +208,7 @@ class _Watch:
     def _on_grace(self) -> None:
         if self.proc.poll() is not None:
             return
-        with Path(f"{self.log}.err").open("a", encoding="utf-8") as f:
+        with Path(f"{self.log}.err").open("a", encoding="utf-8", newline="\n") as f:
             _ = f.write(
                 f"cw: claude did not exit {self.job.exit_grace}s after its result; "
                 f"stopping leftover tool processes: {self.proc.pid}\n"
@@ -232,7 +232,7 @@ def _feed_stdin(proc: subprocess.Popen[str], text: str) -> None:
 def run(job: Job, log: Path, stream: Stream) -> Outcome:
     """Run job; raw stdout to RUN.jsonl (key redacted), events to RUN.events, stderr to RUN.err."""
     events = Path(f"{log}.events")
-    with Path(f"{log}.err").open("w", encoding="utf-8") as err_file:
+    with Path(f"{log}.err").open("w", encoding="utf-8", newline="\n") as err_file:
         try:
             proc = platform.spawn(
                 job.argv,
@@ -258,7 +258,10 @@ def run(job: Job, log: Path, stream: Stream) -> Outcome:
     result_line: str | None = None
     assert proc.stdout is not None  # noqa: S101 - spawned with PIPE
     try:
-        with Path(f"{log}.jsonl").open("w", encoding="utf-8") as raw, events.open("w", encoding="utf-8") as ev:
+        with (
+            Path(f"{log}.jsonl").open("w", encoding="utf-8", newline="\n") as raw,
+            events.open("w", encoding="utf-8", newline="\n") as ev,
+        ):
             for line in proc.stdout:
                 text = _redact(line, job.redact)
                 _ = raw.write(text)

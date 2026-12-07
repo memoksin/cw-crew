@@ -93,7 +93,7 @@ def catalog(cfg: Config, logdir: Path, plan: str) -> contract.CodexModels | None
         except contract.ContractError:
             return None
         platform.atomic_write(cache, text)
-        _ = plan_file.write_text(f"{plan}\n", encoding="utf-8")
+        _ = plan_file.write_text(f"{plan}\n", encoding="utf-8", newline="\n")
     try:
         return contract.parse_codex_models(_read(cache))
     except contract.ContractError:
@@ -103,7 +103,7 @@ def catalog(cfg: Config, logdir: Path, plan: str) -> contract.CodexModels | None
 def _debug_models() -> str:
     """`codex debug models` stdout; "" when it fails."""
     try:
-        done = subprocess.run(  # noqa: S603 - which: npm installs codex.cmd on Windows
+        done = platform.run(
             [shutil.which("codex") or "codex", "debug", "models"],
             stdin=subprocess.DEVNULL,
             capture_output=True,

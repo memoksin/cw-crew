@@ -266,7 +266,7 @@ def self_run(*args: str, cwd: str) -> tuple[int, str]:
     """Another cw-crew command (cwwt) in cwd: (rc, stdout); its stderr is ours."""
     _ = sys.stderr.flush()
     try:
-        done = subprocess.run(  # noqa: S603 - this interpreter running this package
+        done = platform.run(
             selfcall.argv(*args),
             cwd=cwd,
             env=selfcall.env(os.environ),
@@ -657,7 +657,9 @@ def write_meta(p: Plan, live: Live) -> None:
         accept=bool(o.accept),
         acc_tmo=p.cfg.accept_tmo if o.accept else None,
     )
-    _ = run_file(live.log, "meta").write_text(contract.serialize_meta(contract.stamp_meta(m)), encoding="utf-8")
+    _ = run_file(live.log, "meta").write_text(
+        contract.serialize_meta(contract.stamp_meta(m)), encoding="utf-8", newline="\n"
+    )
 
 
 def worker_env(p: Plan) -> dict[str, str]:
@@ -690,14 +692,18 @@ def run_claude(p: Plan, live: Live, api_key: str) -> None:
     env["CLAUDE_CODE_SHELL"] = bash_path()
     if p.route.provider is routing.Provider.API:
         env["ANTHROPIC_API_KEY"] = api_key
+    settings_file, sp_file = run_file(live.log, "settings.json"), run_file(live.log, "sp")
+    _ = settings_file.write_text(claude.settings(p.ask, deny, box), encoding="utf-8", newline="\n")
+    _ = sp_file.write_text(sp, encoding="utf-8", newline="\n")
     argv = claude.argv(
-        settings_json=claude.settings(p.ask, deny, box), model=p.route.model, system_prompt=sp, tools=p.rs.tools,
-        extra=p.args,
-    )  # fmt: skip
+        settings_file=settings_file, model=p.route.model, sp_file=sp_file, tools=p.rs.tools, extra=p.args
+    )
     job = runner.Job(argv, wd, env, p.task, p.tmo, redact=api_key, exit_grace=cfg.exit_grace)
     done = runner.run(job, live.log, ClaudeStream(runner.now_ms))
     live.rc = done.rc
-    _ = run_file(live.log, "json").write_text(f"{done.result_line}\n" if done.result_line else "", encoding="utf-8")
+    _ = run_file(live.log, "json").write_text(
+        f"{done.result_line}\n" if done.result_line else "", encoding="utf-8", newline="\n"
+    )
 
 
 def uv_sync(p: Plan) -> dict[str, str]:
@@ -716,7 +722,7 @@ def uv_sync(p: Plan) -> dict[str, str]:
 def run_codex(p: Plan, live: Live, models: contract.CodexModels | None) -> None:
     o, cfg = p.o, p.cfg
     sp_file = run_file(live.log, "sp")
-    _ = sp_file.write_text(p.sp + "\n", encoding="utf-8")
+    _ = sp_file.write_text(p.sp + "\n", encoding="utf-8", newline="\n")
     paths = (*deny_paths(cfg, Path.home()), *cfg.codex_deny, *cfg.codex_only_deny)
     globs = (*deny_globs(cfg), *cfg.codex_deny_globs)
     uvenv = uv_sync(p)
@@ -731,7 +737,9 @@ def run_codex(p: Plan, live: Live, models: contract.CodexModels | None) -> None:
     done = runner.run(runner.Job(argv, Path(p.workdir), env, p.task, p.tmo), live.log, stream)
     live.rc = done.rc
     run = stream.finish().run
-    _ = run_file(live.log, "json").write_text(contract.serialize_result(run) if run else "", encoding="utf-8")
+    _ = run_file(live.log, "json").write_text(
+        contract.serialize_result(run) if run else "", encoding="utf-8", newline="\n"
+    )
 
 
 def run_agy(p: Plan, live: Live, ah: Path) -> str:
@@ -744,7 +752,9 @@ def run_agy(p: Plan, live: Live, ah: Path) -> str:
     if coder:
         write.insert(0, wd)
     profile = run_file(live.log, "sb")
-    _ = profile.write_text(agy.sandbox_profile(write, deny_paths(cfg, home), deny_globs(cfg), wd), encoding="utf-8")
+    _ = profile.write_text(
+        agy.sandbox_profile(write, deny_paths(cfg, home), deny_globs(cfg), wd), encoding="utf-8", newline="\n"
+    )
     sp = f"{p.sp} {prompts.AGY_BOX.replace('{coder}', prompts.AGY_CODER if coder else '')}"
     name, text = agy.agent(o.role, web=o.web, system_prompt=sp)
     agy.put_agent(ah / ".gemini" / "antigravity-cli" / "agents", name, text)
@@ -761,7 +771,9 @@ def run_agy(p: Plan, live: Live, ah: Path) -> str:
     live.rc = 1 if done.rc == QUESTION else done.rc  # agy model error; in cw rc 3 means QUESTION
     stderr = read_text(run_file(live.log, "err"))
     run = stream.finish(stderr).run
-    _ = run_file(live.log, "json").write_text(contract.serialize_result(run) if run else "", encoding="utf-8")
+    _ = run_file(live.log, "json").write_text(
+        contract.serialize_result(run) if run else "", encoding="utf-8", newline="\n"
+    )
     return stderr
 
 
@@ -804,11 +816,13 @@ def record_session(p: Plan, live: Live, sid: str) -> None:
     if not sid:
         return
     dirs = p.logdir / "dirs"
-    _ = (dirs / sid).write_text(f"{p.workdir}\n", encoding="utf-8")
+    _ = (dirs / sid).write_text(f"{p.workdir}\n", encoding="utf-8", newline="\n")
     if p.route.slug:
-        _ = (dirs / f"{sid}.codex").write_text(f"{p.route.slug}\n", encoding="utf-8")  # a resume stays on Codex
+        _ = (dirs / f"{sid}.codex").write_text(
+            f"{p.route.slug}\n", encoding="utf-8", newline="\n"
+        )  # a resume stays on Codex
     if p.route.provider is routing.Provider.AGY and live.ah is not None:
-        _ = (dirs / f"{sid}.agy").write_text(f"{live.ah}\n", encoding="utf-8")
+        _ = (dirs / f"{sid}.agy").write_text(f"{live.ah}\n", encoding="utf-8", newline="\n")
 
 
 def forward_flags(p: Plan) -> list[str]:
@@ -1028,7 +1042,7 @@ def finish(p: Plan, live: Live, prober: Prober, argv: Sequence[str]) -> int:  # 
             body = contract.serialize_ask(ask)
         except contract.ContractError:
             body = f"{ask.text}\n"
-        _ = run_file(live.log, "ask").write_text(body, encoding="utf-8")
+        _ = run_file(live.log, "ask").write_text(body, encoding="utf-8", newline="\n")
     if run is None:
         return no_json(p, live)
     out(contract.result_report(text) + "\n")

@@ -101,21 +101,25 @@ def settings(ask: Sequence[str], deny: Sequence[str], sandbox: dict[str, JsonVal
     return json.dumps(doc, separators=(",", ":"), ensure_ascii=False)
 
 
-def argv(*, settings_json: str, model: str, system_prompt: str, tools: str, extra: Sequence[str]) -> list[str]:
-    """--safe-mode drops CLAUDE.md, skills, plugins, hooks, MCP; --system-prompt replaces the default one."""
+def argv(*, settings_file: Path, model: str, sp_file: Path, tools: str, extra: Sequence[str]) -> list[str]:
+    """--safe-mode drops CLAUDE.md, skills, plugins, hooks, MCP; --system-prompt-file replaces the default prompt.
+
+    Settings and prompt go as files: npm installs claude.cmd on Windows, and cmd.exe caps a command line at
+    8191 chars and re-parses quotes, while project rules alone may be 16 KB.
+    """
     return [
         "claude",
         "-p",
         "--safe-mode",
         "--settings",
-        settings_json,
+        str(settings_file),
         "--model",
         model,
         "--output-format",
         "stream-json",
         "--verbose",
-        "--system-prompt",
-        system_prompt,
+        "--system-prompt-file",
+        str(sp_file),
         "--tools",
         tools,
         *extra,
