@@ -49,7 +49,7 @@ def test_optional_steps_skip_cleanly() -> None:
     skips = {s.name: s.skip for s in steps if s.skip}
     assert skips["actionlint"] == "no .github/workflows"
     assert skips["plugin validate"] == "claude not on PATH"
-    assert skips["shellcheck"] == "SHELL_FILES is empty"
+    assert "shellcheck" not in skips
     steps = check.build_steps(Options(), check.Facts(scripts=ALL_SCRIPTS, have_workflows=True, have_claude=True))
     assert {"actionlint", "plugin validate"} <= set(names(steps))
 
