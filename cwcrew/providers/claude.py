@@ -41,10 +41,20 @@ def _strip_slash(p: str) -> str:
     return p.removesuffix("/")
 
 
+_DRIVE = re.compile(r"^([A-Za-z]):[\\/]?(.*)$")
+
+
+def rule_path(p: str) -> str:
+    """A path as Claude Code matches it: Windows `C:\\a\\b` becomes POSIX `/c/a/b`; others stay as they are."""
+    m = _DRIVE.match(p)
+    return f"/{m.group(1).lower()}/{m.group(2).replace(chr(92), '/')}" if m else p
+
+
 def deny_rules(paths: Sequence[str], globs: Sequence[str], home: str, *, coder: bool) -> list[str]:
     """Read (and for a coder Edit/Write) rules for the deny list; `~/...` under home, `//abs` elsewhere."""
     targets: list[str] = []
-    for p in (_strip_slash(p) for p in paths if p):
+    home = _strip_slash(rule_path(home))
+    for p in (_strip_slash(rule_path(p)) for p in paths if p):
         r = "~" + p.removeprefix(home) if p.startswith(home + "/") else "/" + p
         targets += [r, r + "/**"]
     targets += [g for g in globs if g]

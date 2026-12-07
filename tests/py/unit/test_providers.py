@@ -171,3 +171,11 @@ def test_api_reading_spent_window(tmp_path: Path) -> None:
     assert not r.key_present
     assert r.spent_until is not None
     assert r.spent_until > NOW
+
+
+def test_deny_rules_turn_windows_paths_into_the_posix_form_claude_matches() -> None:
+    home = r"C:\Users\u"
+    rules = claude.deny_rules([home + "/.ssh", r"D:\data\secret", "/x"], [], home, coder=False)
+    assert rules == sorted({"Read(~/.ssh)", "Read(~/.ssh/**)", "Read(//d/data/secret)", "Read(//d/data/secret/**)",
+                            "Read(//x)", "Read(//x/**)"})  # fmt: skip
+    assert claude.rule_path("/usr/x") == "/usr/x"
