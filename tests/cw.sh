@@ -130,11 +130,21 @@ FAKE_TURNS=1 "$here/bin/cw" coder -M opus -D "$t" -D "$r" <<< "x" >/dev/null 2>"
 check "auto-continue keeps Opus and all -D dirs" '[ $rc = 0 ] && grep -q "auto-continuing sid=sid-1" "$t/err" && arg opus && arg --resume && [ "$(grep -c -- --add-dir "$t/args")" = 2 ] && arg "$t" && arg "$r"'
 FAKE_STOP=142 "$here/bin/cw" coder -C "$t" <<< "x" >/dev/null 2>"$t/err"; rc=$?
 check "no result: newest init sid in timeout meta and resume directory" '[ $rc = 142 ] && grep -qE "^\[cw coder .* rc=142 sid=sid-stop [0-9]+s log=.*\.err\]$" "$t/err" && [ "$(cat "$CW_LOG_DIR/dirs/sid-stop")" = "$t" ]'
+FAKE_STOP=142 "$here/bin/cw" coder -C "$t" <<< "x" >"$t/out" 2>"$t/err"; rc=$?
+check "no JSON: the message goes to stderr, not stdout, with the timeout hint" '[ ! -s "$t/out" ] && grep -q "cw: worker produced no JSON (rc=142" "$t/err" && grep -q "raise -t or CW_TIMEOUT" "$t/err"'
+"$here/bin/cw" coder -t 10m <<< "x" >/dev/null 2>"$t/err"; rc=$?
+check "-t must be a positive integer: names the flag and value, rc 2" '[ $rc = 2 ] && grep -qx "cw: -t takes seconds, got '"'10m'"'" "$t/err"'
+"$here/bin/cw" coder -M flash <<< "x" >/dev/null 2>"$t/err"; rc=$?
+check "-M names the flag and the valid tiers" '[ $rc = 2 ] && grep -q "cw: -M takes .*haiku" "$t/err"'
+"$here/bin/cw" coder -e turbo <<< "x" >/dev/null 2>"$t/err"; rc=$?
+check "-e names the flag and the valid levels" '[ $rc = 2 ] && grep -q "cw: -e takes auto|low|medium|high" "$t/err"'
+CW_PRIORITY=codex:api CW_API_KEY= PATH="$PATH" "$here/bin/cw" coder <<< "x" >/dev/null 2>"$t/err"; rc=$?
+check "no provider left: prints every skipped reason plus the last" '[ $rc = 2 ] && grep -q "skipped codex: " "$t/err" && grep -q "no API key" "$t/err"'
 "$here/bin/cw" coder -T true <<< "x" >/dev/null 2>&1
 check "-T marks the run meta for the pane" 'jq -e ".accept == true" "$(ls -t "$CW_LOG_DIR"/*-coder-*.meta | head -1)" >/dev/null'
 rm -f "$t/args"
 "$here/bin/cw" coder -M flash <<< "x" >/dev/null 2>"$t/err"; rc=$?
-check "flash is an unknown tier: usage, rc 2, no model call" '[ $rc = 2 ] && grep -q "^usage: cw" "$t/err" && [ ! -e "$t/args" ]'
+check "flash is an unknown tier: -M message, rc 2, no model call" '[ $rc = 2 ] && grep -q "^cw: -M takes " "$t/err" && [ ! -e "$t/args" ]'
 
 # Jev: a sure high stays high, an unsure high runs at medium (fake curl answers for the decisions API).
 cat > "$t/bin/curl" <<'C'

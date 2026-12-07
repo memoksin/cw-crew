@@ -43,6 +43,10 @@ base=""; ask=""; dir=$PWD; dir_set=""; resume=""; tmo=""; web=""; files=(); effo
 while getopts "C:r:t:wf:p:e:a:W:K:T:D:B:M:S:P:X" o; do
   case $o in B) base=$OPTARG ;; C) dir=$OPTARG; dir_set=1 ;; T) accept=$OPTARG ;; W) wtname=$OPTARG ;; K) keep+=(-K "$OPTARG") ;; r) resume=$OPTARG ;; t) tmo=$OPTARG ;; w) web=1 ;; f) files+=("$OPTARG") ;; p) prior+=("$OPTARG") ;; e) effort=$OPTARG ;; a) granted+=("$OPTARG") ;; D) adddirs+=(--add-dir "$OPTARG") ;; M) tier=$OPTARG ;; S) schema=$OPTARG ;; P) forced=$OPTARG ;; X) escalate=1 ;; *) usage ;; esac
 done
+case $tmo in ""|*[!0-9]*|0) [ -z "$tmo" ] || { echo "cw: -t takes seconds, got '$tmo'" >&2; exit 2; } ;; esac
+case $tier in ""|1|2|3|haiku|sonnet|opus|luna|sol|astra) ;; *) echo "cw: -M takes haiku|sonnet|opus (Claude) or luna|sol|astra (Codex), got '$tier'" >&2; exit 2 ;; esac
+case $effort in auto|low|medium|high|xhigh|max) ;; *) echo "cw: -e takes auto|low|medium|high, got '$effort'" >&2; exit 2 ;; esac
+if [ -n "$escalate" ] && { [ "$role" != coder ] || [ -z "$accept" ]; }; then echo "cw: -X is ignored without -T on a coder" >&2; fi
 priority=""; providers=(); catalog=""; cat_read=""
 if [ -n "${CW_PRIORITY:-}" ] || [ -n "$forced" ]; then
   priority=1; IFS=: read -ra providers <<< "${CW_PRIORITY:-$forced}"
@@ -314,7 +318,7 @@ if [ -n "$priority" ]; then
     "") [ "$role" = scout ] && level=1 || level=2 ;;
     1|haiku|luna) level=1 ;; 2|sonnet|sol) level=2 ;; 3|opus|astra) level=3 ;; *) usage ;;
   esac
-  select_provider || { echo "cw: ${why:-no provider left}" >&2; exit 2; }
+  select_provider || { echo "cw: ${skipped:-${why:-no provider left}}" >&2; exit 2; }
   if [ "$provider" = codex ]; then
     [ -n "$cat_read" ] || catalog=$(codex_catalog)
     case $level in 1) cdx=$(codex_model luna) ;; 2) cdx=$(codex_model sol) ;; 3) cdx=$(codex_model astra) ;; esac
@@ -792,7 +796,7 @@ case $(printf '%s' "$perm" | tr '[:upper:]' '[:lower:]') in none|none[.,:\ ]*|n/
 secs=$(( $(date +%s) - start ))
 if ! jq -e . "$log.json" >/dev/null 2>&1; then
   write_done; rm -f "$live"
-  echo "cw: worker produced no JSON (rc=$rc, 142 = timeout)"; tail -5 "$log.err"
+  echo "cw: worker produced no JSON (rc=$rc, 142 = timeout)${rc:+$([ "$rc" = 142 ] && echo '; raise -t or CW_TIMEOUT')}" >&2; tail -5 "$log.err" >&2
   sid=$(jq -sr 'map(select(.e=="init")) | last | .sid // empty' "$log.events" 2>/dev/null)
   [ -n "$sid" ] && printf '%s\n' "$dir" > "$logdir/dirs/$sid"
   [ -n "$sid" ] && [ -n "$cdx" ] && printf '%s\n' "$cdx" > "$logdir/dirs/$sid.codex"
