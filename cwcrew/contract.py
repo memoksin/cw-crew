@@ -1198,3 +1198,136 @@ def parse_cw_copy(text: str) -> tuple[str, ...]:
         if entry:
             paths.append(entry)
     return tuple(paths)
+
+
+# --- lenient readers for cwstats ------------------------------------------------------------------------------------
+# cwstats reads every run it finds, including hand-made or older ones: a missing field is "", 0 or None, and a line
+# that is not JSON is skipped. Only a file that is not a JSON object at all raises ContractError.
+
+RUN_FILE: Final = re.compile(r"(\d{8}-\d{6}-\w+-\d+)\.(meta|json|done|ask|events|verdict)", re.ASCII)
+_MIN_BODY: Final = 2
+
+
+def split_run_file(name: str) -> tuple[str, str] | None:
+    """`RUN.ext` -> (RUN, ext) for the run files cwstats counts; None for anything else (`-next` runs included)."""
+    m = RUN_FILE.fullmatch(name)
+    return None if m is None else (m.group(1), m.group(2))
+
+
+def _truthy(v: object) -> bool:
+    return bool(v) and v != "0"
+
+
+def _number(v: object, default: Number) -> Number:
+    return v if isinstance(v, int | float) and not isinstance(v, bool) else default
+
+
+def _opt_number(v: object) -> Number | None:
+    return v if isinstance(v, int | float) and not isinstance(v, bool) else None
+
+
+def _text(v: object) -> str:
+    return v if isinstance(v, str) else ""
+
+
+def _load_object(text: str) -> dict[str, object]:
+    line = text.strip()
+    try:
+        raw = cast("object", json.loads(line, parse_constant=_reject_constant))
+    except ValueError as e:
+        _fail(f"not json ({e})", line, cause=e)
+    if not isinstance(raw, dict):
+        _fail("not a JSON object", line)
+    return cast("dict[str, object]", raw)
+
+
+@dataclass(frozen=True, slots=True)
+class StatsMeta:
+    role: str
+    model: str
+    session: str
+    resume: str
+    task: str
+    start: Number
+    effort: str
+    effort_src: str
+    effort_jev: str
+
+
+def parse_stats_meta(text: str) -> StatsMeta:
+    o = _load_object(text)
+    return StatsMeta(
+        role=_text(o.get("role")),
+        model=_text(o.get("model")),
+        session=_text(o.get("session")),
+        resume=_text(o.get("resume")),
+        task=_text(o.get("task")),
+        start=_number(o.get("start"), 0),
+        effort=_text(o.get("effort")),
+        effort_src=_text(o.get("effort_src")),
+        effort_jev=_text(o.get("effort_jev")),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class StatsResult:
+    subtype: str
+    is_error: bool
+    num_turns: Number
+    cost: Number | None
+    duration_ms: Number | None
+    session_id: str
+
+
+def parse_stats_result(text: str) -> StatsResult | None:
+    """`.json` for cwstats; None when the file is empty (the run produced no result)."""
+    if len(text) <= _MIN_BODY:
+        return None
+    o = _load_object(text)
+    return StatsResult(
+        subtype=_text(o.get("subtype")),
+        is_error=_truthy(o.get("is_error")),
+        num_turns=_number(o.get("num_turns"), 0),
+        cost=_opt_number(o.get("total_cost_usd")),
+        duration_ms=_opt_number(o.get("duration_ms")),
+        session_id=_text(o.get("session_id")),
+    )
+
+
+def parse_stats_done(text: str) -> int | None:
+    """`.done` for cwstats: the leading digits of the first line, None when there are none (empty file included)."""
+    m = re.match(r"\d+", text.split("\n", 1)[0])
+    return None if m is None else int(m.group())
+
+
+@dataclass(frozen=True, slots=True)
+class StatsEvents:
+    last_t: Number
+    accept_ok: int
+    accept_total: int
+
+
+def parse_stats_events(text: str) -> StatsEvents:
+    last_t: Number = 0
+    ok = total = 0
+    for line in text.split("\n"):
+        try:
+            o = _load_object(line)
+        except ContractError:
+            continue
+        last_t = max(last_t, _number(o.get("t"), 0))
+        if o.get("e") == "accept_end":
+            total += 1
+            ok += _truthy(o.get("ok"))
+    return StatsEvents(last_t=last_t, accept_ok=ok, accept_total=total)
+
+
+def parse_stats_verdict(text: str) -> bool | None:
+    """`.verdict` for cwstats: None = not marked (empty or not an object), else whether the lead marked it right."""
+    if len(text) <= _MIN_BODY:
+        return None
+    try:
+        o = _load_object(text)
+    except ContractError:
+        return None
+    return _truthy(o.get("ok"))
