@@ -1,0 +1,366 @@
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field, replace
+from enum import IntEnum, StrEnum
+
+from cwcrew.failure import Failure
+
+
+class RoutingError(ValueError):
+    """A request or priority list that cannot be routed at all."""
+
+
+class Provider(StrEnum):
+    AGY = "agy"
+    CODEX = "codex"
+    API = "api"
+    CLAUDE = "claude"
+
+
+class Role(StrEnum):
+    SCOUT = "scout"
+    CODER = "coder"
+    REVIEWER = "reviewer"
+
+
+class SessionKind(StrEnum):
+    NONE = "none"
+    CLAUDE = "claude"
+    CODEX = "codex"
+    AGY = "agy"
+
+
+class Level(IntEnum):
+    LOW = 1
+    MID = 2
+    HIGH = 3
+
+
+_CODEX_FAMILY = {1: "luna", 2: "sol", 3: "astra"}
+_CODEX_FALLBACK = {"luna": "gpt-6-luna", "sol": "gpt-6.2-sol", "astra": "gpt-6.2-astra"}
+_LAST_LEVEL = 3
+_DRY = {Failure.LIMIT: "usage_limit", Failure.MODEL: "model_unavailable"}
+
+
+def parse_priority(text: str) -> tuple[Provider, ...]:
+    """Parse `agy:codex:api:claude` (CW_PRIORITY); same errors as bin/cw."""
+    if not text:
+        msg = "empty provider list"
+        raise RoutingError(msg)
+    names = text.split(":")
+    if names[-1] == "":
+        msg = "empty provider name"
+        raise RoutingError(msg)
+    found: list[Provider] = []
+    for name in names:
+        try:
+            found.append(Provider(name))
+        except ValueError:
+            msg = f"unknown provider: {name}"
+            raise RoutingError(msg) from None
+    return tuple(found)
+
+
+@dataclass(frozen=True)
+class Request:
+    role: Role
+    level: int
+    priority: tuple[Provider, ...]
+    grants: bool = False
+    schema: bool = False
+    forced: Provider | None = None
+    resume_id: str = ""
+    resume_kind: SessionKind = SessionKind.NONE
+    resume_model: str = ""
+    skip: tuple[Provider, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not 1 <= self.level <= _LAST_LEVEL:
+            msg = f"level must be 1-3, got {self.level}"
+            raise RoutingError(msg)
+        if not self.priority and self.forced is None:
+            msg = "empty provider list"
+            raise RoutingError(msg)
+
+
+@dataclass(frozen=True)
+class CodexLimits:
+    five: float
+    week: float
+    plan: str = ""
+
+
+@dataclass(frozen=True)
+class CodexModelInfo:
+    slug: str
+    listed: bool
+
+
+@dataclass(frozen=True)
+class CodexReading:
+    installed: bool
+    limits: CodexLimits | None = None
+    catalog: tuple[CodexModelInfo, ...] | None = None
+    pins: tuple[tuple[str, str], ...] = ()
+    max_used: float = 100
+
+
+@dataclass(frozen=True)
+class AgyReading:
+    installed: bool
+    sandbox_exec: bool
+    five_left: float | None = None
+    week_left: float | None = None
+    min_left: float = 2
+    model: str = "gemini-4-hydrogen"
+
+
+@dataclass(frozen=True)
+class ApiReading:
+    key_present: bool
+    spent_until: float | None = None
+
+
+@dataclass(frozen=True)
+class ClaudeModels:
+    scout: str = "haiku"
+    coder: str = "sonnet"
+    reviewer: str = "sonnet"
+
+
+@dataclass(frozen=True)
+class Readings:
+    codex: CodexReading = field(default_factory=lambda: CodexReading(installed=False))
+    agy: AgyReading = field(default_factory=lambda: AgyReading(installed=False, sandbox_exec=False))
+    api: ApiReading = field(default_factory=lambda: ApiReading(key_present=False))
+    claude: ClaudeModels = field(default_factory=ClaudeModels)
+    now: float = 0
+
+
+@dataclass(frozen=True)
+class Skip:
+    provider: Provider
+    reason: str
+
+
+def _skipped_text(skipped: tuple[Skip, ...]) -> str:
+    return "; ".join(f"skipped {s.provider}: {s.reason}" for s in skipped)
+
+
+@dataclass(frozen=True)
+class Decision:
+    provider: Provider
+    model: str
+    skipped: tuple[Skip, ...]
+    request: Request
+    readings: Readings
+
+    def describe(self) -> str:
+        """The `provider=...` line bin/cw prints to stderr."""
+        extra = f" ({_skipped_text(self.skipped)})" if self.skipped else ""
+        return f"provider={self.provider}{extra}"
+
+
+@dataclass(frozen=True)
+class NoProvider:
+    skipped: tuple[Skip, ...]
+    note: str = ""
+
+    @property
+    def message(self) -> str:
+        return _skipped_text(self.skipped) or self.note or "no provider left"
+
+
+@dataclass(frozen=True)
+class Stop:
+    failure: Failure
+    message: str
+
+
+def _num(x: float) -> str:
+    return str(int(x)) if x == int(x) else str(x)
+
+
+def role_model(role: Role, level: int, models: ClaudeModels) -> str:
+    if level == 1:
+        return models.scout
+    if level == _LAST_LEVEL:
+        return "opus"
+    return models.reviewer if role is Role.REVIEWER else models.coder
+
+
+def _codex_model(family: str, codex: CodexReading, *, with_fallback: bool) -> str:
+    pin = dict(codex.pins).get(family, "")
+    if pin:
+        return pin
+    pattern = re.compile(rf"^gpt-(\d+(?:\.\d+)*)-{family}$")
+    best: tuple[tuple[int, ...], str] | None = None
+    for m in codex.catalog or ():
+        hit = pattern.match(m.slug) if m.listed else None
+        if hit:
+            key = tuple(int(n) for n in hit.group(1).split("."))
+            if best is None or key >= best[0]:
+                best = (key, m.slug)
+    if best:
+        return best[1]
+    return _CODEX_FALLBACK[family] if with_fallback else ""
+
+
+def _first(checks: tuple[tuple[bool, str], ...]) -> str:
+    return next((reason for hit, reason in checks if hit), "")
+
+
+def _codex_limit_why(r: Request, c: CodexReading, limits: CodexLimits) -> str:
+    used = max(limits.five, limits.week)
+    family = _CODEX_FAMILY[r.level]
+    no_model = not r.resume_id and c.catalog is not None and not _codex_model(family, c, with_fallback=False)
+    return _first(
+        (
+            (int(used) >= c.max_used, f"Codex limit at {_num(used)}% used"),
+            (no_model, f"no Codex {family} model on this plan ({limits.plan or 'unknown'})"),
+        )
+    )
+
+
+def _codex_why(r: Request, rd: Readings) -> str:
+    c = rd.codex
+    early = _first(
+        (
+            (r.grants, "-a grants need a Claude tier"),
+            (not c.installed, "codex not on PATH"),
+            (
+                bool(r.resume_id) and r.resume_kind is not SessionKind.CODEX,
+                f"session {r.resume_id} is not a Codex session",
+            ),
+            (c.limits is None, "no Codex limit reading (signed in? codex login)"),
+        )
+    )
+    if early or c.limits is None:
+        return early
+    return _codex_limit_why(r, c, c.limits)
+
+
+def _agy_quota_why(a: AgyReading) -> str:
+    five = 100 if a.five_left is None else a.five_left
+    week = 100 if a.week_left is None else a.week_left
+    f5 = "?" if a.five_left is None else _num(a.five_left)
+    fw = "?" if a.week_left is None else _num(a.week_left)
+    return _first(
+        (
+            (a.five_left is None and a.week_left is None, "no agy quota reading (signed in? run agy once)"),
+            (five < a.min_left or week < a.min_left, f"Gemini quota at {f5}% (5h) / {fw}% (week) left"),
+        )
+    )
+
+
+def _agy_why(r: Request, rd: Readings) -> str:
+    a = rd.agy
+    early = _first(
+        (
+            (r.role is Role.REVIEWER, "agy runs scouts and coders only"),
+            (r.level == _LAST_LEVEL, "agy (Gemini Hydrogen) is level 2"),
+            (r.grants, "-a grants need a Claude tier"),
+            (r.schema, "-S needs another provider"),
+            (not a.sandbox_exec, "agy runs only inside sandbox-exec (macOS)"),
+            (not a.installed, "agy not on PATH"),
+            (
+                bool(r.resume_id) and r.resume_kind is not SessionKind.AGY,
+                f"session {r.resume_id} is not an agy session",
+            ),
+        )
+    )
+    return early or _agy_quota_why(a)
+
+
+def _api_why(rd: Readings) -> str:
+    if not rd.api.key_present:
+        return "no API key"
+    if rd.api.spent_until is not None and rd.now < rd.api.spent_until:
+        return "API credit spent"
+    return ""
+
+
+def _why(p: Provider, r: Request, rd: Readings) -> str:
+    match p:
+        case Provider.CODEX:
+            return _codex_why(r, rd)
+        case Provider.AGY:
+            return _agy_why(r, rd)
+        case Provider.API:
+            return _api_why(rd)
+        case Provider.CLAUDE:
+            return ""
+
+
+def _model(p: Provider, r: Request, rd: Readings) -> str:
+    match p:
+        case Provider.CODEX:
+            slug = r.resume_model if r.resume_id else _codex_model(_CODEX_FAMILY[r.level], rd.codex, with_fallback=True)
+            return f"codex/{slug}"
+        case Provider.AGY:
+            return f"agy/{rd.agy.model}"
+        case Provider.API | Provider.CLAUDE:
+            return role_model(r.role, r.level, rd.claude)
+
+
+def choose(request: Request, readings: Readings) -> Decision | NoProvider:
+    """Pick the first usable provider; every provider passed over comes back with its reason."""
+    choices = (request.forced,) if request.forced else request.priority
+    if request.resume_kind is SessionKind.CODEX or request.resume_kind is SessionKind.AGY:
+        pinned = Provider.CODEX if request.resume_kind is SessionKind.CODEX else Provider.AGY
+        if request.forced not in (None, pinned):
+            what = "a Codex" if pinned is Provider.CODEX else "an agy"
+            return NoProvider((), f"{what} session cannot resume on {request.forced}: rerun it fresh")
+        choices = (pinned,)
+    last = request.skip[-1] if request.skip else None
+    start = choices.index(last) + 1 if last in choices else 0
+    skipped: list[Skip] = []
+    for p in choices[start:]:
+        if p in request.skip:
+            continue
+        why = _why(p, request, readings)
+        if not why:
+            return Decision(p, _model(p, request, readings), tuple(skipped), request, readings)
+        skipped.append(Skip(p, why))
+    return NoProvider(tuple(skipped))
+
+
+def _hop_request(decision: Decision, session_id: str) -> Request:
+    p, r = decision.provider, decision.request
+    skip = (*r.skip, p)
+    if p in (Provider.CODEX, Provider.AGY):
+        return replace(r, resume_id="", resume_kind=SessionKind.NONE, resume_model="", skip=skip)
+    kind = SessionKind.CLAUDE if session_id else SessionKind.NONE
+    return replace(r, resume_id=session_id, resume_kind=kind, resume_model="", skip=skip)
+
+
+def _stop_message(decision: Decision, failure: Failure, *, tree_changed: bool) -> str:
+    p, r = decision.provider, decision.request
+    if p in (Provider.CODEX, Provider.AGY):
+        if failure in _DRY and not r.resume_id and tree_changed and r.role is Role.CODER:
+            return f"{p} stopped ({_DRY[failure]}) with file changes; not rerunning. Hand the tree to a fresh worker."
+        return ""
+    if failure is Failure.MODEL:
+        return f"{p} cannot use model {decision.model}; check the CW_*_MODEL settings; not falling back"
+    if failure in (Failure.AUTH, Failure.REFUSAL, Failure.UNKNOWN):
+        return f"{p} failed ({failure.value}); not falling back"
+    return ""
+
+
+def _hops(decision: Decision, failure: Failure, *, tree_changed: bool) -> bool:
+    p, r = decision.provider, decision.request
+    if p in (Provider.CODEX, Provider.AGY):
+        return failure in _DRY and not r.resume_id and not (tree_changed and r.role is Role.CODER)
+    return failure is Failure.LIMIT
+
+
+def next_after(
+    decision: Decision, failure: Failure, *, session_id: str = "", tree_changed: bool = False
+) -> Decision | Stop:
+    """Hop after a failed run: codex/agy restart fresh (and only on an unchanged coder tree); claude/api resume."""
+    if not _hops(decision, failure, tree_changed=tree_changed):
+        return Stop(failure, _stop_message(decision, failure, tree_changed=tree_changed))
+    nxt = _hop_request(decision, session_id)
+    out = choose(nxt, decision.readings)
+    return Stop(failure, out.message) if isinstance(out, NoProvider) else out
