@@ -1,0 +1,66 @@
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: python ${{ matrix.python }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.11", "3.13"]
+    env:
+      # The bash implementation is the reference only on macOS, where it was written; the Python one must pass everywhere.
+      CW_TEST_IMPLS: ${{ matrix.os == 'macos-latest' && 'bash,py' || 'py' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: npm ci
+      - run: uv sync --frozen
+      - run: uv run --frozen python tools/check.py --only py
+
+  static:
+    name: typescript, markdown, workflows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: astral-sh/setup-uv@v5
+      - run: npm ci
+      - run: uv sync --frozen
+      # tsc and type-aware lint need the engine's declarations, which only a Claude Code session writes:
+      # they run in the local check and the pre-commit hook; here they report SKIP.
+      - run: uv run --frozen python tools/check.py --only ts --only md --only yaml
+
+  plugin:
+    name: plugin manifest and pane tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: astral-sh/setup-uv@v5
+      - run: npm install --global @anthropic-ai/claude-code
+      - run: uv run --frozen python tools/check.py --only plugin

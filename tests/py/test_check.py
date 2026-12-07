@@ -32,35 +32,35 @@ def test_unknown_group_exits() -> None:
 
 
 def test_only_py_selects_python_steps() -> None:
-    steps = check.build_steps(check.parse_args(["--only", "py"]), scripts=ALL_SCRIPTS)
+    steps = check.build_steps(check.parse_args(["--only", "py"]), check.Facts(scripts=ALL_SCRIPTS))
     assert {s.group for s in steps} == {"py"}
     assert names(steps) == ["ruff format", "ruff check", "pyright", "pytest+coverage", "coverage report"]
 
 
 def test_missing_npm_script_is_skipped() -> None:
-    steps = check.build_steps(check.parse_args(["--only", "ts"]), scripts=frozenset({"lint"}))
+    steps = check.build_steps(check.parse_args(["--only", "ts"]), check.Facts(scripts=frozenset({"lint"})))
     skipped = {s.name: s.skip for s in steps if s.skip}
     assert names(steps) == ["npm lint"]
     assert skipped["npm typecheck"] == "no npm script 'typecheck'"
 
 
 def test_optional_steps_skip_cleanly() -> None:
-    steps = check.build_steps(Options(), scripts=ALL_SCRIPTS)
+    steps = check.build_steps(Options(), check.Facts(scripts=ALL_SCRIPTS))
     skips = {s.name: s.skip for s in steps if s.skip}
     assert skips["actionlint"] == "no .github/workflows"
     assert skips["plugin validate"] == "claude not on PATH"
     assert skips["shellcheck"] == "SHELL_FILES is empty"
-    steps = check.build_steps(Options(), scripts=ALL_SCRIPTS, have_workflows=True, have_claude=True)
+    steps = check.build_steps(Options(), check.Facts(scripts=ALL_SCRIPTS, have_workflows=True, have_claude=True))
     assert {"actionlint", "plugin validate"} <= set(names(steps))
 
 
 def test_staged_filters_files_per_group() -> None:
     opts = Options(only=frozenset({"py", "md"}), staged=True)
-    steps = check.build_steps(opts, scripts=ALL_SCRIPTS, staged=["tools/check.py", "README.md", "a.ts"])
+    steps = check.build_steps(opts, check.Facts(scripts=ALL_SCRIPTS, staged=["tools/check.py", "README.md", "a.ts"]))
     by_name = {s.name: s for s in steps}
     assert by_name["ruff check"].argv[-1] == "tools/check.py"
     assert by_name["markdownlint"].argv[-1] == "README.md"
-    none = check.build_steps(opts, scripts=ALL_SCRIPTS, staged=["a.ts"])
+    none = check.build_steps(opts, check.Facts(scripts=ALL_SCRIPTS, staged=["a.ts"]))
     assert names(none) == []
 
 
@@ -104,3 +104,19 @@ def test_npm_scripts(tmp_path: Path) -> None:
 
 def test_default_runner_missing_command() -> None:
     assert check.default_runner(["definitely-not-a-command-xyz"]) == NOT_FOUND
+
+
+def test_type_aware_ts_steps_skip_without_engine_types() -> None:
+    steps = check.build_steps(
+        check.parse_args(["--only", "ts"]), check.Facts(scripts=ALL_SCRIPTS, have_engine_types=False)
+    )
+    skips = {s.name: s.skip for s in steps if s.skip}
+    assert skips == {"npm lint": check.NO_ENGINE_TYPES, "npm typecheck": check.NO_ENGINE_TYPES}
+    assert names(steps) == ["npm format:check"]
+
+
+def test_plugin_group_validates_and_runs_pane_tests() -> None:
+    steps = check.build_steps(
+        check.parse_args(["--only", "plugin"]), check.Facts(scripts=ALL_SCRIPTS, have_claude=True)
+    )
+    assert [s.argv for s in steps] == [("claude", "plugin", "validate", "."), ("claude", "plugin", "test", ".")]

@@ -28,6 +28,8 @@ EXTENSIONS: dict[Group, tuple[str, ...]] = {
 }
 
 Runner = Callable[[Sequence[str]], int]
+ENGINE_TYPES = ROOT / ".claude-plugin" / "types" / "claude-code" / "index.d.ts"
+NO_ENGINE_TYPES = "engine types missing: open one Claude Code session in this repo to write them"
 
 
 @dataclass(frozen=True)
@@ -98,15 +100,21 @@ def select(files: Sequence[str], group: Group) -> list[str]:
     return [f for f in files if f.endswith(EXTENSIONS[group])]
 
 
-def build_steps(
-    opts: Options,
-    *,
-    scripts: frozenset[str],
-    staged: Sequence[str] | None = None,
-    have_workflows: bool = False,
-    have_claude: bool = False,
-) -> list[Step]:
+@dataclass(frozen=True)
+class Facts:
+    """What the tree and the machine have; decides which steps run."""
+
+    scripts: frozenset[str]
+    staged: Sequence[str] | None = None
+    have_workflows: bool = False
+    have_claude: bool = False
+    have_engine_types: bool = True
+
+
+def build_steps(opts: Options, facts: Facts) -> list[Step]:
     """Return the steps to run, in order. A step with `skip` set is reported but not run."""
+    scripts, staged = facts.scripts, facts.staged
+    have_workflows, have_claude, have_engine_types = facts.have_workflows, facts.have_claude, facts.have_engine_types
     py = (sys.executable, "-m")
     steps: list[Step] = []
 
@@ -149,7 +157,9 @@ def build_steps(
         ("npm format:check", "format:check", ("npm", "run", "--silent", "format")),
     ):
         missing = None if script in scripts else f"no npm script '{script}'"
-        steps.append(Step(name, "ts", ("npm", "run", "--silent", script), fix_argv, missing or ts_skip))
+        # tsc and type-aware lint need the engine's declarations, which only a Claude Code session writes.
+        no_types = None if have_engine_types or script == "format:check" else NO_ENGINE_TYPES
+        steps.append(Step(name, "ts", ("npm", "run", "--silent", script), fix_argv, missing or no_types or ts_skip))
 
     sh_files = list(SHELL_FILES)
     sh_skip = None if sh_files else "SHELL_FILES is empty"
@@ -193,6 +203,14 @@ def build_steps(
             skip=None if have_claude else "claude not on PATH",
         ),
     )
+    steps.append(
+        Step(
+            "plugin test",
+            "plugin",
+            ("claude", "plugin", "test", "."),
+            skip=None if have_claude else "claude not on PATH",
+        ),
+    )
     return [s for s in steps if s.group in opts.only]
 
 
@@ -228,10 +246,13 @@ def main(argv: Sequence[str] | None = None, runner: Runner = default_runner) -> 
     opts = parse_args(sys.argv[1:] if argv is None else argv)
     steps = build_steps(
         opts,
-        scripts=npm_scripts(ROOT),
-        staged=staged_files(ROOT) if opts.staged else None,
-        have_workflows=any((ROOT / ".github" / "workflows").glob("*.y*ml")),
-        have_claude=shutil.which("claude") is not None,
+        Facts(
+            scripts=npm_scripts(ROOT),
+            staged=staged_files(ROOT) if opts.staged else None,
+            have_workflows=any((ROOT / ".github" / "workflows").glob("*.y*ml")),
+            have_claude=shutil.which("claude") is not None,
+            have_engine_types=ENGINE_TYPES.is_file(),
+        ),
     )
     results = execute(steps, opts, runner)
     print(summary(results))

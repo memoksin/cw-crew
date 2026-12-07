@@ -3,6 +3,7 @@
 What `cw` writes and what the others read. Synthetic examples: `contract/fixtures/` (same names as below). Source of truth is the code; this file records it as of the Phase 1 freeze. Every mismatch between a writer and a reader is in the last section.
 
 Conventions
+
 - `$LOG` = `$CW_LOG_DIR`, default `~/.claude/cw-runs`. `$ARCH` = `$LOG-archive` (a sibling, not inside `$LOG`). `RUN` = basename `YYYYMMDD-HHMMSS-<role>-<cw pid>` (local time; `-next` appended on a name clash).
 - Units: `start`, `tmo`, `acc_tmo`, `.verdict t`, `.done` rc: seconds / integer. Event `t`, `doneAt`: milliseconds since epoch. `*_ms` JSON fields: ms. File freshness: mtime.
 - "append" = `>>` of one whole line; "plain write" = `>`/`printf >` (a reader can see an empty or partial file); "tmp+mv" = atomic.

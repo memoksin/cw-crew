@@ -69,6 +69,7 @@ Pick the lowest tier likely to get it right on the first try.
 ### Opus coder (rare, expensive)
 
 Default coder is Sonnet. Use an Opus coder (`-M opus`) only when the task is clearly beyond Sonnet:
+
 - 3D spatial reasoning that tests cannot fully check: camera, IK/rig poses, collision geometry, procedural 3D layout judged by screenshots.
 - Large cross-cutting rework (many files, subtle interacting state) where a wrong design is costly to redo.
 - A Sonnet coder already failed the same task twice with a good spec.
@@ -128,7 +129,7 @@ cwopen -x NAME  # close a request you settled without a resume (did it yourself,
 
 A writer's own context is the worst place to review its diff. The reviewer starts fresh, sees only the diff, the specs and your focus note, and reports:
 
-```
+```text
 DONE review: 1 blocker, 2 suggest
 BLOCKER src/auth.ts:42 - token compared with ==; use timingSafeEqual
 SUGGEST src/auth.test.ts:10 - no test for an expired token

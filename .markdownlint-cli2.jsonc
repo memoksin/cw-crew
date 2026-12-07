@@ -1,0 +1,12 @@
+{
+  "config": {
+    "default": true,
+    // Prose keeps one thought per line and tables stay on one line; wrapping would hurt both.
+    "MD013": false,
+    // Pipe alignment in tables churns every edit; content is what matters.
+    "MD060": false,
+    // Code spans quote regexes and meta-line prefixes whose leading/trailing spaces are part of the match.
+    "MD038": false
+  },
+  "ignores": ["node_modules/**", ".crew/**", ".venv/**", "contract/fixtures/**"]
+}

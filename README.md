@@ -16,7 +16,7 @@ Claude Code plugin. The main session (Opus) leads; cheap headless workers do the
 
 ## Install
 
-```
+```text
 /plugin install cw-crew --marketplace memoksin/cw-crew
 ```
 
