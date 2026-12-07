@@ -2,13 +2,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from cwcrew.fleet import kill
 from cwcrew.out import err
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
 # Ported commands register here in Phase 3: name -> entry taking argv (without the command name).
-COMMANDS: dict[str, Callable[[Sequence[str]], int]] = {}
+COMMANDS: dict[str, Callable[[Sequence[str]], int]] = {"cwkill": kill.main}
 
 
 def main(argv: Sequence[str]) -> int:

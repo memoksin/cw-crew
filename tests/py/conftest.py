@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 # Commands whose Python implementation is complete. Phase 3 grows this; Phase 4 drops the bash impl.
-MIGRATED: frozenset[str] = frozenset()
+MIGRATED: frozenset[str] = frozenset({"cwkill"})
 
 
 def pytest_configure(config: pytest.Config) -> None:

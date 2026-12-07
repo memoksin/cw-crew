@@ -157,6 +157,31 @@ def ancestors(pid: int) -> list[int]:
     return chain
 
 
+def kill(pid: int) -> bool:
+    """Ask one process to stop (TERM; taskkill on Windows). False if it is already gone."""
+    if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
+        done = subprocess.run(  # noqa: S603
+            ["taskkill", "/F", "/PID", str(pid)],  # noqa: S607
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if done.returncode == 128:  # noqa: PLR2004 - taskkill: process not found
+            return False
+        if done.returncode != 0:
+            msg = f"taskkill {pid} failed: {done.stderr.strip()}"
+            raise PlatformError(msg)
+        return True
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return False
+    except PermissionError as e:
+        msg = f"kill {pid}: {e.strerror}"
+        raise PlatformError(msg) from e
+    return True
+
+
 def is_alive(pid: int) -> bool:
     if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
         return _win_is_alive(pid)

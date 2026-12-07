@@ -258,3 +258,15 @@ def test_ancestors_terminates_without_repeats(table: dict[int, int], start: int)
     assert len(set(chain)) == len(chain)
     assert start not in chain
     assert all(p > 1 for p in chain)
+
+
+@POSIX_ONLY
+def test_kill_stops_one_process_and_reports_a_missing_one() -> None:
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        assert plat.kill(proc.pid) is True
+        assert proc.wait(timeout=10) != 0
+        assert plat.kill(proc.pid) is False
+    finally:
+        if proc.poll() is None:
+            proc.kill()
