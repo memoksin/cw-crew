@@ -207,6 +207,7 @@ fi
 if [ "$1" = app-server ]; then
   read -r _; read -r _; read -r _
   echo '{"id":1,"result":{}}'
+  [ "${FAKE_USED:-}" != error ] || { echo '{"id":2,"error":{"message":"not signed in"}}'; sleep 5; exit 0; }
   echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":'"${FAKE_USED:-20}"'},"secondary":{"usedPercent":3},"planType":"'"${FAKE_PLAN:-plus}"'"}}}'
   sleep 5; exit 0
 fi
@@ -266,6 +267,11 @@ ev=$(ls -t "$CW_LOG_DIR"/*-coder-*.events | head -1)
 check "Codex events: a reasoning summary becomes a one-line note of at most 60 chars" 'jq -e "select(.e==\"think\") | .note | startswith(\"Checking the listing\") and length <= 60" "$ev" >/dev/null'
 CW_CODEX=1 CW_CODEX_TTL=0 "$here/bin/cw" coder -r cx-1 <<< "go on" >/dev/null 2>"$t/err"
 check "a Codex session resumes on Codex with its model" 'grep -qx resume "$t/cxargs" && grep -qx cx-1 "$t/cxargs" && cx gpt-6.10-sol'
+n0=$(wc -l < "$t/catalog-calls")
+CW_CODEX=1 "$here/bin/cw" coder -r cx-1 <<< "go on" >/dev/null 2>"$t/err"
+check "catalog: a resume without a limits reading is not a plan change" '[ "$(wc -l < "$t/catalog-calls")" = "$n0" ]'
+FAKE_USED=error "$here/bin/cwcodex" >/dev/null 2>&1; crc=$?
+check "cwcodex: an error reply exits non-zero" '[ $crc != 0 ]'
 CW_CODEX_DENY="$t/private:$HOME/.ssh" CW_CODEX_DENY_GLOBS='**/secret.json:**/.env' CW_CODEX=1 CW_CODEX_TTL=0 "$here/bin/cw" scout -w <<< "x" >/dev/null 2>"$t/err"
 check "CW_CODEX=1: scout defaults to Luna, read-only, -w turns web on" 'cx gpt-6-luna && cx "permissions.cw.extends=\":read-only\"" && cx "web_search=\"live\""'
 check "Codex env denies add to defaults without duplicate TOML keys" 'cxdefaults && cx "\"$t/private\"=\"deny\"" && cx "\"**/secret.json\"=\"deny\"" && [ "$(grep -oF "\"$HOME/.ssh\"=\"deny\"" "$t/cxargs" | wc -l | tr -d " ")" = 1 ] && [ "$(grep -oF "\"**/.env\"=\"deny\"" "$t/cxargs" | wc -l | tr -d " ")" = 1 ]'
@@ -281,6 +287,11 @@ sbx=$(grep -m1 '^{"language"' "$t/args" | jq -c .sandbox)
 check "Claude sandbox: on, no unsandboxed retry, denies the list and glob matches in the work dir, grants run outside" 'jq -e --arg h "$HOME" --arg t "$t" ".enabled and .autoAllowBashIfSandboxed and (.allowUnsandboxedCommands == false) and (.filesystem.denyRead | index(\$h + \"/.ssh\") != null and index(\$t + \"/shared\") != null and (map(endswith(\"sbx/fake.secret\")) | any) and (map(endswith(\"a/fake.secret\")) | any) and (map(test(\"node_modules|ok.txt|cxonly\")) | any | not)) and (.filesystem.allowWrite | index(\"/tmp\") != null and index(\$h + \"/Library/Caches\") != null) and .excludedCommands[0] == \"curl -s https://x.test\" and (.excludedCommands | index(\"swift test *\") != null)" <<< "$sbx" >/dev/null && grep -q "PERMISSION: Bash(<exact command>)" "$t/args"'
 rm -f "$t/args"; CW_CODEX=1 CW_CODEX_TTL=0 "$here/bin/cw" coder -a 'Bash(ls)' <<< "x" >/dev/null 2>&1
 check "-a keeps the run on Claude" 'arg sonnet'
+rm -f "$t/args"; "$here/bin/cw" coder -a 'Bash(kill-port.sh 3000)' -a 'Bash(shasum x)' <<< "x" >/dev/null 2>&1
+ask=$(grep -m1 '^{"language"' "$t/args" | jq -c .permissions.ask)
+check "-a keeps ask rules that only share a bare prefix (kill-port.sh vs kill *, shasum vs exact sh)" 'jq -e "index(\"Bash(kill *)\") != null and index(\"Bash(sh)\") != null" <<< "$ask" >/dev/null'
+rm -f "$t/args"; "$here/bin/cw" coder -a 'Bash(kill 123)' <<< "x" >/dev/null 2>&1
+check "-a 'Bash(kill 123)' still drops the Bash(kill *) ask rule" 'grep -m1 "^{\"language\"" "$t/args" | jq -e ".permissions.ask | index(\"Bash(kill *)\") == null" >/dev/null'
 rm -f "$t/args"; CW_CODEX=0 "$here/bin/cw" coder -M sol <<< "x" >/dev/null 2>"$t/err"
 check "codex tiers off: sol falls back to Sonnet" 'arg sonnet && grep -q "codex tiers are off" "$t/err"'
 rm -f "$t/args"; FAKE_USED=95 CW_CODEX=1 CW_CODEX_TTL=0 "$here/bin/cw" scout <<< "x" >/dev/null 2>"$t/err"
@@ -379,7 +390,7 @@ CW_PRIORITY=codex:api:claude CW_API_RETRY=0 FAKE_CX=limit "$here/bin/cw" coder <
 check "priority: Codex dry without edits starts fresh on API" '[ $rc = 0 ] && [ "$(cat "$t/key")" = set ] && ! arg --resume && grep -q "provider=api" "$t/err"'
 rm -f "$t/args"
 CW_PRIORITY=codex:api:claude FAKE_CX=edit "$here/bin/cw" coder <<< "x" >/dev/null 2>"$t/err"; rc=$?
-check "priority: Codex dry with edits still stops for the lead" '[ $rc != 0 ] && [ ! -e "$t/args" ] && grep -q "usage_limit" "$t/err"'
+check "priority: Codex dry with edits still stops for the lead" '[ $rc != 0 ] && [ ! -e "$t/args" ] && grep -q "usage_limit" "$t/err" && grep -qF "cw: codex stopped (usage_limit) with file changes; not rerunning. Hand the tree to a fresh worker." "$t/err"'
 cp "$t/before-dry" a.txt
 rm -f "$t/args" "$t/cxargs"
 CW_PRIORITY=codex:nope:claude "$here/bin/cw" coder <<< "x" >/dev/null 2>"$t/err"; rc=$?
@@ -488,6 +499,7 @@ if [ "$2" = /usage ]; then printf 'Gemini Models\tWeekly Limit Remaining\t%s%%\t
 printf '%s\n' "$@" > "$FAKE/agyargs"; printf '%s' "$HOME" > "$FAKE/agyhome"
 [ -n "${FAKE_AGY_NOMODEL:-}" ] && { echo '{"event":"init","conversation_id":"c-1"}'; echo 'Error: model gemini-4-hydrogen-low not found' >&2; exit 1; }
 [ -n "${FAKE_AGY_LIMIT:-}" ] && { echo '{"event":"init","conversation_id":"c-1"}'; echo 'RESOURCE_EXHAUSTED: quota' >&2; exit 1; }
+[ -n "${FAKE_AGY_QUOTA_OK:-}" ] && echo 'note: quota resets daily' >&2
 echo '{"event":"init","conversation_id":"c-1"}'
 echo '{"event":"step_update","step_update":{"step_type":"tool","state":"ACTIVE","tool_name":"read_file","tool_info":{"parameters":{"Path":"/r/a.txt"}}}}'
 echo '{"event":"step_update","step_update":{"step_type":"tool","state":"DONE","tool_name":"read_file"}}'
@@ -514,6 +526,8 @@ CW_PRIORITY=agy:claude FAKE_AGY_LIMIT=1 "$here/bin/cw" scout <<< "x" >/dev/null 
 check "agy: quota out mid-run reruns fresh on the next provider" '[ $rc = 0 ] && grep -q "agy stopped (usage_limit), no file changes; trying next provider" "$t/err" && ! arg --resume'
 CW_PRIORITY=agy:claude FAKE_AGY_NOMODEL=1 "$here/bin/cw" scout <<< "x" >/dev/null 2>"$t/err"; rc=$?
 check "agy: a model the account cannot use reruns on the next provider" '[ $rc = 0 ] && grep -q "agy stopped (model_unavailable), no file changes; trying next provider" "$t/err"'
+CW_PRIORITY=agy:claude FAKE_AGY_QUOTA_OK=1 "$here/bin/cw" scout <<< "x" >/dev/null 2>"$t/err"; rc=$?
+check "agy: a successful run that mentions quota on stderr does not hop" '[ $rc = 0 ] && ! grep -q "agy stopped" "$t/err" && grep -q "\[cw scout agy/.* rc=0 success" "$t/err"'
 rm -f "$t/bin/agy" "$t/bin/sandbox-exec"; unset CW_AGY_HOME CW_AGY_TTL
 
 "$here/bin/cwwt" rm w1 >/dev/null 2>&1

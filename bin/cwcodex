@@ -12,4 +12,4 @@ perl -MIPC::Open2 -e '
   print $in qq({"method":"initialized"}\n{"id":2,"method":"account/rateLimits/read","params":{}}\n);
   $in->flush;
   while (<$out>) { if (/"id":2\b/) { print; kill "TERM", $pid; exit 0 } }
-  exit 1' 2>/dev/null | jq -ce '.result.rateLimits | {five: .primary.usedPercent, week: .secondary.usedPercent, plan: .planType}'
+  exit 1' 2>/dev/null | jq -ce '.result.rateLimits | {five: .primary.usedPercent, week: .secondary.usedPercent, plan: .planType} | select(.five != null)'

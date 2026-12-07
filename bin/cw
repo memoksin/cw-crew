@@ -180,7 +180,7 @@ if [ ${#granted[@]} -gt 0 ]; then
   ask=$(jq -c --args '[.[] as $r | select(all($ARGS.positional[]; . as $g |
       ($r | capture("^(?<t>[A-Za-z]+)\\((?<p>.*)\\)$")) as $m
       | ($g | capture("^(?<t>[A-Za-z]+)\\((?<c>.*)\\)$")) as $n
-      | ($m.t != $n.t) or (($m.p | rtrimstr("*") | rtrimstr(" ")) as $pre | ($n.c | startswith($pre)) | not)))
+      | ($m.t != $n.t) or (if ($m.p | endswith("*")) then ($m.p | rtrimstr("*") | rtrimstr(" ")) as $pre | ($n.c == $pre or ($n.c | startswith($pre + " "))) else $n.c == $m.p end | not)))
       | $r]' "${granted[@]}" <<< "${ask:-[]}")
 fi
 
@@ -189,10 +189,12 @@ fi
 # luna, sol, astra run on Codex (ChatGPT plan quota) and need CW_CODEX=1, which also makes them the role defaults: scout
 # luna, coder and reviewer sol. They fall back to Claude (haiku/sonnet, astra: opus) when Codex is off or missing, the run
 # needs -a, or either limit window is at CW_CODEX_MAX percent used. A Claude session keeps resuming on Claude.
+# fresh FILE SECONDS: file exists and is younger than SECONDS (find -mtime with an `s` suffix is BSD-only).
+fresh() { perl -e 'exit(time - (stat $ARGV[0])[9] < $ARGV[1] ? 0 : 1)' "$1" "$2" 2>/dev/null; }
 codex_catalog() {
   local cache=$logdir/dirs/.codex-models
   # The catalog lists only the models the plan can use: a plan change (in the limits reading) makes it stale.
-  if [ ! -s "$cache" ] || [ "$(cat "$cache.plan" 2>/dev/null)" != "${cxplan:-}" ] || ! perl -e 'exit(time - (stat $ARGV[0])[9] < $ARGV[1] ? 0 : 1)' "$cache" "${CW_CODEX_MODELS_TTL:-86400}"; then
+  if [ ! -s "$cache" ] || { [ -n "${cxplan:-}" ] && [ "$(cat "$cache.plan" 2>/dev/null)" != "$cxplan" ]; } || ! perl -e 'exit(time - (stat $ARGV[0])[9] < $ARGV[1] ? 0 : 1)' "$cache" "${CW_CODEX_MODELS_TTL:-86400}"; then
     if codex debug models > "$cache.$$" 2>/dev/null && jq -e '(if type == "array" then . else .models end) | type == "array"' "$cache.$$" >/dev/null 2>&1; then
       mv "$cache.$$" "$cache"; printf '%s\n' "${cxplan:-}" > "$cache.plan"
     else
@@ -225,7 +227,7 @@ codex_available() {
   elif [ -z "$resume" ] || [ -n "$priority" ]; then
     # A fleet starts workers together: one reading serves them all for CW_CODEX_TTL seconds.
     cache=$logdir/dirs/.codex-limits
-    if [ -z "$(find "$cache" -mtime -"${CW_CODEX_TTL:-60}"s 2>/dev/null)" ] || [ ! -s "$cache" ]; then
+    if ! fresh "$cache" "${CW_CODEX_TTL:-60}" || [ ! -s "$cache" ]; then
       "$here/cwcodex" > "$cache.$$" 2>/dev/null && mv "$cache.$$" "$cache" || rm -f "$cache.$$" "$cache"
     fi
     used=$(jq -r '[.five, .week] | max' "$cache" 2>/dev/null)
@@ -268,7 +270,7 @@ agy_available() {
     agy_home
     # A fleet starts workers together: one reading serves them all for CW_AGY_TTL seconds.
     cache=$logdir/dirs/.agy-usage
-    if [ -z "$(find "$cache" -mtime -"${CW_AGY_TTL:-60}"s 2>/dev/null)" ] || [ ! -s "$cache" ]; then
+    if ! fresh "$cache" "${CW_AGY_TTL:-60}" || [ ! -s "$cache" ]; then
       (cd "$ah" && HOME=$ah tlimit 20 agy -p /usage < /dev/null) > "$cache.$$" 2>/dev/null && mv "$cache.$$" "$cache" || rm -f "$cache.$$" "$cache"
     fi
     pv() { awk -F'\t' -v w="$1" '$1 == "Gemini Models" && $2 ~ w { print $3 + 0; exit }' "$cache" 2>/dev/null; }
@@ -725,7 +727,8 @@ if [ -n "$priority" ]; then
       case $dry in usage_limit|context_limit|model_unavailable) ;; *) dry="" ;; esac ;;
     agy) case $(jq -r '.subtype // ""' "$log.json" 2>/dev/null) in
         usage_limit) dry=usage_limit ;; model_unavailable) dry=model_unavailable ;;
-        *) if [ -n "$lim" ]; then dry=usage_limit; elif [ -n "$nomod" ]; then dry=model_unavailable; fi ;;
+        *) if [ "$rc" = 0 ] && [ "$(jq -r '.is_error // false' "$log.json" 2>/dev/null)" != true ]; then :
+           elif [ -n "$lim" ]; then dry=usage_limit; elif [ -n "$nomod" ]; then dry=model_unavailable; fi ;;
       esac ;;
     api|claude) cls=$(cw_class "$([ "$provider" = api ] && echo "$api_limit_re" || echo "$claude_limit_re")")
       case $cls in
@@ -755,6 +758,8 @@ if [ -n "$priority" ]; then
       echo "cw: $provider stopped ($dry); trying next provider${sid:+, resuming sid=$sid}" >&2
       [ -n "$sid" ] && spec="You hit a provider limit mid-task. Continue exactly where you stopped; do not redo finished work. Finish the task, run the acceptance commands, then send the full report the task asks for."
       CW_SKIP=$skip CW_CONT=1 exec "$0" "${again[@]}" <<< "$spec"
+    elif [ -n "$tree0" ] && [ "$tree1" != "$tree0" ]; then
+      echo "cw: $provider stopped ($dry) with file changes; not rerunning. Hand the tree to a fresh worker." >&2
     fi
   fi
 fi
