@@ -78,6 +78,9 @@ check "-p missing file exits 2" '[ $? = 2 ]'
 
 CW_REVIEWER_MODEL=claude-haiku-5-5 "$here/bin/cw" reviewer </dev/null >/dev/null 2>&1
 check "CW_REVIEWER_MODEL overrides; empty task gets a default" 'arg claude-haiku-5-5 && grep -q "Review the diff below." "$t/prompt"'
+rm -f "$t/args"
+CW_PRIORITY=claude CW_REVIEWER_MODEL=rev-model CW_CODER_MODEL=cod-model "$here/bin/cw" reviewer -M sonnet <<< "x" >/dev/null 2>&1
+check "priority: reviewer at level 2 uses CW_REVIEWER_MODEL, not the coder model" 'arg rev-model && ! arg cod-model'
 
 # Branch review: -B main shows only the branch's changes since the merge base.
 git stash -qu && git checkout -qb feat && printf 'three\n' >> a.txt && git commit -qam feat
