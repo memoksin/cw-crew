@@ -24,6 +24,8 @@ Answer `y` to add the marketplace, then pick a scope.
 
 ### Windows
 
+Claude workers run Bash only inside Claude Code's OS sandbox, which exists on macOS, Linux and WSL2 but not on native Windows. On native Windows a Claude worker stops at start (`failIfUnavailable`) instead of running Bash unsandboxed. Use WSL2 and follow the Linux steps there; the steps below install the native tools, which suits Codex workers and the fleet commands.
+
 1. In PowerShell, install everything with winget:
 
    ```powershell
@@ -48,7 +50,7 @@ Update later with `winget upgrade --all` and `claude plugin update cw-crew@cw-cr
 
 ## Requirements
 
-- macOS, Linux or Windows. On Windows: Git for Windows, see [Windows](#windows).
+- macOS, Linux (with `bubblewrap` and `socat` for Claude Code's sandbox) or Windows via WSL2. Claude workers stop where the sandbox is missing, see [Windows](#windows).
 - `claude`, `git` and Python 3.11+ (or [uv](https://docs.astral.sh/uv/), which fetches Python) on PATH. No `jq` or `perl`. `rg` and `fd` help scouts but are optional.
 - Right-side pane: fullscreen layout (`CLAUDE_CODE_NO_FLICKER=1`, outside tmux) and ≥110 columns. Otherwise it sits above the prompt. Sprites need a terminal with an image protocol; others get half-blocks.
 - Pane legend: `↻` resumed or continued · `✦`/`jev` effort chosen by Jev · the sparkline is recent activity · header `5h ~N%` is the share of the 5-hour limit used.
@@ -123,7 +125,7 @@ List values are separated like `PATH`: `:`, or `;` on Windows.
 | `CW_KILL_ALLOW` | — | list of command prefixes `cwkill` may also stop |
 | `CW_ACCEPT_FAIL_RE` | `^\s*(FAIL\b(?!:? *0\b)\|SCRIPT ERROR)` | Perl regex: a `-T` run that exits 0 but prints a matching line is `accept=FAIL(output)`. Empty turns it off |
 
-Claude workers: the deny rules cover the Read/Edit/Write tools, and Bash runs in Claude Code's OS sandbox: the deny list (and files matching the secret globs under the work dir) cannot be read, the network is off, and writes outside the work dir fail, as for Codex. A worker that needs one blocked command ends with `PERMISSION: Bash(<cmd>)`; `-a 'Bash(<cmd>)'` runs that exact command outside the sandbox. Temp dirs and build caches (`/tmp`, `$TMPDIR`, `~/Library/Caches`, `~/.cache`, `~/Library/Developer`, Godot's app data) stay writable; `CW_SANDBOX_WRITE` adds paths. `swift build` and `swift test` run outside the sandbox by default, since SwiftPM nests its own sandbox and signs entitlements (`CW_SANDBOX_EXCLUDE`, list of command patterns; empty turns it off).
+Claude workers: the deny rules cover the Read/Edit/Write tools, and Bash runs in Claude Code's OS sandbox: the deny list (and files matching the secret globs under the work dir) cannot be read, the network is off, and writes outside the work dir fail, as for Codex. Where the sandbox is unavailable (native Windows, Linux without `bubblewrap`), the worker stops instead of running Bash unsandboxed. A worker that needs one blocked command ends with `PERMISSION: Bash(<cmd>)`; `-a 'Bash(<cmd>)'` runs that exact command outside the sandbox. Temp dirs and build caches (`/tmp`, `$TMPDIR`, `~/Library/Caches`, `~/.cache`, `~/Library/Developer`, Godot's app data) stay writable; `CW_SANDBOX_WRITE` adds paths. `swift build` and `swift test` run outside the sandbox by default, since SwiftPM nests its own sandbox and signs entitlements (`CW_SANDBOX_EXCLUDE`, list of command patterns; empty turns it off).
 
 Set them in `~/.claude/settings.json` under `env`, or in `cw.json`: project `.claude/cw.json`, user `~/.claude/cw.json`. Env wins, then the project file, then the user file. Unknown keys are an error.
 

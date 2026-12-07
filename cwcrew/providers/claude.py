@@ -17,7 +17,14 @@ if TYPE_CHECKING:
 _RULE: Final = re.compile(r"^(?P<t>[A-Za-z]+)\((?P<p>.*)\)$", re.DOTALL)
 _PRUNE: Final = ("node_modules", ".git")
 FIND_DEPTH: Final = 6
-SANDBOX_OFF: Final = {"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False}
+# failIfUnavailable: no sandbox (native Windows, Linux without bubblewrap) stops the worker instead of
+# running Bash unsandboxed; Claude Code's default is to run unsandboxed.
+SANDBOX_BASE: Final = {
+    "enabled": True,
+    "failIfUnavailable": True,
+    "autoAllowBashIfSandboxed": True,
+    "allowUnsandboxedCommands": False,
+}
 
 
 def _covers(rule: str, grant: str) -> bool:
@@ -96,7 +103,7 @@ def sandbox_settings(
     excluded: list[JsonValue] = [g[5:-1] for g in granted if g.startswith("Bash(") and g.endswith(")")]
     excluded += [x for x in exclude if x]
     return {
-        **SANDBOX_OFF,
+        **SANDBOX_BASE,
         "filesystem": {"denyRead": read, "allowWrite": allow},
         "excludedCommands": excluded,
     }

@@ -681,7 +681,7 @@ def run_claude(p: Plan, live: Live, api_key: str) -> None:
     paths, globs = deny_paths(cfg, Path.home()), deny_globs(cfg)
     deny = claude.deny_rules(paths, globs, home, coder=coder)
     wd = Path(os.path.abspath(p.workdir))  # noqa: PTH100 - bash $PWD after cd: logical, not resolved
-    box: dict[str, JsonValue] = dict(claude.SANDBOX_OFF)
+    box: dict[str, JsonValue] = dict(claude.SANDBOX_BASE)
     if wd.is_dir():
         write = sandbox_write(cfg, Path.home(), os.environ.get("TMPDIR", ""))
         box = claude.sandbox_settings(paths, claude.secret_files(wd, globs), write, o.granted, cfg.sandbox_exclude)

@@ -320,6 +320,7 @@ def test_claude_sandbox_denies_reads_and_grants_excluded_commands(env: Env) -> N
     box = get(settings(env), "sandbox")
     home = HOME
     assert get(box, "enabled") is True
+    assert get(box, "failIfUnavailable") is True
     assert get(box, "autoAllowBashIfSandboxed") is True
     assert get(box, "allowUnsandboxedCommands") is False
     read = string_list(get(box, "filesystem", "denyRead"))
