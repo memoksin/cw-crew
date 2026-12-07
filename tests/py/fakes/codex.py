@@ -1,0 +1,102 @@
+"""Fake `codex` CLI: serves `debug models`, `app-server` rate limits and `exec` JSONL, chosen by FAKE_* env vars."""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+FAKE = Path(os.environ["FAKE"])
+ENV = os.environ
+
+CATALOG = """{"models":[
+    {"slug":"gpt-6-luna","visibility":"list","context_window":272000,"effective_context_window_percent":95},
+    {"slug":"gpt-6.9-sol","visibility":"list","context_window":500000,"effective_context_window_percent":95},
+    {"slug":"gpt-6.10-sol","visibility":"list","context_window":1000001,"effective_context_window_percent":95},
+    {"slug":"gpt-99-sol","visibility":"hide"},
+    {"slug":"gpt-99-sol-preview","visibility":"list"},
+    {"slug":"gpt-6.2-astra","visibility":"list","context_window":1000000,"effective_context_window_percent":95}
+  ]}"""
+LUNA_ONLY = '{"models":[{"slug":"gpt-6-luna","visibility":"list"}]}'
+NOMODEL = "The 'gpt-6.10-sol' model is not supported when using Codex with a ChatGPT account."
+LIMIT = '{"type":"turn.failed","error":{"message":"You have hit your usage limit"}}'
+
+
+def say(line: str) -> None:
+    print(line, flush=True)
+
+
+def models() -> int:
+    with (FAKE / "catalog-calls").open("a", encoding="utf-8") as f:
+        _ = f.write("call\n")
+    mode = ENV.get("FAKE_CATALOG", "ok")
+    if mode == "fail":
+        return 1
+    say({"invalid": "not-json", "luna": LUNA_ONLY}.get(mode, CATALOG))
+    return 0
+
+
+def app_server() -> int:
+    for _ in range(3):
+        _ = sys.stdin.readline()
+    say('{"id":1,"result":{}}')
+    if ENV.get("FAKE_USED") == "error":
+        say('{"id":2,"error":{"message":"not signed in"}}')
+    else:
+        used, plan = ENV.get("FAKE_USED", "20"), ENV.get("FAKE_PLAN", "plus")
+        say(
+            '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":'
+            + used
+            + '},"secondary":{"usedPercent":3},"planType":"'
+            + plan
+            + '"}}}'
+        )
+    _ = sys.stdin.read()  # stay up until cwcodex is done with us
+    return 0
+
+
+def run_exec(args: list[str]) -> int:
+    _ = (FAKE / "cxargs").write_text("".join(a + "\n" for a in args), encoding="utf-8")
+    _ = (FAKE / "cxprompt").write_text(sys.stdin.read(), encoding="utf-8")
+    _ = (FAKE / "cxuv").write_text(ENV.get("UV_NO_SYNC", "") + "\n", encoding="utf-8")
+    say('{"type":"thread.started","thread_id":"cx-1"}')
+    mode = ENV.get("FAKE_CX", "ok")
+    if mode == "limit":
+        say(LIMIT)
+        return 1
+    if mode == "nomodel":
+        say('{"type":"error","message":"' + NOMODEL + '"}')
+        say('{"type":"turn.failed","error":{"message":"' + NOMODEL + '"}}')
+        return 1
+    if mode == "edit":
+        with Path("a.txt").open("a", encoding="utf-8") as f:
+            _ = f.write("x\n")
+        say(LIMIT)
+        return 1
+    if ENV.get("FAKE_THINK"):
+        say('{"type":"item.completed","item":{"id":"0","type":"reasoning","text":"' + ENV["FAKE_THINK"] + '"}}')
+    say('{"type":"item.started","item":{"id":"1","type":"command_execution","command":"ls"}}')
+    say(
+        '{"type":"item.completed","item":{"id":"1","type":"command_execution","command":"ls",'
+        '"exit_code":0,"aggregated_output":""}}'
+    )
+    say(
+        '{"type":"item.completed","item":{"id":"2","type":"agent_message","text":"'
+        + ENV.get("FAKE_TXT", "DONE cx")
+        + '"}}'
+    )
+    say('{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":60,"output_tokens":7}}')
+    return 0
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    if args[:2] == ["debug", "models"]:
+        return models()
+    if args[:1] == ["app-server"]:
+        return app_server()
+    return run_exec(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -154,6 +154,7 @@ def test_effort_flag_names_the_flag_and_valid_levels(env: Env) -> None:
 
 
 def test_no_provider_left_prints_every_skipped_reason(env: Env) -> None:
+    env.hide("codex")
     r = env.run("cw", "coder", stdin="x", env={"CW_PRIORITY": "codex:api", "CW_API_KEY": ""})
     assert r.rc == USAGE
     assert "skipped codex: " in r.err

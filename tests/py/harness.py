@@ -157,6 +157,11 @@ class Env:
         )
         return Result(done.returncode, done.stdout, done.stderr)
 
+    def hide(self, binary: str) -> None:
+        """Take a fake off PATH, for tests about a provider that is not installed."""
+        for launcher in (self.bin / binary, self.bin / f"{binary}.cmd"):
+            launcher.unlink(missing_ok=True)
+
     def read(self, name: str) -> str:
         path = self.fake / name
         return path.read_text(encoding="utf-8") if path.exists() else ""
