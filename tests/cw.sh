@@ -320,7 +320,7 @@ CW_PRIORITY=api:claude FAKE_DRY=api "$here/bin/cw" coder <<< "x" >/dev/null 2>"$
 check "fallback: real usage limit still hops to next provider" '[ "$(head -1 "$t/calls")" = "api " ] && [ "$(sed -n 2p "$t/calls" | cut -c1-4)" != "api " ] && grep -q "api stopped (usage_limit); trying next provider" "$t/err" && ! grep -q "not falling back" "$t/err"'
 : > "$t/calls"; rm -f "$CW_LOG_DIR/dirs/.api-spent"
 CW_PRIORITY=api:claude FAKE_DRY=api-model "$here/bin/cw" coder <<< "x" >/dev/null 2>"$t/err"; rc=$?
-check "fallback: a model the key cannot use hops on, credit not marked spent" '[ $rc = 0 ] && [ "$(head -1 "$t/calls")" = "api " ] && [ "$(wc -l < "$t/calls" | tr -d " ")" = 2 ] && grep -q "api stopped (model_unavailable); trying next provider" "$t/err" && [ ! -e "$CW_LOG_DIR/dirs/.api-spent" ]'
+check "fallback: a model Claude/API cannot use stops with the name, no hop, credit not marked spent" '[ $rc != 0 ] && [ "$(cat "$t/calls")" = "api " ] && grep -q "cw: api cannot use model .*; check the CW_\*_MODEL settings; not falling back" "$t/err" && ! grep -q "trying next provider" "$t/err" && [ ! -e "$CW_LOG_DIR/dirs/.api-spent" ]'
 rm -f "$CW_LOG_DIR/dirs/.api-spent"
 CW_PRIORITY="" CW_CODEX=1 FAKE_USED=95 "$here/bin/cw" scout <<< "x" >/dev/null 2>"$t/err"; rc=$?
 check "empty priority: legacy Codex threshold and no provider diagnostic" '[ $rc = 0 ] && arg haiku && grep -q "Codex limit at 95% used" "$t/err" && ! grep -q "cw: provider=" "$t/err"'

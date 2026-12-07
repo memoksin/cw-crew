@@ -726,7 +726,8 @@ if [ -n "$priority" ]; then
     api|claude) cls=$(cw_class "$([ "$provider" = api ] && echo "$api_limit_re" || echo "$claude_limit_re")")
       case $cls in
         limit) dry=usage_limit; [ "$provider" != api ] || touch "$logdir/dirs/.api-spent" ;;
-        model) dry=model_unavailable ;;
+        # Claude and API share model names: a missing model is a bad name or setting, not a plan, so stop and say so.
+        model) [ "$rc" != 0 ] || rc=1; echo "cw: $provider cannot use model $model; check the CW_*_MODEL settings; not falling back" >&2 ;;
         auth|refusal|unknown) [ "$rc" != 0 ] || rc=1; echo "cw: $provider failed ($cls); not falling back" >&2 ;;
       esac ;;
   esac

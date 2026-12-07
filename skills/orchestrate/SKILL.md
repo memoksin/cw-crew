@@ -45,7 +45,7 @@ Models and effective windows come from `codex debug models` (no tokens), cached 
 
 - Limits: `cwcodex` prints percent used (5h, week) with no model call. A run falls back to Claude at `CW_CODEX_MAX` (default 90).
 - With `CW_PRIORITY` set, its list replaces `CW_CODEX` and the 90% rule.
-- Limit, full context or a model the plan/key cannot use, with no file changes: cw reruns on the next provider. A coder with file changes stops with `usage_limit`, `context_limit` or `model_unavailable`: give that tree to a fresh Sonnet worker. Check every `-T` result yourself.
+- Limit, full context, or a Codex/agy model the plan cannot use, with no file changes: cw reruns on the next provider. A coder with file changes stops with `usage_limit`, `context_limit` or `model_unavailable`: give that tree to a fresh Sonnet worker. Check every `-T` result yourself.
 - Needs more than the window (huge logs, a whole-repo read): use a Claude tier (1M).
 - Sandbox: coders write only in the work dir. Network, `.git` and other processes are blocked, and a blocked call cannot be approved, so a coder that needs the network or `-a` goes to `sonnet`. `rm -rf` inside the work dir is not blocked: use `-W` on an important repo.
 - Reads: both providers share one deny list (credential dirs, secret globs, `CW_DENY`, `CW_DENY_GLOBS`). `CW_CODEX_ONLY_DENY` keeps paths (personal data) away from Codex only. Tasks and the files workers read go to OpenAI.
