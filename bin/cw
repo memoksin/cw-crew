@@ -450,9 +450,9 @@ jq -nc --arg role "$role" --arg model "$model" --arg provider "$provider" --arg 
   --argjson maxt "$maxt" --arg branch "$branch" --arg wt "$wtname" --argjson cont "${CW_CONT:-0}" --argjson contract "$contract" \
   --arg qhome "${cdx:+codex}$([ "${provider:-}" = agy ] && echo agy)" --arg bucket "${bucket:-}" --arg a5 "${cx5:-}${ag5:-}" --arg aw "${cxw:-}${agw:-}" \
   --argjson hasq "$({ [ -n "$cdx" ] || [ "${provider:-}" = agy ]; } && echo 1 || echo 0)" \
-  --argjson acc "$([ -n "$accept" ] && echo true || echo false)" \
+  --argjson acc "$([ -n "$accept" ] && echo true || echo false)" --argjson acctmo "$(case "${CW_ACCEPT_TMO:-1800}" in ''|*[!0-9]*) echo 1800 ;; *) echo "${CW_ACCEPT_TMO:-1800}" ;; esac)" \
   '{name:$name,role:$role,model:$model,provider:$provider,session:$session,resume:$resume,task:$task,start:$start,tmo:$tmo,web:($web==1),pid:$pid,effort:$effort,effort_src:$esrc,effort_p:$ep,effort_jev:$ej,maxt:$maxt,branch:$branch,wt:$wt,cont:($cont==1),contract:$contract}
-  + (if $hasq == 1 then {quota: {home: $qhome, bucket: $bucket, five: ($a5 | tonumber? // null), week: ($aw | tonumber? // null)}} else {} end) + (if $acc then {accept:true} else {} end)' \
+  + (if $hasq == 1 then {quota: {home: $qhome, bucket: $bucket, five: ($a5 | tonumber? // null), week: ($aw | tonumber? // null)}} else {} end) + (if $acc then {accept:true,acc_tmo:$acctmo} else {} end)' \
   > "$log.meta"
 # The pane polls live/ (one empty marker per running worker), not the whole run dir.
 live="$logdir/live/${log##*/}"; mkdir -p "$logdir/live"; : > "$live"

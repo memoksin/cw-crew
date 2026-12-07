@@ -4,7 +4,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import { FRAME_MS, frameFile, imageSource, lookKey } from './creatures'
 import {
   buildWorkers, CARD, cardOrder, clock, drawDetail, drawScene, encode, isActive, LABEL, shelved, msysToWin, PANE as PANE_BG, parseEvents, sceneRows, sceneSvg,
-  SPRITE_COLS, SPRITE_ROWS, type Meta, type Run, type Spot, type State, type Totals, type Worker,
+  SPRITE_COLS, SPRITE_ROWS, type Meta, type Run, type Spot, type Totals, type Worker,
 } from './scene'
 import type { Tab } from '../types'
 
@@ -33,13 +33,12 @@ let session = ''
 let metas = new Map<string, Meta | null>()
 let runs = new Map<string, Tracked>()
 let workers: Worker[] = []
-let mounted: { cols: number; rows: number; maxRows: number; images: boolean; keys: Set<string> } | undefined
+let mounted: { cols: number; rows: number; maxRows: number; images: boolean; keys: Set<string>; last?: string } | undefined
 // Sprites are Images until the terminal shows it draws their alt instead (no image protocol,
 // tmux): a blit of a mounted Image is then denied, and the pane falls back to half-blocks.
 let images = true
 let refused = 0
 let shown = new Map<string, string>()
-let seen = new Map<string, State>()
 let status: string | undefined
 let opened = false
 let polling = false
@@ -49,6 +48,7 @@ let scanned = false
 let dirMtime: number | undefined
 // Nothing live or unfinished: poll() skips until this time (IDLE_MS), then looks again.
 let quietUntil = 0
+let paintFailed = false   // log the first paint error only
 let beatAt = 0
 // Sessions this pane led before (/clear, /resume): their running workers stay ours.
 let owned = new Set<string>()
@@ -82,7 +82,7 @@ async function poll($: EngineInterface) {
       owned = new Set(owned).add(session)
       session = sid
       foreign = new Map()
-      metas = new Map(); runs = new Map(); seen = new Map(); scanned = false; dirMtime = undefined
+      metas = new Map(); runs = new Map(); scanned = false; dirMtime = undefined
     }
     const now = await $.clock.now()
     if (now - beatAt >= LEAD_BEAT_MS) {
@@ -149,7 +149,6 @@ async function poll($: EngineInterface) {
     }
 
     const all = buildWorkers([...runs.values()], now)
-    announce($, all, now)
     const spent = all.reduce((s, w) => s + (w.cost ?? 0), 0)
     // Workers draw on the same account: the 5-hour window moved by this much since the session began,
     // and the crew's part of it is taken as its part of the money spent.
@@ -170,8 +169,7 @@ async function poll($: EngineInterface) {
 
     if (active && !opened) {
       opened = true
-      const res = await $.ui.open(paneArgs())
-      if (!res.isPlaced) $.ui.toast('cw-crew: workers running, open the pane with /crew')
+      await $.ui.open(paneArgs())
     }
     // A pane hidden behind a tab drops its Raster; ask for a redraw now and then so the animation resumes.
     if (!mounted && opened && now - lastKick > 2000) { lastKick = now; $.ui.invalidate('ui.render') }
@@ -190,7 +188,7 @@ async function poll($: EngineInterface) {
 // Runs that can still change: cw's live markers, unfinished or asking runs, and the open worker's run.
 async function watched($: EngineInterface) {
   const ids = new Set((await $.fs.list(`${dir}/live`).catch(() => [])).map(en => en.name))
-  for (const r of runs.values()) if (!r.final || r.question !== undefined) ids.add(r.id)
+  for (const r of runs.values()) if ((!r.final && r.rc !== DIED) || r.question !== undefined) ids.add(r.id)
   const sel = selKey ? workers.find(w => w.key === selKey)?.runIds.at(-1) : undefined
   if (sel) ids.add(sel)
   quietUntil = ids.size === 0 ? (await $.clock.now()) + IDLE_MS : 0
@@ -230,6 +228,7 @@ function openDetail($: EngineInterface, key: string) {
   selKey = key
   detail = { key: '', size: -1, notes: [] }
   mounted = undefined
+  quietUntil = 0
   const w = workers.find(x => x.key === key)
   void update($, tab, () => (w?.end !== undefined ? 'report' : 'notes'))
   void update($, selected, () => key)
@@ -268,32 +267,7 @@ async function svgOf($: EngineInterface, draw: (images: boolean) => { rows: numb
 // Ask for the rows the scene needs (room for two workers once any run), not the default third of the screen.
 const paneArgs = () => ({ id: PANE, title: 'Crew', rows: sceneRows(workers.length && Math.max(2, workers.length), 60), columns: 60 })
 
-// Finish toasts of the last ~2 s: past 3, the ones landing together merge into one.
-let finToasts: number[] = []
 let lastOrder = ''
-function announce($: EngineInterface, all: Worker[], now: number) {
-  const fin: Worker[] = []
-  finToasts = finToasts.filter(t => now - t < 2000)
-  // One state per key (the last run wins): two entries with one key would flip-flop and toast every poll.
-  for (const w of new Map(all.map(w => [w.key, w])).values()) {
-    const before = seen.get(w.key)
-    seen.set(w.key, w.state)
-    if (before === w.state || (before === undefined && w.end !== undefined && now - w.end > 15_000)) continue
-    if (w.state === 'ask') $.ui.toast(`? ${w.name} asks: ${w.question ?? ''}`, { timeoutMs: 8000 })
-    else if (w.state === 'blocked') $.ui.toast(`! ${w.name} blocked: ${w.arg}`)
-    else if (w.state === 'done' || w.state === 'failed') fin.push(w)
-  }
-  if (fin.length > 1 && finToasts.length + fin.length > 3) {
-    const ok = fin.filter(w => w.state === 'done').length
-    $.ui.toast([ok && `${ok} done`, fin.length - ok && `${fin.length - ok} failed`].filter(Boolean).join(' · '))
-    finToasts.push(now)
-    return
-  }
-  for (const w of fin) {
-    finToasts.push(now)
-    $.ui.toast(w.state === 'done' ? `✓ ${w.name} (${w.role}) done` : `✗ ${w.name} (${w.role}) failed${w.accept?.ok === false ? ' its test' : ''}`)
-  }
-}
 
 async function paint($: EngineInterface) {
   const at = mounted
@@ -301,8 +275,12 @@ async function paint($: EngineInterface) {
   const now = await $.clock.now()
   if (!at || sceneRows(workers.length, at.cols, at.maxRows, shelved(workers, now)) !== at.rows) return
   const { words, spots } = drawScene(workers, at.cols, now, at.maxRows, at.images, totals)
-  const res = await $.ui.blit({ requestId: PANE, key: 'crew', cells: encode(words) })
-  if (res.deny) { mounted = undefined; return }
+  const cells = encode(words)
+  if (at.last !== cells) {
+    const res = await $.ui.blit({ requestId: PANE, key: 'crew', cells })
+    if (res.deny) { mounted = undefined; return }
+    at.last = cells
+  }
   // The cells went in, so the pane is mounted: an Image refused now is one drawing its alt.
   for (const s of spots) {
     const key = lookKey(s.look)
@@ -329,7 +307,10 @@ export const register: Register = on => {
     dir = msysToWin((await $.env.get('CW_LOG_DIR')) || `${home}/.claude/cw-runs`).replace(/\\/g, '/')
     await $.command.register({ name: 'crew', description: 'Open the cw worker pane (scouts, coders, reviewers)' })
     $.clock.every(400, () => void poll($).catch(err => $.ui.log(`cw-crew poll: ${String(err)}`)))
-    $.clock.every(FRAME_MS, () => void paint($).catch(() => { mounted = undefined }))
+    $.clock.every(FRAME_MS, () => void paint($).catch(err => {
+      mounted = undefined
+      if (!paintFailed) { paintFailed = true; $.ui.log(`cw-crew paint: ${String(err)}`) }
+    }))
     return next(e)
   })
 

@@ -24,6 +24,7 @@ export type Meta = {
   provider?: string  // claude (subscription), api, codex, ...
   cont?: boolean  // an auto-continue after the turn limit
   accept?: boolean
+  acc_tmo?: number   // CW_ACCEPT_TMO the run started with (s)
   quota?: QuotaMeta   // the quota read before the run
 }
 // Percent remaining; null when the usage line was missing.
@@ -74,6 +75,7 @@ type RunView = Pick<Worker, 'state' | 'stateAt' | 'arg' | 'note' | 'blocked' | '
   | 'runTurns' | 'ctx' | 'win' | 'cost' | 'cin' | 'nin' | 'add' | 'del' | 'files' | 'accept' | 'rc' | 'sub'> & { trail: Kind[]; times: number[] }
 
 const ACCEPT_MS = 1_830_000   // cw's CW_ACCEPT_TMO default (1800 s) plus slack
+const acceptMs = (m: Meta) => (m.acc_tmo ? m.acc_tmo * 1000 + 30_000 : ACCEPT_MS)
 
 export function runState(run: Run, now: number): RunView {
   const start = run.meta.start * 1000
@@ -119,7 +121,7 @@ export function runState(run: Run, now: number): RunView {
   const continuing = result?.sub === 'error_max_turns' && run.rc === undefined
   // cw runs the acceptance command after the result and writes .done only when it ends
   const acceptAt = accept?.t ?? (result?.ok && !continuing && run.meta.accept ? result.t : undefined)
-  if (acceptAt !== undefined && !accepted && run.rc === undefined && now - acceptAt < ACCEPT_MS) {
+  if (acceptAt !== undefined && !accepted && run.rc === undefined && now - acceptAt < acceptMs(run.meta)) {
     return { ...base, state: 'test', stateAt: acceptAt }
   }
   if (result?.ok && !continuing && run.rc === undefined && run.meta.accept !== true && !accept && now - result.t < 30_000) {

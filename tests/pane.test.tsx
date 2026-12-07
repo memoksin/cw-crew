@@ -18,7 +18,7 @@ const statOf = (files: Record<string, string>, mtime: (name: string) => number =
   return (name in files ? { value: { kind: 'file', size: files[name]!.length, mtimeMs: mtime(name), isLink: false } } : { deny: `no ${name}` }) as never
 }
 
-test('first sight announces recent completions and failed tests, but not old runs', async ($, on) => {
+test('finished and failed workers raise no toast', async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   mock.env(on, { CW_LOG_DIR: DIR, HOME: '/h' })
   const files: Record<string, string> = {}
@@ -42,9 +42,9 @@ test('first sight announces recent completions and failed tests, but not old run
   on('ui.open', async () => ({ value: { isPlaced: true } }) as never)
   await $.session.start({ cwd: '/w' } as never)
   await clock.advance(500)
-  expect(toasts).toEqual(['✓ recent (coder) done', '✗ tested (coder) failed its test'])
+  expect(toasts).toEqual([])
   await clock.advance(500)
-  expect(toasts.length).toBe(2)
+  expect(toasts).toEqual([])
 })
 
 test('an empty or invalid .done is retried until it contains an exit code', async ($, on) => {
@@ -76,7 +76,7 @@ test('an empty or invalid .done is retried until it contains an exit code', asyn
   expect(toasts).toEqual([])
   files['a.done'] = '0\n'
   await clock.advance(500)
-  expect(toasts).toEqual(['✓ alpha (coder) done'])
+  expect(toasts).toEqual([])
 })
 
 for (const surface of ['terminal', 'desktop'] as const) test(`${surface}: the crew pane draws cards with a details button, opens the detail view and goes back`, async ($, on) => {
@@ -179,7 +179,9 @@ test('a run whose heartbeat went stale (cw killed, no .done) stops counting as w
   mock.env(on, { CW_LOG_DIR: DIR, HOME: '/h' })
   const files: Record<string, string> = { ...FILES, 'a.hb': '' }
   let hbAt = NOW - 200_000
-  on('fs.list', async () => ({ value: Object.entries(files).map(([name, text]) => ({ name, kind: 'file', size: text.length, mtimeMs: name === 'a.hb' ? hbAt : NOW - 1000 })) }) as never)
+  // cw keeps its live/ marker while its process lives, even when the heartbeat stalls (laptop asleep).
+  on('fs.list', async (_$, e) => ({ value: e.path === `${DIR}/live` ? [{ name: 'a', kind: 'file', size: 0, mtimeMs: NOW - 1000 }]
+    : Object.entries(files).map(([name, text]) => ({ name, kind: 'file', size: text.length, mtimeMs: name === 'a.hb' ? hbAt : NOW - 1000 })) }) as never)
   on('fs.stat', statOf(files, name => (name === 'a.hb' ? hbAt : NOW - 1000)))
   on('fs.read', async (_$, e) => {
     const name = e.path.slice(DIR.length + 1)
@@ -197,6 +199,72 @@ test('a run whose heartbeat went stale (cw killed, no .done) stops counting as w
   hbAt = NOW
   await clock.advance(500)
   expect(status.at(-1)).toMatch(/1 working/)
+})
+
+test('a DIED run (stale heartbeat, no .done) is settled: the pane stops stat-ing its files, and a fresh heartbeat wakes it', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  mock.env(on, { CW_LOG_DIR: DIR, HOME: '/h' })
+  const files: Record<string, string> = { ...FILES, 'a.hb': '' }
+  let hbAt = NOW - 200_000
+  const listed: string[] = []
+  on('fs.list', async (_$, e) => {
+    listed.push(e.path)
+    return { value: e.path === DIR ? Object.entries(files).map(([name, text]) => ({ name, kind: 'file', size: text.length, mtimeMs: name === 'a.hb' ? hbAt : NOW - 1000 })) : [] } as never
+  })
+  const stats: string[] = []
+  const stat = statOf(files, name => (name === 'a.hb' ? hbAt : NOW - 1000))
+  on('fs.stat', async (_$, e) => { stats.push(e.path); return stat(_$, e) })
+  on('fs.read', async (_$, e) => {
+    const name = e.path.slice(DIR.length + 1)
+    return name in files ? { value: files[name] } as never : { deny: `no ${name}` } as never
+  })
+  const status: (string | undefined)[] = []
+  on('ui.status', async (_$, e) => { status.push((e as { text?: string }).text); return { value: undefined } as never })
+  on('session.id', async () => ({ value: 's' }) as never)
+  on('session.start', async (_$, e) => e as never)
+  for (const ev of ['command.register', 'ui.toast', 'ui.log', 'ui.blit'] as const) on(ev, async () => ({ value: undefined }) as never)
+  on('ui.open', async () => ({ value: { isPlaced: true } }) as never)
+  await $.session.start({ cwd: '/w' } as never)
+  await clock.advance(7000)
+  const before = stats.length
+  await clock.advance(4000)
+  expect(stats.length).toBe(before)
+  hbAt = clock.now()
+  files['live-a'] = ''
+  await clock.advance(1000)
+  expect(stats.length).toBeGreaterThan(before)
+})
+
+test('opening a detail view wakes an idle pane at once', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  mock.env(on, { CW_LOG_DIR: DIR, HOME: '/h' })
+  const files: Record<string, string> = {
+    ...FILES, 'a.done': '0',
+    'a.events': `${FILES['a.events']}${JSON.stringify({ e: 'result', ok: true, t: NOW - 10_000 })}\n`,
+  }
+  on('fs.list', async (_$, e) => ({ value: e.path === DIR ? Object.entries(files).map(([name, text]) => ({ name, kind: 'file', size: text.length, mtimeMs: NOW - 1000 })) : [] }) as never)
+  on('fs.stat', statOf(files))
+  const reads: string[] = []
+  on('fs.read', async (_$, e) => {
+    if (e.path.includes('/frames/')) return { value: { base64: 'UE5H' } } as never
+    const name = e.path.slice(DIR.length + 1)
+    reads.push(name)
+    return name in files ? { value: files[name] } as never : { deny: `no ${name}` } as never
+  })
+  on('session.id', async () => ({ value: 's' }) as never)
+  on('session.start', async (_$, e) => e as never)
+  for (const ev of ['command.register', 'ui.status', 'ui.toast', 'ui.log', 'ui.blit'] as const) on(ev, async () => ({ value: undefined }) as never)
+  on('ui.open', async () => ({ value: { isPlaced: true } }) as never)
+  await $.session.start({ cwd: '/w' } as never)
+  await clock.advance(7000)
+  const ui = await $.ui.mount({
+    plugin: 'cw-crew', surface: 'terminal', component: 'Pane', requestId: 'cw-crew',
+    props: { title: 'Crew', isFocused: false, bodyColumns: 60, placement: 'dock' } as never,
+  })
+  await ui.drawn()
+  await ui.press({ key: 'open-a' })
+  await clock.advance(500)
+  expect(reads).toContain('a.jsonl')
 })
 
 test('after the first poll only live/ is listed, and a new worker shows up through its marker', async ($, on) => {
@@ -231,64 +299,6 @@ test('after the first poll only live/ is listed, and a new worker shows up throu
   expect(status.at(-1)).toMatch(/2 working/)
   expect(listed[0]).toBe(DIR)
   expect(listed.slice(1).every(p => p === `${DIR}/live`)).toBe(true)
-})
-
-test('a worker that starts and finishes between polls is announced without a live marker', async ($, on) => {
-  const clock = mock.clock(on, { now: NOW })
-  mock.env(on, { CW_LOG_DIR: DIR, HOME: '/h' })
-  const files: Record<string, string> = { ...FILES }
-  let dirMtime = NOW - 1000
-  on('fs.list', async (_$, e) => ({ value: e.path === DIR
-    ? Object.entries(files).map(([name, text]) => ({ name, kind: 'file', size: text.length, mtimeMs: dirMtime }))
-    : [] }) as never)
-  const stat = statOf(files)
-  on('fs.stat', async ($, e) => e.path === DIR
-    ? ({ value: { kind: 'dir', size: 0, mtimeMs: dirMtime, isLink: false } }) as never
-    : stat($, e))
-  on('fs.read', async (_$, e) => {
-    const name = e.path.slice(DIR.length + 1)
-    return name in files ? { value: files[name] } as never : { deny: `no ${name}` } as never
-  })
-  const toasts: string[] = []
-  on('ui.toast', async (_$, e) => { toasts.push(e.text); return { value: undefined } as never })
-  on('session.id', async () => ({ value: 's' }) as never)
-  on('session.start', async (_$, e) => e as never)
-  for (const ev of ['command.register', 'ui.status', 'ui.log', 'ui.blit'] as const) on(ev, async () => ({ value: undefined }) as never)
-  on('ui.open', async () => ({ value: { isPlaced: true } }) as never)
-  await $.session.start({ cwd: '/w' } as never)
-  await clock.advance(500)
-  files['b.meta'] = meta('beta')
-  files['b.done'] = '0'
-  files['b.events'] = JSON.stringify({ e: 'result', ok: true, t: NOW + 500 }) + '\n'
-  dirMtime = NOW + 500
-  await clock.advance(500)
-  expect(toasts).toEqual(['✓ beta (coder) done'])
-})
-
-test('more than 3 finishes landing together merge into one toast', async ($, on) => {
-  const clock = mock.clock(on, { now: NOW })
-  mock.env(on, { CW_LOG_DIR: DIR, HOME: '/h' })
-  const files: Record<string, string> = {}
-  for (let i = 0; i < 6; i++) {
-    files[`r${i}.meta`] = meta(`w${i}`)
-    files[`r${i}.done`] = '0'
-    files[`r${i}.events`] = JSON.stringify({ e: 'result', ok: i < 5, t: NOW - 1000 }) + '\n'
-  }
-  on('fs.list', async () => ({ value: Object.entries(files).map(([name, text]) => ({ name, kind: 'file', size: text.length, mtimeMs: NOW - 1000 })) }) as never)
-  on('fs.stat', statOf(files))
-  on('fs.read', async (_$, e) => {
-    const name = e.path.slice(DIR.length + 1)
-    return name in files ? { value: files[name] } as never : { deny: `no ${name}` } as never
-  })
-  const toasts: string[] = []
-  on('ui.toast', async (_$, e) => { toasts.push(e.text); return { value: undefined } as never })
-  on('session.id', async () => ({ value: 's' }) as never)
-  on('session.start', async (_$, e) => e as never)
-  for (const ev of ['command.register', 'ui.status', 'ui.log', 'ui.blit'] as const) on(ev, async () => ({ value: undefined }) as never)
-  on('ui.open', async () => ({ value: { isPlaced: true } }) as never)
-  await $.session.start({ cwd: '/w' } as never)
-  await clock.advance(500)
-  expect(toasts).toEqual(['5 done · 1 failed'])
 })
 
 test('detail view: shows what it cuts, the Bash note, and jumps to the next asking worker', async ($, on) => {

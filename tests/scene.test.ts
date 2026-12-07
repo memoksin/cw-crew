@@ -276,6 +276,14 @@ test('the acceptance run after the result shows as testing, then done or failed'
   expect(frameCount('test')).toBe(32)
 })
 
+test("an acceptance run is bounded by the run's own acc_tmo, falling back to the 1800 s default", () => {
+  const t = T0 * 1000
+  const run = { id: 'a', meta: meta({ accept: true, acc_tmo: 60 }), events: [{ e: 'result', ok: true, t }] }
+  expect(runState(run, t + 50_000).state).toBe('test')
+  expect(runState(run, t + 100_000).state).toBe('done')
+  expect(runState({ ...run, meta: meta({ accept: true }) }, t + 100_000).state).toBe('test')
+})
+
 test('a successful result waits for cw to finish or start its acceptance command', () => {
   const t = T0 * 1000 + 900
   const run: Run = { id: 'finish', meta: meta(), events: [{ e: 'result', ok: true, t }] }
