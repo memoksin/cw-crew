@@ -54,9 +54,17 @@ ignore = [
     "TID251",  # the time.sleep ban is for tests only
     "T201",    # CLI scripts print their report
 ]
+"cwcrew/out.py" = [
+    "T201",  # the one place cw-crew writes to stdout/stderr; everything else calls out()/err()
+]
+"tests/py/fakes/**" = [
+    "T201",  # fake CLIs speak on stdout/stderr like the real ones
+]
 
 [tool.pyright]
 pythonVersion = "3.11"
+venvPath = "."
+venv = ".venv"
 typeCheckingMode = "strict"
 include = ["cwcrew", "tools", "tests/py"]
 reportUnnecessaryTypeIgnoreComment = "error"
@@ -76,6 +84,8 @@ timeout = 60
 [tool.coverage.run]
 branch = true
 source = ["cwcrew"]
+# Black-box tests run cwcrew in child processes: measure those too.
+patch = ["subprocess"]
 
 [tool.coverage.report]
 fail_under = 90

@@ -1,0 +1,157 @@
+"""Black-box harness: runs a cw-crew command (bash or Python implementation) against fake providers."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+FAKES = Path(__file__).resolve().parent / "fakes"
+IMPLS = ("bash", "py")
+# Exit codes cw-crew commands share.
+OK, FAIL, USAGE, QUESTION, PERMISSION = 0, 1, 2, 3, 4
+
+# Caller settings that would change cw's choices; every test starts without them.
+SCRUB = (
+    "CW_",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "GIT_CONFIG_",
+    "OPENROUTER_API_KEY",
+)
+
+
+@dataclass(frozen=True)
+class Result:
+    rc: int
+    out: str
+    err: str
+
+
+def write_launcher(bin_dir: Path, name: str, script: Path) -> None:
+    """Put `name` on PATH as a launcher for a Python fake (sh and .cmd, so both shells find it)."""
+    py = sys.executable
+    sh = bin_dir / name
+    write(sh, f'#!/bin/sh\nexec "{py}" "{script}" "$@"\n')
+    sh.chmod(0o755)
+    write(bin_dir / f"{name}.cmd", f'@"{py}" "{script}" %*\r\n')
+
+
+def write(path: Path, text: str) -> None:
+    _ = path.write_text(text, encoding="utf-8")
+
+
+def append(path: Path, text: str) -> None:
+    with path.open("a", encoding="utf-8") as f:
+        _ = f.write(text)
+
+
+@dataclass
+class Env:
+    """One isolated world: a git repo, a log dir, fakes on PATH, a scrubbed environment."""
+
+    root: Path
+    impl: str
+    vars: dict[str, str] = field(default_factory=dict[str, str])
+
+    @property
+    def fake(self) -> Path:
+        return self.root
+
+    @property
+    def bin(self) -> Path:
+        return self.root / "bin"
+
+    @property
+    def repo(self) -> Path:
+        return self.root / "repo"
+
+    @property
+    def logs(self) -> Path:
+        return self.root / "logs"
+
+    @classmethod
+    def create(cls, root: Path, impl: str) -> Env:
+        env = cls(root=root, impl=impl)
+        env.bin.mkdir(parents=True)
+        for fake in sorted(FAKES.glob("*.py")):
+            write_launcher(env.bin, fake.stem, fake)
+        base = {k: v for k, v in os.environ.items() if not k.startswith(SCRUB)}
+        base.update(
+            PATH=f"{env.bin}{os.pathsep}{base.get('PATH', '')}",
+            FAKE=str(env.fake),
+            CW_LOG_DIR=str(env.logs),
+            CW_WT_ROOT=str(root / "wt"),
+            CW_JEV="0",
+            CW_CODEX="0",
+            PYTHONPATH=str(ROOT),
+            GIT_AUTHOR_NAME="t",
+            GIT_AUTHOR_EMAIL="t@t",
+            GIT_COMMITTER_NAME="t",
+            GIT_COMMITTER_EMAIL="t@t",
+        )
+        env.vars = base
+        env.repo.mkdir()
+        env.git("init", "-q", "-b", "main")
+        write(env.repo / "a.txt", "one\ntwo\n")
+        env.git("add", "a.txt")
+        env.git("commit", "-qm", "init")
+        return env
+
+    def git(self, *args: str, cwd: Path | None = None) -> None:
+        _ = self.git_out(*args, cwd=cwd)
+
+    def git_out(self, *args: str, cwd: Path | None = None) -> str:
+        git = shutil.which("git")
+        assert git is not None
+        done = subprocess.run(  # noqa: S603 - fixed git binary, test-controlled args
+            [git, *args], cwd=cwd or self.repo, env=self.vars, capture_output=True, text=True, check=True
+        )
+        return done.stdout
+
+    def argv(self, cmd: str, args: tuple[str, ...]) -> list[str]:
+        if self.impl == "bash":
+            bash = shutil.which("bash")
+            assert bash is not None
+            return [bash, str(ROOT / "bin" / cmd), *args]
+        return [sys.executable, "-m", "cwcrew", cmd, *args]
+
+    def run(
+        self,
+        cmd: str,
+        *args: str,
+        stdin: str = "",
+        env: dict[str, str] | None = None,
+        cwd: Path | None = None,
+        timeout: float = 60,
+    ) -> Result:
+        done = subprocess.run(  # noqa: S603 - argv built from fixed paths
+            self.argv(cmd, args),
+            input=stdin,
+            cwd=cwd or self.repo,
+            env={**self.vars, **(env or {})},
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        return Result(done.returncode, done.stdout, done.stderr)
+
+    def read(self, name: str) -> str:
+        path = self.fake / name
+        return path.read_text(encoding="utf-8") if path.exists() else ""
+
+    def args(self) -> list[str]:
+        """Args the fake claude got on its last call ([] when it never ran)."""
+        return self.read("args").splitlines()
+
+    def prompt(self) -> str:
+        return self.read("prompt")
+
+    def calls(self) -> list[str]:
+        return self.read("calls").splitlines()

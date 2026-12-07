@@ -1,0 +1,23 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from cwcrew.out import err
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
+# Ported commands register here in Phase 3: name -> entry taking argv (without the command name).
+COMMANDS: dict[str, Callable[[Sequence[str]], int]] = {}
+
+
+def main(argv: Sequence[str]) -> int:
+    if not argv:
+        err(f"usage: python -m cwcrew <command> [args...]; commands: {', '.join(sorted(COMMANDS))}")
+        return 2
+    name, rest = argv[0], argv[1:]
+    entry = COMMANDS.get(name)
+    if entry is None:
+        err(f"cwcrew: {name} is not ported yet")
+        return 2
+    return entry(rest)
