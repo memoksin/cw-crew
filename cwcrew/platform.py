@@ -118,6 +118,20 @@ def _reap(pid: int) -> None:
         _ = os.waitpid(pid, os.WNOHANG)
 
 
+def taskkill_outcome(pid: int, rc: int, stderr: str, *, alive: bool) -> bool:
+    """`taskkill /T` result: False if pid was not there, True once it is gone.
+
+    A child that exits while the tree is walked makes taskkill fail ("no running instance") though the
+    kill worked; only a pid that is still alive after a failure is an error.
+    """
+    if rc == 128:  # noqa: PLR2004 - taskkill: process not found
+        return False
+    if rc != 0 and alive:
+        msg = f"taskkill {pid} failed: {stderr.strip()}"
+        raise PlatformError(msg)
+    return True
+
+
 def kill_tree(pid: int, *, grace: float = 5.0) -> bool:
     """Stop pid and everything it started. POSIX: TERM to the group, KILL after grace. False if nothing was there."""
     if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
@@ -127,12 +141,7 @@ def kill_tree(pid: int, *, grace: float = 5.0) -> bool:
             text=True,
             check=False,
         )
-        if done.returncode == 128:  # noqa: PLR2004 - taskkill: process not found
-            return False
-        if done.returncode != 0:
-            msg = f"taskkill {pid} failed: {done.stderr.strip()}"
-            raise PlatformError(msg)
-        return True
+        return taskkill_outcome(pid, done.returncode, done.stderr, alive=_win_is_alive(pid))
     try:
         os.killpg(pid, signal.SIGTERM)
     except ProcessLookupError:

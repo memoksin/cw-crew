@@ -277,3 +277,12 @@ def test_is_null_device(tmp_path: Path) -> None:
     with open(os.devnull, "w") as null, (tmp_path / "f").open("w") as regular:  # noqa: PTH123
         assert plat.is_null_device(null.fileno())
         assert not plat.is_null_device(regular.fileno())
+
+
+def test_taskkill_outcome_tolerates_a_child_that_exited_mid_kill() -> None:
+    gone = "ERROR: The process with PID 8 (child process of PID 6) could not be terminated."
+    assert plat.taskkill_outcome(6, 0, "", alive=False) is True
+    assert plat.taskkill_outcome(6, 128, "not found", alive=False) is False
+    assert plat.taskkill_outcome(6, 255, gone, alive=False) is True
+    with pytest.raises(plat.PlatformError, match="could not be terminated"):
+        _ = plat.taskkill_outcome(6, 255, gone, alive=True)
