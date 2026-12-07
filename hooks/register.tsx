@@ -13,6 +13,9 @@ const DAY = 86_400_000
 // cw touches <run>.hb every 30 s while its process lives: a staler one means cw was killed before .done.
 const STALE_MS = 90_000
 const DIED = 137
+// Each pane touches dirs/lead-<session> every LEAD_BEAT_MS while its session is open.
+const LEAD_BEAT_MS = 10_000
+const LEAD_STALE_MS = 60_000
 // The files of a run poll() looks at; the rest are read by name when needed.
 const WATCHED = ['meta', 'events', 'hb', 'done', 'ask', 'jsonl']
 const slots = atom({ plugin: 'cw-crew', key: 'slots' } as const, 0)
@@ -46,6 +49,7 @@ let scanned = false
 let dirMtime: number | undefined
 // Nothing live or unfinished: poll() skips until this time (IDLE_MS), then looks again.
 let quietUntil = 0
+let beatAt = 0
 const IDLE_MS = 5000
 // Surfaces with no Raster (desktop, editor, mobile) get the scene as an Svg, redrawn by poll() while shown.
 let svgAt = 0
@@ -75,6 +79,11 @@ async function poll($: EngineInterface) {
       metas = new Map(); runs = new Map(); seen = new Map(); scanned = false; dirMtime = undefined
     }
     const now = await $.clock.now()
+    if (now - beatAt >= LEAD_BEAT_MS) {
+      beatAt = now
+      // No dirs/ yet means cw never ran here: nothing to claim, retry on the next beat.
+      await $.fs.write(`${dir}/dirs/lead-${session}`, String(now)).catch(() => undefined)
+    }
     if (scanned && now < quietUntil) return
     const mtime = (await $.fs.stat(dir).catch(() => undefined))?.mtimeMs
     const fresh = !scanned || mtime !== dirMtime ? await $.fs.list(dir).catch(() => undefined) : undefined
@@ -106,10 +115,14 @@ async function poll($: EngineInterface) {
       const rc = code && /^\d+$/.test(code) && Number(code) <= 255 ? Number(code) : undefined
       const hb = byName.get(`${id}.hb`)
       if (!metas.has(id)) {
-        // A resumed/restarted lead gets a new session id: keep showing the workers still running from before.
-        const live = rc === undefined && (hb ? now - hb.mtimeMs < STALE_MS
-          : now / 1000 - meta.start < (meta.tmo ?? 3600) + 2400)   // no .hb (older cw): + cw's acceptance run
-        if (meta.session !== session && !live) { metas.set(id, null); continue }
+        if (meta.session !== session) {
+          // A resumed/restarted lead may get a new session id: adopt workers still running from a lead that
+          // stopped beating. A lead that still beats is another open session: its workers are not ours.
+          const live = rc === undefined && (hb ? now - hb.mtimeMs < STALE_MS
+            : now / 1000 - meta.start < (meta.tmo ?? 3600) + 2400)   // no .hb (older cw): + cw's acceptance run
+          const lead = live ? await $.fs.stat(`${dir}/dirs/lead-${meta.session}`).catch(() => undefined) : undefined
+          if (!live || (lead && now - lead.mtimeMs < LEAD_STALE_MS)) { metas.set(id, null); continue }
+        }
         metas.set(id, meta)
       }
       let next: Tracked = run
