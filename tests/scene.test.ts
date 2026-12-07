@@ -282,7 +282,8 @@ test('a turn-limited run that cw auto-continues is never shown as failed', async
   expect(stopped?.state).toBe('failed')
 })
 
-test('every role, model and state has a drawn sprite at both sizes in every frame', async () => {
+// ~1600 looks: plain CPU work that the plugin test runner (2.1.339) runs ~30x slower than bun.
+test('every role, model and state has a drawn sprite at both sizes in every frame', { timeoutMs: 20_000 }, () => {
   for (const [role, opus] of [
     ['scout', false],
     ['reviewer', false],
