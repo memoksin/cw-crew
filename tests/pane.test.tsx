@@ -62,21 +62,21 @@ test('an empty or invalid .done is retried until it contains an exit code', asyn
     const name = e.path.slice(DIR.length + 1)
     return name in files ? { value: files[name] } as never : { deny: `no ${name}` } as never
   })
-  const toasts: string[] = []
-  on('ui.toast', async (_$, e) => { toasts.push(e.text); return { value: undefined } as never })
+  const status: (string | undefined)[] = []
+  on('ui.status', async (_$, e) => { status.push((e as { text?: string }).text); return { value: undefined } as never })
   on('session.id', async () => ({ value: 's' }) as never)
   on('session.start', async (_$, e) => e as never)
-  for (const ev of ['command.register', 'ui.status', 'ui.log', 'ui.blit'] as const) on(ev, async () => ({ value: undefined }) as never)
+  for (const ev of ['command.register', 'ui.toast', 'ui.log', 'ui.blit'] as const) on(ev, async () => ({ value: undefined }) as never)
   on('ui.open', async () => ({ value: { isPlaced: true } }) as never)
   await $.session.start({ cwd: '/w' } as never)
   await clock.advance(500)
-  expect(toasts).toEqual([])
+  expect(status.at(-1)).toMatch(/1 working/)
   files['a.done'] = '0junk'
   await clock.advance(500)
-  expect(toasts).toEqual([])
+  expect(status.at(-1)).toMatch(/1 working/)
   files['a.done'] = '0\n'
   await clock.advance(500)
-  expect(toasts).toEqual([])
+  expect(status.at(-1)).toBeUndefined()
 })
 
 for (const surface of ['terminal', 'desktop'] as const) test(`${surface}: the crew pane draws cards with a details button, opens the detail view and goes back`, async ($, on) => {
@@ -410,4 +410,41 @@ test('after /clear the pane keeps its old session\'s running worker; another ses
   leadAt = NOW - 120_000
   await clock.advance(10_500)
   expect(status.at(-1)).toMatch(/2 working/)
+})
+
+test('a worker that starts and finishes between polls still gets a card without a live marker', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  mock.env(on, { CW_LOG_DIR: DIR, HOME: '/h' })
+  const files: Record<string, string> = { ...FILES }
+  let dirMtime = NOW - 1000
+  on('fs.list', async (_$, e) => ({ value: e.path === DIR
+    ? Object.entries(files).map(([name, text]) => ({ name, kind: 'file', size: text.length, mtimeMs: dirMtime }))
+    : [] }) as never)
+  const stat = statOf(files)
+  on('fs.stat', async ($, e) => e.path === DIR
+    ? ({ value: { kind: 'dir', size: 0, mtimeMs: dirMtime, isLink: false } }) as never
+    : stat($, e))
+  on('fs.read', async (_$, e) => {
+    if (e.path.includes('/frames/')) return { value: { base64: 'UE5H' } } as never
+    const name = e.path.slice(DIR.length + 1)
+    return name in files ? { value: files[name] } as never : { deny: `no ${name}` } as never
+  })
+  on('session.id', async () => ({ value: 's' }) as never)
+  on('session.start', async (_$, e) => e as never)
+  for (const ev of ['command.register', 'ui.status', 'ui.toast', 'ui.log'] as const) on(ev, async () => ({ value: undefined }) as never)
+  on('ui.open', async () => ({ value: { isPlaced: true } }) as never)
+  on('ui.blit', async () => ({ value: {} }) as never)
+  await $.session.start({ cwd: '/w' } as never)
+  await clock.advance(500)
+  files['b.meta'] = meta('beta')
+  files['b.done'] = '0'
+  files['b.events'] = JSON.stringify({ e: 'result', ok: true, t: NOW + 500 }) + '\n'
+  dirMtime = NOW + 500
+  await clock.advance(500)
+  const ui = await $.ui.mount({
+    plugin: 'cw-crew', surface: 'terminal', component: 'Pane', requestId: 'cw-crew',
+    props: { title: 'Crew', isFocused: false, bodyColumns: 60, placement: 'dock' } as never,
+  })
+  await ui.drawn()
+  expect(await ui.find({ key: 'open-b' })).toBeDefined()
 })
