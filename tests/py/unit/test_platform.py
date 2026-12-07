@@ -45,6 +45,7 @@ def test_spawn_kill_tree_stops_child_and_grandchild() -> None:
 
 @POSIX_ONLY
 def test_spawn_puts_child_in_its_own_group() -> None:
+    assert sys.platform != "win32"
     proc, grandchild = start_tree()
     try:
         assert os.getpgid(proc.pid) == proc.pid != os.getpgrp()

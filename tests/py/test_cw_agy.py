@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -15,7 +16,10 @@ if TYPE_CHECKING:
 
     from tests.py.harness import Env, Result
 
-pytestmark = pytest.mark.cmd("cw")
+pytestmark = [
+    pytest.mark.cmd("cw"),
+    pytest.mark.skipif(sys.platform != "darwin", reason="agy runs only inside sandbox-exec (macOS)"),
+]
 WEEK_LEFT, CONTRACT, AGENT_FILES = 80, 2, 2
 AGY_FIRST = {"CW_PRIORITY": "agy:claude"}
 

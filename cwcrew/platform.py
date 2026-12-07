@@ -35,8 +35,9 @@ def spawn(  # noqa: PLR0913
 ) -> subprocess.Popen[str]:
     """Start argv as the leader of its own process group (POSIX session / Windows process group)."""
     if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
+        # CreateProcess finds only .exe on PATH; npm installs claude/codex as .cmd.
         return subprocess.Popen(  # noqa: S603
-            argv,
+            [shutil.which(argv[0]) or argv[0], *argv[1:]],
             cwd=cwd,
             env=env,
             stdin=stdin,
@@ -62,6 +63,7 @@ def spawn(  # noqa: PLR0913
 
 
 def _group_alive(pgid: int) -> bool:
+    assert sys.platform != "win32"  # noqa: S101 - POSIX path of kill_tree
     try:
         os.killpg(pgid, 0)
     except ProcessLookupError:
@@ -73,6 +75,7 @@ def _group_alive(pgid: int) -> bool:
 
 def _reap(pid: int) -> None:
     """Collect pid if it is our own exited child, so a zombie leader does not keep its group 'alive'."""
+    assert sys.platform != "win32"  # noqa: S101 - POSIX path of kill_tree
     with contextlib.suppress(ChildProcessError):
         _ = os.waitpid(pid, os.WNOHANG)
 
