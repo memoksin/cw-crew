@@ -21,3 +21,62 @@ dev = [
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "D",       # docstrings: repo rule is minimal comments
+    "COM812",  # conflicts with the formatter
+    "ISC001",  # conflicts with the formatter
+    "CPY",     # no copyright headers
+]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"os.system".msg = "Use subprocess with an argv list."
+"time.sleep".msg = "Tests must not sleep: poll a condition with a deadline instead."
+
+[tool.ruff.lint.per-file-ignores]
+"tests/py/**" = [
+    "S101",    # pytest asserts
+    "INP001",  # no __init__.py: a package named "py" shadows the pylib "py" module
+]
+"cwcrew/**" = [
+    "TID251",  # the time.sleep ban is for tests only; runtime code may wait
+]
+"tools/**" = [
+    "TID251",  # the time.sleep ban is for tests only
+    "T201",    # CLI scripts print their report
+]
+
+[tool.pyright]
+pythonVersion = "3.11"
+typeCheckingMode = "strict"
+include = ["cwcrew", "tools", "tests/py"]
+reportUnnecessaryTypeIgnoreComment = "error"
+reportImplicitOverride = "error"
+reportUninitializedInstanceVariable = "error"
+reportUnusedCallResult = "error"
+reportPropertyTypeMismatch = "error"
+reportMissingSuperCall = "error"
+
+[tool.pytest.ini_options]
+testpaths = ["tests/py"]
+pythonpath = ["."]
+addopts = "-W error --strict-markers -p randomly"
+xfail_strict = true
+timeout = 60
+
+[tool.coverage.run]
+branch = true
+source = ["cwcrew"]
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true

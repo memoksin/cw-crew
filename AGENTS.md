@@ -37,4 +37,5 @@ Claude Code plugin: `orchestrate` skill + `cw` worker CLI + crew pane (hooks mod
 - `for f in bin/*; do bash -n "$f"; done`
 - `tests/cw.sh` (bin/cw with a fake claude; `claude plugin test` cannot start processes)
 - Smoke: `bin/cw scout <<< "Reply ok. No tools."` → meta line `rc=0`.
+- One entry: `uv run tools/check.py` (`--fix`, `--only py|ts|sh|md|yaml|plugin`, `--staged`); enable the pre-commit hook once per clone: `git config core.hooksPath .githooks`.
 - Local run: `claude --plugin-dir .`, or `/reload-plugins` when installed from this folder.
