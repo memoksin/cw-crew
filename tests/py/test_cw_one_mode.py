@@ -14,7 +14,6 @@ if TYPE_CHECKING:
 
 pytestmark = [
     pytest.mark.cmd("cw"),
-    pytest.mark.py_only("bash still has the legacy CW_CODEX path (see the bash_only tests)"),
 ]
 SOL = "gpt-6.10-sol"
 LUNA = "gpt-6-luna"

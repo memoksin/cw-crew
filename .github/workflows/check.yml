@@ -21,9 +21,6 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.11", "3.13"]
-    env:
-      # The bash implementation is the reference only on macOS, where it was written; the Python one must pass everywhere.
-      CW_TEST_IMPLS: ${{ matrix.os == 'macos-latest' && 'bash,py' || 'py' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

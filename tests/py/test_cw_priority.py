@@ -168,16 +168,6 @@ def test_fallback_unusable_model_stops_with_the_name_and_no_hop(env: Env) -> Non
     assert not spent(env)
 
 
-@pytest.mark.bash_only("the legacy 90% Codex threshold; py uses 100 in the one priority mode")
-def test_empty_priority_keeps_legacy_codex_threshold_and_no_provider_line(env: Env) -> None:
-    setup(env, "")
-    r = cw(env, "scout", CW_CODEX="1", FAKE_USED="95")
-    assert r.rc == OK
-    assert "haiku" in env.args()
-    assert "Codex limit at 95% used" in r.err
-    assert not provider_line(r)
-
-
 def test_empty_priority_dash_p_claude_works_without_provider_line(env: Env) -> None:
     setup(env, "")
     r = cw(env, "coder", "-P", "claude")

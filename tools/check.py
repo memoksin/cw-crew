@@ -16,7 +16,11 @@ Group = Literal["py", "ts", "sh", "md", "yaml", "plugin"]
 Status = Literal["PASS", "FAIL", "SKIP"]
 
 # Shell files that shellcheck and shfmt must keep clean. Grows as shims replace the bash scripts.
-SHELL_FILES: list[str] = ["bin/cwpy"]
+SHELL_FILES: list[str] = sorted(
+    str(p.relative_to(ROOT))
+    for p in (ROOT / "bin").iterdir()
+    if p.is_file() and not p.suffix and not p.name.startswith(".")
+)
 MD_GLOBS = ["*.md", "docs/**/*.md", "skills/**/*.md"]
 EXTENSIONS: dict[Group, tuple[str, ...]] = {
     "py": (".py", ".pyi"),

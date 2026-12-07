@@ -35,7 +35,6 @@ GLOB_DENY = (
 THINK = "**Checking the listing** of the repo for the long summary that goes past sixty characters"
 Json = dict[str, object]
 WINDOW, FIVE_LEFT, WEEK_LEFT, CATALOG_RUNS, NOTE_MAX = 950_000, 80, 97, 3, 60
-LEGACY = "the legacy CW_CODEX tier path (own fallback, 90% threshold); py has one priority mode"
 TMP = "/tmp"  # noqa: S108 - a path string the sandbox grants, never opened
 
 
@@ -353,36 +352,6 @@ def test_a_kill_123_drops_the_kill_ask_rule(env: Env) -> None:
     ask = string_list(get(settings(env), "permissions", "ask"))
     assert ask
     assert "Bash(kill *)" not in ask
-
-
-@pytest.mark.bash_only(LEGACY)
-def test_codex_tiers_off_sol_falls_back_to_sonnet(env: Env) -> None:
-    r = env.run("cw", "coder", "-M", "sol", stdin="x", env={"CW_CODEX": "0"})
-    assert "sonnet" in env.args()
-    assert "codex tiers are off" in r.err
-
-
-@pytest.mark.bash_only(LEGACY)
-def test_limit_at_codex_max_scout_falls_back_to_haiku(env: Env) -> None:
-    r = env.run("cw", "scout", stdin="x", env=codex_env(FAKE_USED="95"))
-    assert "haiku" in env.args()
-    assert "Codex limit at 95% used" in r.err
-
-
-@pytest.mark.bash_only(LEGACY)
-def test_limit_mid_run_without_changes_reruns_on_claude(env: Env) -> None:
-    r = sol(env, stdin="x", FAKE_CX="limit")
-    assert "sonnet" in env.args()
-    assert "rerunning on Claude" in r.err
-    assert r.rc == OK
-
-
-@pytest.mark.bash_only(LEGACY)
-def test_model_the_plan_rejects_without_changes_reruns_on_claude(env: Env) -> None:
-    r = sol(env, stdin="x", FAKE_CX="nomodel")
-    assert "sonnet" in env.args()
-    assert "codex stopped (model_unavailable), no file changes; rerunning on Claude" in r.err
-    assert r.rc == OK
 
 
 def test_limit_mid_run_with_changes_stops_for_the_lead(env: Env) -> None:

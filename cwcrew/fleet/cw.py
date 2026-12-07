@@ -1,11 +1,33 @@
-"""cw: run one headless worker. Task on stdin, report on stdout, one meta line on stderr (port of bin/cw).
-
-    cw scout|coder|reviewer [-M tier] [-P provider] [-C dir] [-W name [-K path]...] [-r sid] [-t sec]
-       [-e auto|low|medium|high] [-w] [-f file]... [-a rule]... [-D dir]... [-B ref] [-p findings]...
-       [-S schema.json] [-T cmd] [-X] < task
-
-The options, the routing (the CW_PRIORITY order), the files written and every stderr line
-follow bin/cw; see its header for what each option does.
+"""cw: run one headless worker. Task on stdin, report on stdout, one meta line on stderr.
+cw scout|coder|reviewer [-M tier] [-P provider] [-C dir] [-W name [-K path]...] [-r session_id] [-t timeout_s] [-e
+  auto|low|medium|high] [-w] [-f file]... [-a rule]... [-D dir]... [-S schema.json] < task.md
+-S file: JSON Schema for the report (scout, coder). Meta line: schema=pass|FAIL; on pass the
+  compact structured_output JSON is the last stdout line. FAIL makes an rc-0 run rc 1. Not persisted: pass it
+    again on -r.
+-T cmd: acceptance command, run by cw in the worker's dir after a clean finish; result in the meta line
+  (accept=pass|FAIL).
+-X (or CW_ESCALATE=1): a coder whose acceptance fails is resumed once with effort raised one level
+  (low>medium>high),
+  then acceptance reruns; the final meta line shows the effort it ended with. Not done when effort is already
+    high or above.
+A coder that hits the turn limit is resumed once with a "continue" message (CW_AUTO_CONTINUE, default 1), only if
+  that
+run changed files and under half of its tool calls failed; otherwise it stops with error_max_turns for the lead.
+-W name: run in a git worktree in <repo>/.crew (cwwt create name; reused if it exists). -K: extra ignored path to
+  clone
+  into it (besides <repo>/.cw-copy). Merge back with: cwwt diff|apply|rm name. A resume (-r) returns to the
+    run's dir.
+-M tier: luna|sol|astra (Codex, ChatGPT plan quota) or haiku|sonnet|opus (Claude). See the tier block.
+CW_PRIORITY=agy:codex:api:claude: first available provider; -M picks only the level. -P forces one provider (also
+  without CW_PRIORITY).
+  agy (Gemini on the Antigravity CLI, Google AI quota) runs only level-2 scouts and coders, inside a macOS
+    sandbox-exec box.
+-D dir: extra directory the worker may read (repeatable; e.g. screenshots under /tmp for a review).
+-a rule: extra --allowedTools rule the lead approved after a PERMISSION request (e.g. -a 'Bash(rm /abs/file)').
+reviewer: read-only, no web. cw inlines the diff to review: -W name = that worktree's changes (cwwt diff),
+  -B ref = changes since the merge base with ref, else uncommitted changes (untracked included). -f = specs.
+  -p file (repeatable): findings of a prior review round, inlined as <prior-findings>; the reviewer answers each
+    fixed / still open.
 """
 
 from __future__ import annotations

@@ -9,3 +9,4 @@ bin/* text eol=lf
 *.py text eol=lf
 *.png binary
 frames/* binary
+*.cmd text eol=crlf

@@ -1,4 +1,4 @@
-"""Black-box harness: runs a cw-crew command (bash or Python implementation) against fake providers."""
+"""Black-box harness: runs a cw-crew command (the Python port, `python -m cwcrew`) against fake providers."""
 
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).resolve().parents[2]
 FAKES = Path(__file__).resolve().parent / "fakes"
-IMPLS = ("bash", "py")
 # Exit codes cw-crew commands share.
 OK, FAIL, USAGE, QUESTION, PERMISSION = 0, 1, 2, 3, 4
 
@@ -71,7 +70,6 @@ class Env:
     """One isolated world: a git repo, a log dir, fakes on PATH, a scrubbed environment."""
 
     root: Path
-    impl: str
     vars: dict[str, str] = field(default_factory=dict[str, str])
 
     @property
@@ -91,8 +89,8 @@ class Env:
         return self.root / "logs"
 
     @classmethod
-    def create(cls, root: Path, impl: str) -> Env:
-        env = cls(root=root, impl=impl)
+    def create(cls, root: Path) -> Env:
+        env = cls(root=root)
         env.bin.mkdir(parents=True)
         for fake in sorted(FAKES.glob("*.py")):
             write_launcher(env.bin, fake.stem, fake)
@@ -130,10 +128,6 @@ class Env:
         return done.stdout
 
     def argv(self, cmd: str, args: tuple[str, ...]) -> list[str]:
-        if self.impl == "bash":
-            bash = shutil.which("bash")
-            assert bash is not None
-            return [bash, str(ROOT / "bin" / cmd), *args]
         return [sys.executable, "-m", "cwcrew", cmd, *args]
 
     def run(
