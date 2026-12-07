@@ -47,18 +47,20 @@ create)
     echo "$wt"; exit 0
   fi
   mkdir -p "$root" || die "could not create $root"
+  made=0
   if git -C "$repo" show-ref -q --verify "refs/heads/wt/$name"; then
     git -C "$repo" worktree add -q "$wt" "wt/$name" || die "worktree add failed"
   else
     git -C "$repo" worktree add -q -b "wt/$name" "$wt" HEAD || die "worktree add failed"
+    made=1
   fi
-  trap 'git -C "$repo" worktree remove --force "$wt"; rm -f "$basef"' EXIT
+  trap 'git -C "$repo" worktree remove --force "$wt"; rm -f "$basef"; [ "$made" = 1 ] && git -C "$repo" branch -D "wt/$name" >/dev/null 2>&1' EXIT
   # carry the lead's uncommitted work so the worker starts from what the lead sees
   if ! git -C "$repo" diff --quiet HEAD; then
     git -C "$repo" diff --binary HEAD | git -C "$wt" apply --binary || die "could not carry uncommitted changes"
   fi
   if [ -n "$(git -C "$repo" ls-files -o --exclude-standard)" ]; then
-    (cd "$repo" && git ls-files -o --exclude-standard -z | tar --null -cf - -T - 2>/dev/null) | tar -xf - -C "$wt"
+    (cd "$repo" && git ls-files -o --exclude-standard -z | tar --null -cf - -T -) | tar -xf - -C "$wt" || die "could not copy untracked files"
   fi
   list=()
   [ -f "$repo/.cw-copy" ] && while IFS= read -r l; do
@@ -71,7 +73,7 @@ create)
       f=${f%/}
       case $f in .crew|.crew/*) continue ;; esac  # never clone the worktrees into themselves
       mkdir -p "$wt/$(dirname "$f")"
-      { cp -cR "$repo/$f" "$wt/$f" 2>/dev/null || cp -R "$repo/$f" "$wt/$f"; } && n=$((n + 1))   # -c = APFS clone
+      { cp -cR "$repo/$f" "$wt/$f" 2>/dev/null || cp -R "$repo/$f" "$wt/$f"; } && n=$((n + 1)) || echo "cwwt: warning: could not copy $f" >&2   # -c = APFS clone
     done < <(git -C "$repo" ls-files -o -i --exclude-standard --directory -z -- "$p")
   done
   snap > "$basef" || die "could not save base for $name"
@@ -82,18 +84,20 @@ create)
 path) [ -d "$wt" ] || die "no worktree $name"; echo "$wt" ;;
 diff)
   [ -f "$basef" ] || die "no base for $name"
-  git -C "$wt" diff "$@" "$(cat "$basef")" "$(snap)"
+  cur=$(snap) || die "snapshot failed for $name"
+  git -C "$wt" diff "$@" "$(cat "$basef")" "$cur"
   ;;
 apply)
   [ -f "$basef" ] || die "no base for $name"
   patch=$(mktemp); err=$(mktemp)
-  git -C "$wt" diff --binary "$(cat "$basef")" "$(snap)" > "$patch"
+  cur=$(snap) || { rm -f "$patch" "$err"; die "snapshot failed for $name"; }
+  git -C "$wt" diff --binary "$(cat "$basef")" "$cur" > "$patch"
   [ -s "$patch" ] || { echo "cwwt: $name has no changes"; rm -f "$patch" "$err"; exit 0; }
   if git -C "$repo" apply --check --binary "$patch" 2>"$err"; then
     git -C "$repo" apply --binary "$patch" || { rm -f "$err"; die "apply failed for $name; patch kept: $patch"; }
     git -C "$repo" apply --stat "$patch" | tail -1
     # next apply/diff only shows what comes after this
-    snap > "$basef"
+    snap > "$basef.tmp" && mv "$basef.tmp" "$basef" || { rm -f "$basef.tmp"; die "could not update base for $name; patch applied"; }
   else
     echo "cwwt: $name does not apply cleanly to the main tree (nothing changed):" >&2
     cat "$err" >&2
@@ -103,9 +107,12 @@ apply)
   rm -f "$patch" "$err"
   ;;
 rm)
-  [ -d "$wt" ] && { git -C "$repo" worktree remove --force "$wt" || die "worktree remove failed"; }
-  git -C "$repo" branch -D "wt/$name" >/dev/null 2>&1
-  rm -f "$basef"; echo "cwwt: removed $name"
+  found=0
+  [ -d "$wt" ] && { found=1; git -C "$repo" worktree remove --force "$wt" || die "worktree remove failed"; }
+  git -C "$repo" branch -D "wt/$name" >/dev/null 2>&1 && found=1
+  [ -f "$basef" ] && found=1
+  rm -f "$basef"
+  if [ "$found" = 1 ]; then echo "cwwt: removed $name"; else echo "cwwt: no worktree or branch $name"; fi
   ;;
 list) git -C "$repo" worktree list | grep -F "$(cygpath -m "$root" 2>/dev/null || echo "$root")/" || true ;;   # git prints C:/... on Windows
 *) die "unknown command $cmd" ;;
