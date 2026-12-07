@@ -80,7 +80,7 @@ def sleepers() -> Iterator[Callable[[int], subprocess.Popen[bytes]]]:
     assert sleep is not None
 
     def spawn(seconds: int) -> subprocess.Popen[bytes]:
-        proc = subprocess.Popen(["sleep", str(seconds)], executable=sleep)  # noqa: S603 - fixed binary; argv[0] "sleep" as a shell shows it
+        proc = subprocess.Popen(["sleep", str(seconds)], executable=sleep)  # noqa: S603, S607 - executable is the resolved path; argv[0] "sleep" as a shell shows it
         procs.append(proc)
         return proc
 
