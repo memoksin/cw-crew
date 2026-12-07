@@ -323,8 +323,8 @@ def test_claude_sandbox_denies_reads_and_grants_excluded_commands(env: Env) -> N
     read = string_list(get(box, "filesystem", "denyRead"))
     assert f"{home}/.ssh" in read
     assert f"{env.root}/shared" in read
-    assert any(p.endswith("sbx/fake.secret") for p in read)
-    assert any(p.endswith("a/fake.secret") for p in read)
+    assert any(p.replace("\\", "/").endswith("sbx/fake.secret") for p in read)
+    assert any(p.replace("\\", "/").endswith("a/fake.secret") for p in read)
     assert not any(re.search("node_modules|ok.txt|cxonly", p) for p in read)
     write_ok = string_list(get(box, "filesystem", "allowWrite"))
     assert TMP in write_ok
