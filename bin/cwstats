@@ -136,9 +136,6 @@ def model_rank:
 def norm_task:
   ascii_downcase | gsub("\\s+"; " ") | ltrimstr(" ") | rtrimstr(" ") | .[:60];
 
-# precompute session_ids from .json for resume matching
-($runs | map(select(.session_id != null and .session_id != "")) | map({(.session_id): .}) | add // {}) as $by_sid |
-
 # escalation: build lookup
 ($runs | map({base, session, task, start, effort, model}) |
   map(select(.session != null and .session != "" and (.task | length >= 12)) | . + {ntask: (.task | norm_task)}) |

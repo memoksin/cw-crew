@@ -79,6 +79,23 @@ export CW_FLEET=$fleetdir
 printf '[cw coder claude-sonnet-5-5 rc=0 80s log=%s/%s.json]\n' "$logdir" "$b2" > "$fleetdir/fake-worker.err"
 bash "$here/bin/cwmark" fake-worker bad "output mismatch"
 
+# cwmark: SID lookup in the archive, newest by mtime, ignores fleet/ subdirs; log paths with spaces
+mkdir -p "$logdir-archive" "$logdir/fleet/x"
+printf '{"session_id":"sid-arch"}\n' > "$logdir-archive/20250101-000000-coder-9001.json"
+bash "$here/bin/cwmark" sid-arch ok >/dev/null 2>&1
+check "cwmark marks a run moved to the archive by SID" '[ -f "$logdir-archive/20250101-000000-coder-9001.verdict" ]'
+printf '{"session_id":"sid-new"}\n' > "$logdir/20240101-000000-coder-9002.json"
+printf '{"session_id":"sid-new"}\n' > "$logdir/20260101-000000-coder-9003.json"
+touch -t 202001010000 "$logdir/20260101-000000-coder-9003.json"
+bash "$here/bin/cwmark" sid-new ok >/dev/null 2>&1
+check "cwmark SID picks newest by mtime, not path" '[ -f "$logdir/20240101-000000-coder-9002.verdict" ] && [ ! -f "$logdir/20260101-000000-coder-9003.verdict" ]'
+printf '{"session_id":"sid-fleet"}\n' > "$logdir/fleet/x/y.json"
+check "cwmark SID does not look inside fleet/" '! bash "$here/bin/cwmark" sid-fleet ok >/dev/null 2>&1 && [ ! -f "$logdir/fleet/x/y.verdict" ]'
+mkdir -p "$t/sp ace"; : > "$t/sp ace/run.meta"
+printf '[cw coder claude-sonnet-5-5 rc=0 80s log=%s/sp ace/run.json]\n' "$t" > "$fleetdir/sp-worker.err"
+bash "$here/bin/cwmark" sp-worker ok >/dev/null 2>&1
+check "cwmark fleet NAME with spaces in log path" '[ -f "$t/sp ace/run.verdict" ]'
+
 check "cwmark unknown run exits 2" 'bash "$here/bin/cwmark" nonexistent ok 2>/dev/null; [ $? = 2 ]'
 
 : > "$t/unwritable.meta"
@@ -90,7 +107,7 @@ out=$(bash "$here/bin/cwstats" --days 1)
 row() { echo "$out" | grep -E "$1" | head -1; }
 
 check "table 1 header" 'echo "$out" | grep -q "^By role / model / effort"'
-check "table 1 sonnet medium: 5 runs, 80% ok, 20% esc" 'row "claude-sonnet-5-5 +medium" | grep -qE "[[:space:]]5[[:space:]]+80[[:space:]]"; row "claude-sonnet-5-5 +medium" | grep -qE "[[:space:]]20[[:space:]]"'
+check "table 1 sonnet medium: 5 runs, 80% ok, 20% esc" 'row "claude-sonnet-5-5 +medium" | grep -qE "[[:space:]]5[[:space:]]+80[[:space:]]" && row "claude-sonnet-5-5 +medium" | grep -qE "[[:space:]]20[[:space:]]"'
 check "table 1 sonnet medium shows 1/2 in right column" 'row "claude-sonnet-5-5 +medium" | grep -q "1/2"'
 check "table 1 opus high row exists" 'row "claude-opus-5-5 +" | grep -q high'
 check "table 1 accept 1/1 on sonnet high" 'row "claude-sonnet-5-5 +high" | grep -q "1/1"'

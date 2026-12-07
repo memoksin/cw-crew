@@ -26,9 +26,7 @@ base=""
 if [ -f "$fleet/$target.err" ]; then
   line=$(grep 'log=' "$fleet/$target.err" 2>/dev/null | tail -1)
   if [ -n "$line" ]; then
-    l=$(sed -nE 's/.*log=([^] ]+).*/\1/p' <<< "$line")
-    l=${l%\]}
-    l=${l%.json}
+    l=$(sed -nE 's/.* log=(.+)\.json\]$/\1/p' <<< "$line")
     if [ -f "$l.meta" ] || [ -f "$l.json" ]; then
       base=$l
     elif [ -f "$logdir/$l.meta" ] || [ -f "$logdir/$l.json" ]; then
@@ -39,12 +37,13 @@ if [ -f "$fleet/$target.err" ]; then
   fi
 fi
 
-# 2. Session ID: newest .json in the log dir whose session_id matches
-if [ -z "$base" ] && [ -d "$logdir" ]; then
-  match=$(grep -rlE --include='*.json' "\"session_id\"[[:space:]]*:[[:space:]]*\"$target\"" "$logdir" 2>/dev/null | sort | tail -1)
-  if [ -n "$match" ]; then
-    base=${match%.json}
-  fi
+# 2. Session ID: newest .json (by mtime) in the log dir or its archive whose session_id matches
+if [ -z "$base" ]; then
+  match=""
+  while IFS= read -r f; do
+    if grep -qE "\"session_id\"[[:space:]]*:[[:space:]]*\"$target\"" "$f" 2>/dev/null; then match=$f; break; fi
+  done < <(ls -t "$logdir"/*.json "$logdir-archive"/*.json 2>/dev/null)
+  [ -n "$match" ] && base=${match%.json}
 fi
 
 # 3. Log base path
