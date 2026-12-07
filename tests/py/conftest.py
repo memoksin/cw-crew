@@ -2,7 +2,8 @@
 
 A test names its command with @pytest.mark.cmd("cw"). The Python run of a command not yet in MIGRATED is a
 strict xfail: it must fail today, and once the command is ported the XPASS fails the suite until the command
-is added to MIGRATED. That keeps the port test-first and stops a half-port from hiding.
+is registered in cwcrew.cli.COMMANDS (MIGRATED is derived from it).
+That keeps the port test-first and stops a half-port from hiding.
 CW_TEST_IMPLS (default "bash,py") picks the implementations; Windows CI runs only "py".
 """
 
@@ -13,13 +14,14 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from cwcrew import cli
 from tests.py.harness import IMPLS, Env
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 # Commands whose Python implementation is complete. Phase 3 grows this; Phase 4 drops the bash impl.
-MIGRATED: frozenset[str] = frozenset({"cwkill"})
+MIGRATED: frozenset[str] = frozenset(cli.COMMANDS)
 
 
 def pytest_configure(config: pytest.Config) -> None:

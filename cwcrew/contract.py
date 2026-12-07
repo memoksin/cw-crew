@@ -1188,3 +1188,13 @@ def parse_err(text: str) -> tuple[ErrLine, ...]:
 
 def serialize_err(lines: tuple[ErrLine, ...]) -> str:
     return "".join(serialize_err_line(ln) + "\n" for ln in lines)
+
+
+def parse_cw_copy(text: str) -> tuple[str, ...]:
+    """`<repo>/.cw-copy`: one path per line, `#` starts a comment, trailing blanks and empty lines dropped."""
+    paths: list[str] = []
+    for raw in text.splitlines():
+        entry = raw.partition("#")[0].rstrip()
+        if entry:
+            paths.append(entry)
+    return tuple(paths)
