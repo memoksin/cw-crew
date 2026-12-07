@@ -209,9 +209,13 @@ async function poll($: EngineInterface) {
     // and the crew's part of it is taken as its part of the money spent.
     const moved = five ? five.last - five.first : 0
     totals = { cost: spent || undefined, limit: spent && moved > 0 ? (moved * spent) / (spent + leadCost) : undefined }
-    const grew = all.length !== workers.length || shelved(all, now) !== shelved(workers, now)
+    // Shelving moves with the clock, not with the run files: compare with what the last poll saw.
+    const slot = all.length * 1000 + shelved(all, now)
     workers = all
-    if (grew) await update($, slots, () => all.length * 1000 + shelved(all, now))
+    if (slot !== lastSlot) {
+      lastSlot = slot
+      await update($, slots, () => slot)
+    }
     // The buttons sit where render() put the cards: a new order needs a new render.
     const order = cardOrder(all, now)
       .map((w) => w.key)
@@ -360,6 +364,9 @@ async function svgOf($: EngineInterface, draw: (images: boolean) => { rows: numb
 const paneArgs = () => ({ id: PANE, title: 'Crew', rows: sceneRows(workers.length && Math.max(2, workers.length), 60), columns: 60 })
 
 let lastOrder = ''
+let lastSlot = -1
+// Rows of the last terminal scene: a shorter one must not leave the body scrolled past its end.
+let drawnRows = 0
 
 async function paint($: EngineInterface) {
   const at = mounted
@@ -670,6 +677,16 @@ export const register: Register = (on) => {
     const maxRows = 256
     const { rows, words, spots, hits } = drawScene(workers, cols, await $.clock.now(), maxRows, images, totals)
     mounted = { cols, rows, maxRows, images, keys: new Set(spots.map((s) => s.key)) }
+    if (rows < drawnRows)
+      void $.ui.scroll({ in: PANE, to: 'start' }).then(
+        (r) => {
+          if (r.deny) $.ui.log(`cw-crew scroll: ${r.deny}`)
+        },
+        (err: unknown) => {
+          $.ui.log(`cw-crew scroll: ${String(err)}`)
+        },
+      )
+    drawnRows = rows
     const raster = <Raster key="crew" columns={cols} rows={rows} cells={encode(words)} />
     // Each card's name is a Button drawn with the same cells: a click opens its detail view.
     // Not `h`: JSX compiles to the global h(), which a parameter of that name would shadow.

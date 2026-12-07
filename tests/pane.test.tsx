@@ -614,3 +614,48 @@ test('a worker that starts and finishes between polls still gets a card without 
   await ui.drawn()
   expect(await ui.find({ key: 'open-b' })).toBeDefined()
 })
+
+test('a finished card shelves with the clock alone: the pane redraws shorter', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  mock.env(on, { CW_LOG_DIR: DIR, HOME: '/h' })
+  const files: Record<string, string> = {
+    ...FILES,
+    'a.done': '0',
+    'a.events': `${FILES['a.events']}${JSON.stringify({ e: 'result', ok: true, t: NOW - 1000 })}\n`,
+  }
+  on(
+    'fs.list',
+    async (_$, e) =>
+      ({
+        value:
+          e.path === DIR
+            ? Object.entries(files).map(([name, text]) => ({ name, kind: 'file', size: text.length, mtimeMs: NOW - 1000 }))
+            : [],
+      }) as never,
+  )
+  on('fs.stat', statOf(files))
+  on('fs.read', async (_$, e) => {
+    const name = e.path.slice(DIR.length + 1)
+    return name in files ? ({ value: files[name] } as never) : { deny: `no ${name}` }
+  })
+  on('session.id', async () => ({ value: 's' }))
+  on('session.start', async (_$, e) => e as never)
+  for (const ev of ['command.register', 'ui.status', 'ui.toast', 'ui.log', 'ui.blit'] as const)
+    on(ev, async () => ({ value: undefined }) as never)
+  on('ui.open', async () => ({ value: { isPlaced: true } }) as never)
+  await $.session.start({ cwd: '/w' } as never)
+  await clock.advance(500)
+  const ui = await $.ui.mount({
+    plugin: 'cw-crew',
+    surface: 'terminal',
+    component: 'Pane',
+    requestId: 'cw-crew',
+    props: { title: 'Crew', isFocused: false, bodyColumns: 60, placement: 'dock' } as never,
+  })
+  await ui.drawn()
+  const rows = () => ui.find({ type: 'Raster' }).then((r) => Number(r?.props['rows']))
+  const before = await rows()
+  await clock.advance(130_000)
+  await ui.drawn()
+  expect(await rows()).toBeLessThan(before)
+})
