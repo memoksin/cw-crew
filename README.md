@@ -6,7 +6,7 @@ Claude Code plugin. The main session (Opus) leads; cheap headless workers do the
 - **`cw` CLI** (`bin/`, on the Bash PATH) — starts one `claude -p` worker with a ~3k-token cold start.
   - `scout` = Haiku, read-only (+ web with `-w`). `coder` = Sonnet, edits and runs tests (auto mode, risky calls come back as requests). `reviewer` = Sonnet, read-only, no web: a fresh context reads a diff that `cw` inlines and reports `BLOCKER` / `SUGGEST` lines with file:line.
   - Tiers (`-M`): `haiku`, `sonnet`, `opus` run on Claude.
-  - Codex tiers (`-M luna|sol|astra`, opt-in with `CW_CODEX=1`) run the official `codex` CLI on your ChatGPT plan: lean start (3.6k tokens), OS sandbox, fallback to Claude near the limit. `cwcodex` prints the limits without a model call. The sandbox has no network, so in a `uv` project cw syncs `.venv` before a Codex coder starts; new dependencies need a lead.
+  - Codex (opt-in: `codex` in the priority order, or `CW_CODEX=1`; `-M luna|sol|astra` pick level 1-3) runs the official `codex` CLI on your ChatGPT plan: lean start (3.6k tokens), OS sandbox, the next provider takes over near the limit. `cwcodex` prints the limits without a model call. The sandbox has no network, so in a `uv` project cw syncs `.venv` before a Codex coder starts; new dependencies need a lead.
   - Fleet tools: `cwgo` (run one worker, notify when it finishes or asks), `cwwait` (recovery waiter), `cwls`, `cwopen`, `cwwt` (one git worktree per writer), `cwkill`, `cwmark` (record correctness verdict on a worker run), `cwstats` (outcomes per model, tier and effort from the run logs).
 - **Crew pane** — pixel-art side pane: each worker as a creature on its own card, live state, questions with a raised hand. `/crew` opens it; it also opens itself when a worker starts.
   - A card's bottom edge fills with the limit closest to running out (context, turns or time), coloured as [memobar](https://github.com/memoksin/memobar) colours usage: green under 50%, yellow to 80%, red from 80%. From 50% the card names it (`ctx 64%`).
@@ -77,9 +77,9 @@ cw reviewer -B main <<< "Focus: auth."          # review this branch since main
 | Var | Default | What |
 |---|---|---|
 | `CW_SCOUT_MODEL` / `CW_CODER_MODEL` / `CW_REVIEWER_MODEL` | `haiku` / `sonnet` / `sonnet` | CLI aliases resolve to the latest Claude models; full IDs pin a version |
-| `CW_CODEX` | 0 | `1` = Codex tiers `luna`, `sol`, `astra` on; scouts default to `luna`, coders and reviewers to `sol`. **Tasks and the files workers read go to OpenAI** |
-| `CW_CODEX_MAX` | 90 | percent used (5h or weekly) at which a run falls back to Claude; 100 means use Codex until the limit is fully spent |
-| `CW_PRIORITY` | — | colon-separated provider order, e.g. `codex:api:claude`; cw uses the first available provider |
+| `CW_CODEX` | 0 | `1` = shorthand for `CW_PRIORITY=codex:claude` when no order is set (scouts run `luna`, coders and reviewers `sol`). **Tasks and the files workers read go to OpenAI** |
+| `CW_CODEX_MAX` | 100 | percent used (5h or weekly) at which Codex is skipped for the next provider; 100 means use Codex until the limit is fully spent |
+| `CW_PRIORITY` | `claude` | colon-separated provider order, e.g. `codex:api:claude`, or `priority` (a list) in `cw.json`; cw uses the first available provider. The only routing mode |
 | `CW_AGY_HOME` | `~/.claude/cw-agy` | agy home for the `agy` provider (Gemini on the Antigravity CLI): symlinks to your HOME plus cw's own agents. **Tasks and the files workers read go to Google**; agy tool commands keep the network |
 | `CW_AGY_MODEL` | `gemini-4-hydrogen` | agy model base; cw adds the effort (`-low` … `-xhigh`) |
 | `CW_AGY_MIN` / `CW_AGY_TTL` | 2 / 60 | Gemini quota percent left below which agy is skipped; seconds one `/usage` reading is reused |

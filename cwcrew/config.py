@@ -54,6 +54,7 @@ class Config:
     """Every setting the cw commands read. "" / None / () mean unset: the caller derives the bash default."""
 
     priority: tuple[str, ...] = field(default=("claude",), metadata={"spec": _Spec("priority")})
+    priority_set: bool = False  # derived by load(): the order came from CW_PRIORITY or a cw.json, not the default
     codex: bool = _bool(default=False)
     jev: bool = _bool(default=False)
     escalate: bool = _bool(default=False)
@@ -111,10 +112,10 @@ class Config:
 
 
 def field_names(cls: type[Config]) -> tuple[str, ...]:
-    return tuple(f.name for f in fields(cls))
+    return tuple(f.name for f in fields(cls) if "spec" in f.metadata)
 
 
-_SPECS: dict[str, _Spec] = {f.name: cast("_Spec", f.metadata["spec"]) for f in fields(Config)}
+_SPECS: dict[str, _Spec] = {f.name: cast("_Spec", f.metadata["spec"]) for f in fields(Config) if "spec" in f.metadata}
 
 
 def _parse_providers(items: list[str], where: str) -> tuple[str, ...]:
@@ -212,7 +213,8 @@ def load(env: Mapping[str, str], user_json: str | None, project_json: str | None
     merged: dict[str, object] = {}
     for layer in reversed(layers):
         merged.update(layer)
-    if not any("priority" in layer for layer in layers) and merged.get("codex") is True:
+    merged["priority_set"] = any("priority" in layer for layer in layers)
+    if not merged["priority_set"] and merged.get("codex") is True:
         merged["priority"] = ("codex", "claude")
     return Config(**cast("dict[str, Any]", merged))
 

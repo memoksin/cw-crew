@@ -230,3 +230,17 @@ def test_current_reads_both_cw_json_files_env_first(tmp_path: Path) -> None:
 def test_log_dir_defaults_under_home(tmp_path: Path) -> None:
     assert log_dir(load({}, None, None), home=tmp_path) == tmp_path / ".claude" / "cw-runs"
     assert log_dir(load({"CW_LOG_DIR": "/x"}, None, None)) == Path("/x")
+
+
+def test_priority_set_marks_an_explicit_order() -> None:
+    assert not load({}, None, None).priority_set
+    assert not load({"CW_CODEX": "1"}, None, None).priority_set
+    assert not load({"CW_PRIORITY": ""}, None, None).priority_set
+    assert load({"CW_PRIORITY": "claude"}, None, None).priority_set
+    assert load({}, None, json.dumps({"priority": ["claude"]})).priority_set
+    assert load({}, json.dumps({"priority": ["api"]}), None).priority_set
+
+
+def test_priority_set_is_not_a_setting() -> None:
+    with pytest.raises(ConfigError, match="unknown key"):
+        _ = load({}, None, json.dumps({"priority_set": True}))

@@ -71,9 +71,11 @@ def test_validate_errors(args: list[str], env: dict[str, str], msg: str) -> None
 
 def test_validate_priority() -> None:
     assert cw.validate(cw.parse_args(["coder"]), {}) is None
-    assert cw.validate(cw.parse_args(["coder", "-P", "claude"]), {}) == (routing.Provider.CLAUDE,)
-    got = cw.validate(cw.parse_args(["coder"]), {"CW_PRIORITY": "api:claude"})
-    assert got == (routing.Provider.API, routing.Provider.CLAUDE)
+    assert cw.validate(cw.parse_args(["coder", "-P", "claude"]), {}) is None
+    assert cw.validate(cw.parse_args(["coder"]), {"CW_PRIORITY": "api:claude"}) is None
+    with pytest.raises(cw.Stop) as e:
+        cw.validate(cw.parse_args(["coder"]), {"CW_PRIORITY": "api:nope"})
+    assert (e.value.rc, e.value.lines) == (2, ("cw: unknown provider: nope",))
 
 
 @pytest.mark.parametrize(

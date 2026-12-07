@@ -4,7 +4,7 @@
        [-e auto|low|medium|high] [-w] [-f file]... [-a rule]... [-D dir]... [-B ref] [-p findings]...
        [-S schema.json] [-T cmd] [-X] < task
 
-The options, the routing (CW_PRIORITY or the legacy CW_CODEX tiers), the files written and every stderr line
+The options, the routing (the CW_PRIORITY order), the files written and every stderr line
 follow bin/cw; see its header for what each option does.
 """
 
@@ -48,7 +48,6 @@ ROLES: Final = ("scout", "coder", "reviewer")
 TIERS: Final = ("", "1", "2", "3", "haiku", "sonnet", "opus", "luna", "sol", "astra")
 EFFORTS: Final = ("auto", "low", "medium", "high", "xhigh", "max")
 LEVEL: Final = {"1": 1, "haiku": 1, "luna": 1, "2": 2, "sonnet": 2, "sol": 2, "3": 3, "opus": 3, "astra": 3}
-CODEX_TIERS: Final = {"luna": 1, "sol": 2, "astra": 3}
 RULE_FILES: Final = ("AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md")
 TITLE_RE: Final = re.compile(r"^\s*(#+\s*)?(goal|task)\s*:?\s*", re.IGNORECASE)
 TITLE_MAX: Final = 160
@@ -158,8 +157,8 @@ def parse_args(argv: Sequence[str]) -> Opts:
     )
 
 
-def validate(o: Opts, env: dict[str, str]) -> tuple[routing.Provider, ...] | None:
-    """Option errors exit 2 in bin/cw's order; the priority list (None: the legacy CW_CODEX tiers)."""
+def validate(o: Opts, env: dict[str, str]) -> None:
+    """Option errors exit 2 in bin/cw's order (a bad CW_PRIORITY or -P included)."""
     if o.tmo and (not (o.tmo.isascii() and o.tmo.isdigit()) or o.tmo == "0"):
         raise Stop(USAGE_RC, f"cw: -t takes seconds, got '{o.tmo}'")
     if o.tier not in TIERS:
@@ -168,11 +167,10 @@ def validate(o: Opts, env: dict[str, str]) -> tuple[routing.Provider, ...] | Non
         raise Stop(USAGE_RC, f"cw: -e takes auto|low|medium|high, got '{o.effort}'")
     if o.escalate and (o.role != "coder" or not o.accept):
         err("cw: -X is ignored without -T on a coder")
-    priority = None
     raw = env.get("CW_PRIORITY", "")
     if raw or o.forced:
         try:
-            priority = routing.parse_priority(raw or o.forced)
+            _ = routing.parse_priority(raw or o.forced)
             if o.forced:
                 _ = routing.parse_priority(o.forced)
         except routing.RoutingError as e:
@@ -181,7 +179,6 @@ def validate(o: Opts, env: dict[str, str]) -> tuple[routing.Provider, ...] | Non
         raise Stop(USAGE_RC, "cw: -p is for reviewer")
     if o.role == "reviewer" and o.web:
         raise Stop(USAGE_RC, "cw: reviewer has no web")
-    return priority
 
 
 def compact_schema(o: Opts) -> str:
@@ -350,7 +347,7 @@ def role_setup(o: Opts, cfg: config.Config) -> RoleSetup:
 class Route:
     provider: routing.Provider
     model: str
-    tier: str  # the legacy path fills in the role default; reruns forward it as -M
+    tier: str  # the -M the caller gave; reruns forward it
     level: str  # what the contract level reads: the level number, else the tier name
     slug: str = ""  # Codex model
     quota: contract.Quota | None = None
@@ -402,12 +399,12 @@ def codex_quota(lim: contract.CodexLimits | None) -> contract.Quota:
     return contract.Quota(home="codex", bucket=codex.BUCKET, five=five, week=week)
 
 
-def route_priority(o: Opts, rs: RoleSetup, prober: Prober, priority: tuple[routing.Provider, ...], s: Session) -> Route:
+def route_priority(o: Opts, cfg: config.Config, rs: RoleSetup, prober: Prober, s: Session) -> Route:
     level = LEVEL.get(o.tier, 1 if o.role == "scout" else 2)
     request = routing.Request(
         role=routing.Role(o.role),
         level=level,
-        priority=priority,
+        priority=tuple(routing.Provider(p) for p in cfg.priority),
         grants=bool(o.granted),
         schema=bool(o.schema),
         forced=routing.Provider(o.forced) if o.forced else None,
@@ -419,7 +416,7 @@ def route_priority(o: Opts, rs: RoleSetup, prober: Prober, priority: tuple[routi
     found = prober.route(request)
     if isinstance(found, routing.NoProvider):
         raise Stop(USAGE_RC, f"cw: {found.message}")
-    line = f"cw: {found.describe()}" if os.environ.get("CW_PRIORITY") else ""
+    line = f"cw: {found.describe()}" if cfg.priority_set else ""
     base = Route(found.provider, rs.model, o.tier, str(level), decision=found, skipped_line=line)
     if found.provider is routing.Provider.CODEX:
         lim = prober.codex_limits
@@ -433,66 +430,6 @@ def route_priority(o: Opts, rs: RoleSetup, prober: Prober, priority: tuple[routi
         q = contract.Quota(home="agy", bucket=agy.BUCKET, five=five, week=week)
         return replace(base, model=found.model, quota=q, keep_saved=False)
     return replace(base, model=found.model if o.tier else rs.model)
-
-
-def legacy_codex_why(o: Opts, cfg: config.Config, prober: Prober, s: Session, tier: str) -> tuple[str, str]:
-    """(why Codex cannot run, model slug) for a luna|sol|astra tier without CW_PRIORITY."""
-    if not cfg.codex:
-        return "codex tiers are off (CW_CODEX=1 turns them on)", ""
-    request = routing.Request(
-        role=routing.Role(o.role),
-        level=CODEX_TIERS[tier],
-        priority=(routing.Provider.CODEX,),
-        grants=bool(o.granted),
-        resume_id=o.resume,
-        resume_kind=s.kind,
-        resume_model=s.codex_model,
-    )
-    if o.resume:  # a Codex session resumes without a limit reading
-        why = routing.codex_precheck(request, installed=codex.installed())
-        return why, s.codex_model
-    found = prober.route(request)
-    if isinstance(found, routing.NoProvider):
-        return (found.skipped[0].reason if found.skipped else found.message), ""
-    return "", found.model.removeprefix("codex/")
-
-
-def route_legacy(o: Opts, cfg: config.Config, rs: RoleSetup, prober: Prober, s: Session) -> Route:
-    tier = o.tier
-    if not tier and cfg.codex and not o.granted and (not o.resume or s.kind is routing.SessionKind.CODEX):
-        tier = "luna" if o.role == "scout" else "sol"
-    if not tier and o.role != "reviewer":
-        tier = "sonnet" if o.role == "coder" else "haiku"
-    if tier in ("1", "2", "3"):
-        raise usage()
-    named = {"haiku": cfg.scout_model, "sonnet": cfg.coder_model, "opus": "opus"}
-    model = named.get(tier, rs.model)
-    claude_route = Route(routing.Provider.CLAUDE, model, tier, tier)
-    if tier not in CODEX_TIERS:
-        return claude_route
-    why, slug = legacy_codex_why(o, cfg, prober, s, tier)
-    if why:
-        if o.resume and s.kind is routing.SessionKind.CODEX:
-            raise Stop(USAGE_RC, f"cw: {why}; a Codex session cannot resume on Claude: rerun it fresh")
-        models = routing.ClaudeModels(scout=cfg.scout_model, coder=cfg.coder_model, reviewer=cfg.reviewer_model)
-        role = routing.Role(o.role)
-        model = routing.role_model(role, 1 if o.role == "scout" else 2, models)
-        if tier == "astra" and o.role == "coder":
-            model = "opus"
-        err(f"cw: {why}, using {model}")
-        return replace(claude_route, model=model)
-    if not prober.catalog_read:
-        lim = prober.codex_limits
-        prober.codex_models = prober.catalog(lim.plan if lim else "")
-    return Route(
-        routing.Provider.CODEX,
-        f"codex/{slug}",
-        tier,
-        tier,
-        slug=slug,
-        quota=codex_quota(prober.codex_limits),
-        sp_extra=prompts.CODEX_BOX,
-    )
 
 
 def contract_level(model: str, level: str) -> int:
@@ -617,7 +554,6 @@ class Plan:
     spec: str
     tmo: int
     schema: str
-    priority: tuple[routing.Provider, ...] | None
     rs: RoleSetup
     route: Route
     sp: str
@@ -704,7 +640,7 @@ def write_meta(p: Plan, live: Live) -> None:
 
 def worker_env(p: Plan) -> dict[str, str]:
     unset: tuple[str, ...] = ()
-    if p.priority is not None:
+    if p.cfg.priority_set:  # an explicit order owns the credentials; the default order keeps the caller's own key
         unset = ("CW_API_KEY", "ANTHROPIC_AUTH_TOKEN")
         if p.route.provider is not routing.Provider.API:
             unset += ("ANTHROPIC_API_KEY",)
@@ -885,9 +821,9 @@ def classify_run(p: Plan, live: Live, text: str) -> classify.Classification:
 
 
 def provider_hop(p: Plan, live: Live, prober: Prober, argv: Sequence[str]) -> int | None:  # noqa: C901
-    """CW_PRIORITY: a dry provider hands the task to the next one; claude/api failures stop with the reason."""
+    """A dry provider hands the task to the next one; claude/api failures stop with the reason."""
     decision = p.route.decision
-    if p.priority is None or decision is None:
+    if decision is None:
         return None
     provider = decision.provider
     text = json_text(live)
@@ -925,23 +861,6 @@ def provider_hop(p: Plan, live: Live, prober: Prober, argv: Sequence[str]) -> in
     if live.tree0 and live.tree1 != live.tree0:
         err(f"cw: {provider} stopped ({dry}) with file changes; not rerunning. Hand the tree to a fresh worker.")
     return None
-
-
-def codex_fallback(p: Plan, live: Live, argv: Sequence[str]) -> int | None:
-    """Legacy tiers: Codex hit a limit or a full context with no work to keep: run the same task on Claude."""
-    if p.priority is not None or not p.route.slug:
-        return None
-    run = contract.parse_result_loose(json_text(live))
-    sub = run.subtype if run else ""
-    if sub not in rerun.DRY_SUBTYPES or p.o.resume:
-        return None
-    if p.o.role == "coder" and not (live.tree0 and live.tree1 == live.tree0):
-        return None
-    write_done(live)
-    drop_live(p, live)
-    (p.logdir / "dirs" / codex.LIMITS).unlink(missing_ok=True)
-    err(f"cw: codex stopped ({sub}), no file changes; rerunning on Claude")
-    return rerun.again(argv, p.spec, {"CW_CODEX": "0"})
 
 
 def auto_continue(p: Plan, live: Live) -> int | None:
@@ -1074,7 +993,6 @@ def finish(p: Plan, live: Live, prober: Prober, argv: Sequence[str]) -> int:  # 
         runner.append_event(live.log, diff)
     for step in (
         lambda: provider_hop(p, live, prober, argv),
-        lambda: codex_fallback(p, live, argv),
         lambda: auto_continue(p, live),
     ):
         rc = step()
@@ -1167,7 +1085,7 @@ def build_plan(argv: Sequence[str]) -> tuple[Plan, Prober]:
     if shutil.which("claude") is None:
         raise Stop(USAGE_RC, "cw: needs claude on PATH")
     o = parse_args(argv)
-    priority = validate(o, dict(os.environ))
+    validate(o, dict(os.environ))
     try:
         cfg = config.current()
     except config.ConfigError as e:
@@ -1194,9 +1112,8 @@ def build_plan(argv: Sequence[str]) -> tuple[Plan, Prober]:
         args += ("--allowedTools", *o.granted)
         ask = claude.filter_ask(ask, o.granted)
     session = session_of(o.resume, logdir)
-    cmax = cfg.codex_max if cfg.codex_max is not None else (100 if os.environ.get("CW_PRIORITY") else 90)
-    prober = Prober(cfg, logdir, Path.home(), codex_max=cmax)
-    route = route_priority(o, rs, prober, priority, session) if priority else route_legacy(o, cfg, rs, prober, session)
+    prober = Prober(cfg, logdir, Path.home(), codex_max=cfg.codex_max if cfg.codex_max is not None else 100)
+    route = route_priority(o, cfg, rs, prober, session)
     if route.skipped_line:
         err(route.skipped_line)
     sp = rs.sp + (f" {route.sp_extra}" if route.sp_extra else "") + project_rules(workdir, cfg)
@@ -1209,7 +1126,7 @@ def build_plan(argv: Sequence[str]) -> tuple[Plan, Prober]:
     args += ("--effort", effort.value, *(x for d in o.adddirs for x in ("--add-dir", d)))
     if route.provider is routing.Provider.AGY:
         route = replace(route, model=f"{route.model}-{'xhigh' if effort.value == 'max' else effort.value}")
-    plan = Plan(o, cfg, logdir, workdir, task, spec, tmo, schema, priority, rs, route, finish_prompt(sp, level),
+    plan = Plan(o, cfg, logdir, workdir, task, spec, tmo, schema, rs, route, finish_prompt(sp, level),
                 level, effort, args, ask)  # fmt: skip
     return plan, prober
 

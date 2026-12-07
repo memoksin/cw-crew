@@ -1,4 +1,4 @@
-"""Run cw again as a child (provider hop, Codex fallback, auto-continue, escalation): `python -m cwcrew cw`."""
+"""Run cw again as a child (provider hop, auto-continue, escalation): `python -m cwcrew cw`."""
 
 from __future__ import annotations
 

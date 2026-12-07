@@ -26,6 +26,8 @@ MIGRATED: frozenset[str] = frozenset(cli.COMMANDS)
 
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "cmd(name): the cw-crew command a black-box test drives")
+    config.addinivalue_line("markers", "bash_only(reason): behavior only the bash impl keeps; the py run is skipped")
+    config.addinivalue_line("markers", "py_only(reason): behavior the bash impl never had; the bash run is skipped")
 
 
 def selected_impls() -> list[str]:
@@ -38,6 +40,18 @@ def selected_impls() -> list[str]:
     return impls
 
 
+def impl_marks(impl: str, cmd: str, legacy_reason: str, new_reason: str) -> list[pytest.MarkDecorator]:
+    if impl == "bash":
+        return [pytest.mark.skip(reason=f"py only: {new_reason}")] if new_reason else []
+    if impl != "py":
+        return []
+    if legacy_reason:
+        return [pytest.mark.skip(reason=f"bash only: {legacy_reason}")]
+    if cmd not in MIGRATED:
+        return [pytest.mark.xfail(reason=f"{cmd} not ported yet", strict=True)]
+    return []
+
+
 def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
     if "impl" not in metafunc.fixturenames:
         return
@@ -46,13 +60,13 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
         msg = f"{metafunc.definition.nodeid}: a test using `impl` needs @pytest.mark.cmd(name)"
         raise pytest.UsageError(msg)
     cmd = str(marker.args[0])
+    legacy = metafunc.definition.get_closest_marker("bash_only")
+    new = metafunc.definition.get_closest_marker("py_only")
     params = [
         pytest.param(
             impl,
             id=impl,
-            marks=[pytest.mark.xfail(reason=f"{cmd} not ported yet", strict=True)]
-            if impl == "py" and cmd not in MIGRATED
-            else [],
+            marks=impl_marks(impl, cmd, str(legacy.args[0]) if legacy else "", str(new.args[0]) if new else ""),
         )
         for impl in selected_impls()
     ]
