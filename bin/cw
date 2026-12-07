@@ -424,7 +424,7 @@ if [ "$effort" = auto ]; then
           medium: "Normal multi-step work: several files or sources to read and connect, or a self-contained feature with edge cases, but the approach is clear.",
           high: "Hard work: cross-file refactor or migration, subtle bug whose cause is unknown, conflicting constraints, or a retry after a failed attempt."}}}}')
     if ans=$(printf '%s' "$req" | curl -sS -m 4 -H "Authorization: Bearer $key" -H 'Content-Type: application/json' \
-          --data-binary @- https://openrouter.ai/api/alpha/decisions 2>/dev/null) \
+          --data-binary @- "${CW_JEV_URL:-https://openrouter.ai/api/alpha/decisions}" 2>/dev/null) \
        && pick=$(jq -re '.answers.effort.choice | select(. == "low" or . == "medium" or . == "high")' <<<"$ans" 2>/dev/null); then
       effort=$pick; effort_src=jev; effort_jev=$pick   # before the CW_JEV_SURE step-down
       effort_p=$(jq -r '.answers.effort.probabilities | to_entries | map("\(.key[0:1])\(.value * 100 | floor)") | join(" ")' <<<"$ans")
