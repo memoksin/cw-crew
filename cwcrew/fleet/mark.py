@@ -15,18 +15,10 @@ if TYPE_CHECKING:
 
 USAGE: Final = 'usage: cwmark NAME|SID|LOGBASE ok|bad ["note"]'
 MIN_ARGS, MAX_ARGS = 2, 3
-LOG_LINE: Final = re.compile(r".* log=(.+)\.json\]")
 
 
 def has_run(base: str) -> bool:
     return Path(f"{base}.meta").is_file() or Path(f"{base}.json").is_file()
-
-
-def fleet_dir(cfg: config.Config, cwd: Path, home: Path) -> Path:
-    if cfg.fleet:
-        return Path(cfg.fleet)
-    root = config.project_root(cwd) or cwd
-    return home / ".claude" / "cw-runs" / "fleet" / root.name
 
 
 def base_from_fleet(fleet: Path, name: str, logdir: str) -> str | None:
@@ -36,10 +28,9 @@ def base_from_fleet(fleet: Path, name: str, logdir: str) -> str | None:
     except OSError:
         return None
     lines = [ln for ln in text.splitlines() if "log=" in ln]
-    m = LOG_LINE.fullmatch(lines[-1]) if lines else None
-    if m is None:
+    path = contract.log_base(lines[-1]) if lines else None
+    if path is None:
         return None
-    path = m.group(1)
     for cand in (path, f"{logdir}/{path}", f"{logdir}/{Path(path).name}"):
         if has_run(cand):
             return cand
@@ -89,7 +80,7 @@ def main(argv: Sequence[str]) -> int:
         return 2
     cfg = config.current_for("CW_FLEET", "CW_LOG_DIR", "CW_WAIT_REPORT")
     logdir = str(config.log_dir(cfg))
-    fleet = fleet_dir(cfg, Path.cwd(), Path.home())
+    fleet = config.fleet_dir(cfg)
     base = find_base(fleet, logdir, target)
     if base is None:
         err(f"cwmark: run '{target}' not found")

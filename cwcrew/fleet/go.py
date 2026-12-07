@@ -227,7 +227,7 @@ def meta_state(errfile: Path) -> tuple[bool, str]:
     The last line decides, parsed or not, as in bash.
     """
     lines = _read(errfile).splitlines()
-    asked = any(re.match(r"\[cw (ASK|PERM)", line) for line in lines)
+    asked = any(line.startswith(("[cw ASK", "[cw PERM")) for line in lines)
     metas = [line for line in lines if line.startswith("[cw coder ")]
     return asked, metas[-1] if metas else ""
 

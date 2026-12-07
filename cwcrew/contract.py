@@ -178,7 +178,7 @@ class _Obj:
         return tuple((k, cast("JsonValue", v)) for k, v in self._raw.items())
 
 
-def _parse_object(text: str) -> _Obj:
+def _load_object(text: str) -> dict[str, object]:
     line = text.strip()
     try:
         raw = cast("object", json.loads(line, parse_constant=_reject_constant))
@@ -186,7 +186,11 @@ def _parse_object(text: str) -> _Obj:
         _fail(f"not json ({e})", line, cause=e)
     if not isinstance(raw, dict):
         _fail("not a JSON object", line)
-    return _Obj(cast("dict[str, object]", raw), line)
+    return cast("dict[str, object]", raw)
+
+
+def _parse_object(text: str) -> _Obj:
+    return _Obj(_load_object(text), text.strip())
 
 
 def _merge(base: dict[str, JsonValue], extra: Extras, known: tuple[str, ...], line: str) -> dict[str, JsonValue]:
@@ -1305,7 +1309,7 @@ def parse_cw_copy(text: str) -> tuple[str, ...]:
     return tuple(paths)
 
 
-# --- lenient readers for cwstats ------------------------------------------------------------------------------------
+# --- lenient readers (cwstats run files, fleet NAME.err) ------------------------------------------------------------
 # cwstats reads every run it finds, including hand-made or older ones: a missing field is "", 0 or None, and a line
 # that is not JSON is skipped. Only a file that is not a JSON object at all raises ContractError.
 
@@ -1333,17 +1337,6 @@ def _opt_number(v: object) -> Number | None:
 
 def _text(v: object) -> str:
     return v if isinstance(v, str) else ""
-
-
-def _load_object(text: str) -> dict[str, object]:
-    line = text.strip()
-    try:
-        raw = cast("object", json.loads(line, parse_constant=_reject_constant))
-    except ValueError as e:
-        _fail(f"not json ({e})", line, cause=e)
-    if not isinstance(raw, dict):
-        _fail("not a JSON object", line)
-    return cast("dict[str, object]", raw)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1438,9 +1431,8 @@ def parse_stats_verdict(text: str) -> bool | None:
     return _truthy(o.get("ok"))
 
 
-# --- lenient readers of fleet NAME.err --------------------------------------------------------------------------------
-# The fleet tools grep these files; real ones hold `[cw ...]` lines the strict parser above rejects, so they read by
-# the same patterns the bash tools used and never raise.
+# fleet NAME.err: real files hold `[cw ...]` lines the strict parser above rejects, so these read by the same
+# patterns the bash tools used and never raise.
 
 _RESULT_START: Final = re.compile(rf"\[cw (?:{_ROLES}) ")
 _REQUEST_START: Final = re.compile(r"\[cw (?:ASK|PERM) ")
