@@ -13,14 +13,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from cwcrew import config, contract
+from cwcrew import accept, config, contract, selfcall
 from cwcrew import platform as plat
 from cwcrew.out import err, out
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-BIN = Path(__file__).resolve().parents[2] / "bin"
 USAGE = "usage: cwgo [-d] [-A] NAME scout|coder|reviewer [cw options...] [-- spec.md...]"
 NAME_OK = re.compile(r"[A-Za-z0-9._-]+")
 SETTINGS = ("CW_FLEET", "CW_WAIT_REPORT", "CW_APPLY_", "CW_ACCEPT_", "CW_LOG_DIR")
@@ -115,15 +114,7 @@ def review_is_clean(first: str) -> bool:
 
 
 def accept_output_ok(output: str, fail_re: str) -> bool:
-    """False when any output line matches fail_re (a runner that exits 0 on failure); empty fail_re disables it."""
-    if not fail_re:
-        return True
-    try:
-        rx = re.compile(fail_re)
-    except re.error as e:
-        err(f"cwgo: bad CW_ACCEPT_FAIL_RE: {e}")
-        return False
-    return not any(rx.search(ln) for ln in output.splitlines(keepends=True))
+    return accept.output_ok(output, fail_re, "cwgo")
 
 
 def tail_lines(text: str, n: int) -> str:
@@ -182,7 +173,8 @@ def fill_task(task: Path, files: Sequence[str]) -> None:
 
 
 def _run(argv: list[str], cwd: Path, stdin: str | None = None) -> tuple[int, str, str]:
-    proc = plat.spawn(argv, cwd=cwd, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+    proc = plat.spawn(argv, cwd=cwd, env=selfcall.env(os.environ),
+                      stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)  # fmt: skip
     so, se = proc.communicate(stdin)
     return proc.returncode, so, se
@@ -245,12 +237,12 @@ def _review(ctx: Ctx) -> str | None:
     fleet, n = ctx.fleet, ctx.name
     _ = (fleet / f"{n}.rv.pid").write_text(f"{os.getpid()}\n", encoding="utf-8")
     prompt = "Review against this task spec:\n" + _read(fleet / f"{n}.task")
-    env = {**os.environ, "CW_NAME": f"{n}.rv"}
+    env = selfcall.env({**os.environ, "CW_NAME": f"{n}.rv"})
     with (
         (fleet / f"{n}.rv.out").open("w", encoding="utf-8") as fo,
         (fleet / f"{n}.rv.log").open("w", encoding="utf-8") as fl,
     ):
-        proc = plat.spawn([str(BIN / "cw"), "reviewer", "-W", ctx.worktree], cwd=ctx.root, env=env,
+        proc = plat.spawn(selfcall.argv("cw", "reviewer", "-W", ctx.worktree), cwd=ctx.root, env=env,
                           stdin=subprocess.PIPE, stdout=fo, stderr=fl)  # fmt: skip
         _ = proc.communicate(prompt)
     rv = first_nonblank(_read(fleet / f"{n}.rv.out"))
@@ -263,7 +255,6 @@ def _review(ctx: Ctx) -> str | None:
 
 def apply_worker(ctx: Ctx, cfg: config.Config) -> int:  # noqa: C901, PLR0911, PLR0912
     fleet, n, root = ctx.fleet, ctx.name, ctx.root
-    cwwt = str(BIN / "cwwt")
     asked, meta = meta_state(fleet / f"{n}.err")
     first = first_nonblank(_read(fleet / f"{n}.out"))
     if asked:
@@ -278,7 +269,7 @@ def apply_worker(ctx: Ctx, cfg: config.Config) -> int:  # noqa: C901, PLR0911, P
     if not report_is_done(first):
         _noapp(ctx, "report is not DONE")
         return 0
-    rc, nums, errs = _run([cwwt, "diff", ctx.worktree, "--numstat"], root)
+    rc, nums, errs = _run(selfcall.argv("cwwt", "diff", ctx.worktree, "--numstat"), root)
     if errs:
         err(errs.rstrip("\n"))
     if rc != 0:
@@ -319,7 +310,8 @@ def _apply_locked(ctx: Ctx, cfg: config.Config, rvtag: str) -> int:
     fleet, n, root = ctx.fleet, ctx.name, ctx.root
     patch = fleet / f"{n}.patch"
     with patch.open("wb") as f:
-        proc = plat.spawn([str(BIN / "cwwt"), "diff", ctx.worktree, "--binary"], cwd=root, stdout=f)
+        proc = plat.spawn(selfcall.argv("cwwt", "diff", ctx.worktree, "--binary"), cwd=root,
+                          env=selfcall.env(os.environ), stdout=f)  # fmt: skip
         _ = proc.wait()
     rc, text = _git(root, "apply", "--check", str(patch))
     if rc != 0:
@@ -335,7 +327,7 @@ def _apply_locked(ctx: Ctx, cfg: config.Config, rvtag: str) -> int:
     rc, output = _run_accept(ctx.accept, root, cfg.accept_tmo)
     output = output.rstrip("\n")
     if rc == 0 and accept_output_ok(output + "\n" if output else "", cfg.accept_fail_re):
-        _ = _run([str(BIN / "cwwt"), "rm", ctx.worktree], root)
+        _ = _run(selfcall.argv("cwwt", "rm", ctx.worktree), root)
         out(f"=== APPLIED {n}:{stat}, main accept=pass, review={rvtag}\n")
         return 0
     rc, text = _git(root, "apply", "-R", str(patch))
@@ -399,8 +391,8 @@ def start(opts: Options, fleet: Path) -> tuple[str, subprocess.Popen[str]]:
         raise
     _ = (fleet / f"{n}.pid").write_text(f"{os.getpid()}\n", encoding="utf-8")
     with task.open("rb") as fi, (fleet / f"{n}.out").open("wb") as fo, (fleet / f"{n}.err").open("wb") as fe:
-        proc = plat.spawn([str(BIN / "cw"), *opts.args], env={**os.environ, "CW_NAME": n}, stdin=fi, stdout=fo,
-                          stderr=fe)  # fmt: skip
+        proc = plat.spawn(selfcall.argv("cw", *opts.args), env=selfcall.env({**os.environ, "CW_NAME": n}),
+                          stdin=fi, stdout=fo, stderr=fe)  # fmt: skip
     _ = (fleet / f"{n}.pid").write_text(f"{proc.pid}\n", encoding="utf-8")
     out(f"started {n} (pid {proc.pid}) in {fleet}\n")
     return n, proc

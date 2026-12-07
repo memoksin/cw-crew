@@ -31,6 +31,7 @@ def spawn(  # noqa: PLR0913
     stdin: Stream = None,
     stdout: Stream = None,
     stderr: Stream = None,
+    errors: str = "strict",
 ) -> subprocess.Popen[str]:
     """Start argv as the leader of its own process group (POSIX session / Windows process group)."""
     if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
@@ -43,6 +44,7 @@ def spawn(  # noqa: PLR0913
             stderr=stderr,
             text=True,
             encoding="utf-8",
+            errors=errors,
             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
         )
     return subprocess.Popen(  # noqa: S603
@@ -54,6 +56,7 @@ def spawn(  # noqa: PLR0913
         stderr=stderr,
         text=True,
         encoding="utf-8",
+        errors=errors,
         start_new_session=True,
     )
 
@@ -92,6 +95,9 @@ def kill_tree(pid: int, *, grace: float = 5.0) -> bool:
     try:
         os.killpg(pid, signal.SIGTERM)
     except ProcessLookupError:
+        return False
+    except PermissionError:  # macOS: a group holding only zombies answers EPERM
+        _reap(pid)
         return False
     deadline = time.monotonic() + grace
     while time.monotonic() < deadline:
@@ -252,3 +258,52 @@ def to_native_path(p: str) -> str:
 def has_sandbox_exec() -> bool:
     """agy runs only inside macOS sandbox-exec."""
     return sys.platform == "darwin" and shutil.which("sandbox-exec") is not None
+
+
+def keychain_secret(service: str) -> str:
+    """macOS Keychain generic password (`CW_*_KEYCHAIN`); "" elsewhere, when unset or not found."""
+    if not service or sys.platform != "darwin":
+        return ""
+    security = shutil.which("security")
+    if security is None:
+        return ""
+    done = subprocess.run(  # noqa: S603 - fixed tool, service name as one argv item
+        [security, "find-generic-password", "-s", service, "-w"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return done.stdout.rstrip("\n") if done.returncode == 0 else ""
+
+
+def signal_exit_code(returncode: int) -> int:
+    """A shell's view of a wait status: death by signal N is 128+N."""
+    return 128 - returncode if returncode < 0 else returncode
+
+
+TIMEOUT_RC = 142  # bin/cw's tlimit: a run stopped by its time limit exits like SIGALRM (128 + 14)
+NOT_FOUND_RC = 127
+
+
+def run_limited(  # noqa: PLR0913
+    argv: list[str],
+    *,
+    timeout: float,
+    cwd: Path | None = None,
+    env: dict[str, str] | None = None,
+    stdin: Stream = subprocess.DEVNULL,
+    stdout: Stream = None,
+    stderr: Stream = None,
+) -> int:
+    """Run argv in its own group; after timeout seconds stop the whole tree and return TIMEOUT_RC."""
+    try:
+        proc = spawn(argv, cwd=cwd, env=env, stdin=stdin, stdout=stdout, stderr=stderr, errors="replace")
+    except OSError:
+        return NOT_FOUND_RC
+    try:
+        rc = proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _ = kill_tree(proc.pid)
+        _ = proc.wait()
+        return TIMEOUT_RC
+    return signal_exit_code(rc)

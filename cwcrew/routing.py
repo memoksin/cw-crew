@@ -217,18 +217,24 @@ def _codex_limit_why(r: Request, c: CodexReading, limits: CodexLimits) -> str:
     )
 
 
-def _codex_why(r: Request, rd: Readings) -> str:
-    c = rd.codex
-    early = _first(
+def codex_precheck(r: Request, *, installed: bool) -> str:
+    """Why codex cannot run before any limit reading; "" means the probe is worth its cost."""
+    return _first(
         (
             (r.grants, "-a grants need a Claude tier"),
-            (not c.installed, "codex not on PATH"),
+            (not installed, "codex not on PATH"),
             (
                 bool(r.resume_id) and r.resume_kind is not SessionKind.CODEX,
                 f"session {r.resume_id} is not a Codex session",
             ),
-            (c.limits is None, "no Codex limit reading (signed in? codex login)"),
         )
+    )
+
+
+def _codex_why(r: Request, rd: Readings) -> str:
+    c = rd.codex
+    early = codex_precheck(r, installed=c.installed) or _first(
+        ((c.limits is None, "no Codex limit reading (signed in? codex login)"),)
     )
     if early or c.limits is None:
         return early
@@ -248,23 +254,27 @@ def _agy_quota_why(a: AgyReading) -> str:
     )
 
 
-def _agy_why(r: Request, rd: Readings) -> str:
-    a = rd.agy
-    early = _first(
+def agy_precheck(r: Request, *, installed: bool, sandbox_exec: bool) -> str:
+    """Why agy cannot run before any quota reading; "" means the probe is worth its cost."""
+    return _first(
         (
             (r.role is Role.REVIEWER, "agy runs scouts and coders only"),
             (r.level == _LAST_LEVEL, "agy (Gemini Hydrogen) is level 2"),
             (r.grants, "-a grants need a Claude tier"),
             (r.schema, "-S needs another provider"),
-            (not a.sandbox_exec, "agy runs only inside sandbox-exec (macOS)"),
-            (not a.installed, "agy not on PATH"),
+            (not sandbox_exec, "agy runs only inside sandbox-exec (macOS)"),
+            (not installed, "agy not on PATH"),
             (
                 bool(r.resume_id) and r.resume_kind is not SessionKind.AGY,
                 f"session {r.resume_id} is not an agy session",
             ),
         )
     )
-    return early or _agy_quota_why(a)
+
+
+def _agy_why(r: Request, rd: Readings) -> str:
+    a = rd.agy
+    return agy_precheck(r, installed=a.installed, sandbox_exec=a.sandbox_exec) or _agy_quota_why(a)
 
 
 def _api_why(rd: Readings) -> str:
@@ -298,21 +308,38 @@ def _model(p: Provider, r: Request, rd: Readings) -> str:
             return role_model(r.role, r.level, rd.claude)
 
 
-def choose(request: Request, readings: Readings) -> Decision | NoProvider:
-    """Pick the first usable provider; every provider passed over comes back with its reason."""
+def _pin_note(request: Request) -> str:
+    """Why a Codex/agy session cannot run where -P forces it; "" when it can."""
+    if request.resume_kind not in (SessionKind.CODEX, SessionKind.AGY):
+        return ""
+    pinned = Provider.CODEX if request.resume_kind is SessionKind.CODEX else Provider.AGY
+    if request.forced in (None, pinned):
+        return ""
+    what = "a Codex" if pinned is Provider.CODEX else "an agy"
+    return f"{what} session cannot resume on {request.forced}: rerun it fresh"
+
+
+def candidates(request: Request) -> tuple[Provider, ...]:
+    """The providers choose() will try, in order: priority (or -P, or the resumed session's own), after CW_SKIP."""
+    if _pin_note(request):
+        return ()
     choices = (request.forced,) if request.forced else request.priority
-    if request.resume_kind is SessionKind.CODEX or request.resume_kind is SessionKind.AGY:
-        pinned = Provider.CODEX if request.resume_kind is SessionKind.CODEX else Provider.AGY
-        if request.forced not in (None, pinned):
-            what = "a Codex" if pinned is Provider.CODEX else "an agy"
-            return NoProvider((), f"{what} session cannot resume on {request.forced}: rerun it fresh")
-        choices = (pinned,)
+    if request.resume_kind is SessionKind.CODEX:
+        choices = (Provider.CODEX,)
+    elif request.resume_kind is SessionKind.AGY:
+        choices = (Provider.AGY,)
     last = request.skip[-1] if request.skip else None
     start = choices.index(last) + 1 if last in choices else 0
+    return tuple(p for p in choices[start:] if p not in request.skip)
+
+
+def choose(request: Request, readings: Readings) -> Decision | NoProvider:
+    """Pick the first usable provider; every provider passed over comes back with its reason."""
+    note = _pin_note(request)
+    if note:
+        return NoProvider((), note)
     skipped: list[Skip] = []
-    for p in choices[start:]:
-        if p in request.skip:
-            continue
+    for p in candidates(request):
         why = _why(p, request, readings)
         if not why:
             return Decision(p, _model(p, request, readings), tuple(skipped), request, readings)
@@ -320,7 +347,8 @@ def choose(request: Request, readings: Readings) -> Decision | NoProvider:
     return NoProvider(tuple(skipped))
 
 
-def _hop_request(decision: Decision, session_id: str) -> Request:
+def hop_request(decision: Decision, session_id: str) -> Request:
+    """The request a provider hop re-routes with: this provider skipped, a Claude session resumed."""
     p, r = decision.provider, decision.request
     skip = (*r.skip, p)
     if p in (Provider.CODEX, Provider.AGY):
@@ -355,6 +383,6 @@ def next_after(
     """Hop after a failed run: codex/agy restart fresh (and only on an unchanged coder tree); claude/api resume."""
     if not _hops(decision, failure, tree_changed=tree_changed):
         return Stop(failure, _stop_message(decision, failure, tree_changed=tree_changed))
-    nxt = _hop_request(decision, session_id)
+    nxt = hop_request(decision, session_id)
     out = choose(nxt, decision.readings)
     return Stop(failure, out.message) if isinstance(out, NoProvider) else out

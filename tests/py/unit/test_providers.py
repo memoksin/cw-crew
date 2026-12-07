@@ -1,0 +1,170 @@
+"""Provider command lines, deny rules and sandbox profiles (bin/cw's jq/perl pieces as pure functions)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import cast
+
+import pytest
+
+from cwcrew import config, contract
+from cwcrew.providers import CODER_ASK, HARD, agy, api, claude, codex, deny_globs, deny_paths, sandbox_write
+
+WINDOW, NOW = 950_000, 1000.0
+TMP = "/tmp"  # noqa: S108 - a sandbox grant string, never opened
+
+
+@pytest.mark.parametrize(
+    ("granted", "dropped", "kept"),
+    [
+        (("Bash(kill 123)",), "Bash(kill *)", "Bash(sh)"),
+        (("Bash(kill-port.sh 3000)", "Bash(shasum x)"), None, "Bash(kill *)"),
+        (("Bash(sh)",), "Bash(sh)", "Bash(kill *)"),
+        (("Edit(~/.claude/x)",), None, "Edit(~/.claude/**)"),
+        (("Bash(git checkout main)",), "Bash(git checkout *)", "Bash(git restore *)"),
+        (("WebFetch",), None, "Bash(sh)"),
+    ],
+)
+def test_filter_ask(granted: tuple[str, ...], dropped: str | None, kept: str) -> None:
+    out = claude.filter_ask(CODER_ASK, granted)
+    assert kept in out
+    if dropped is not None:
+        assert dropped not in out
+
+
+def test_deny_rules_home_tilde_absolute_double_slash_and_coder_tools() -> None:
+    rules = claude.deny_rules(["/h/.ssh/", "/x/y", ""], ["**/.env"], "/h", coder=True)
+    for want in ("Read(~/.ssh)", "Write(~/.ssh/**)", "Read(//x/y/**)", "Edit(**/.env)"):
+        assert want in rules
+    assert rules == sorted(set(rules))
+    assert all(r.startswith("Read(") for r in claude.deny_rules(["/x"], [], "/h", coder=False))
+
+
+def test_secret_files_prunes_node_modules_and_git_and_stops_at_depth_6(tmp_path: Path) -> None:
+    for rel in ("a.pem", "d/a.pem", "node_modules/a.pem", ".git/a.pem", "1/2/3/4/5/a.pem", "1/2/3/4/5/6/a.pem"):
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        _ = p.write_text("", encoding="utf-8")
+    found = sorted(Path(f).relative_to(tmp_path).as_posix() for f in claude.secret_files(tmp_path, ["**/*.pem"]))
+    assert found == ["1/2/3/4/5/a.pem", "a.pem", "d/a.pem"]
+    assert claude.secret_files(tmp_path, ["src/*.pem"]) == []
+
+
+def test_sandbox_settings_shape() -> None:
+    box = claude.sandbox_settings(["/a/", "/a"], ["/w/x.pem"], [TMP, f"{TMP}/"], ["Bash(curl x)", "Read(y)"], ["z", ""])
+    assert box["filesystem"] == {"denyRead": ["/a", "/w/x.pem"], "allowWrite": [TMP]}
+    assert box["excludedCommands"] == ["curl x", "z"]
+    assert (box["enabled"], box["allowUnsandboxedCommands"]) == (True, False)
+    doc = json.loads(claude.settings(["Bash(sh)"], ["Read(x)"], box))
+    assert list(doc) == ["language", "permissions", "sandbox"]
+    assert "\n" not in claude.settings(CODER_ASK, [], box)
+
+
+def test_default_lists_from_config() -> None:
+    cfg = config.load({"CW_DENY": "/s", "CW_DENY_GLOBS": "**/x", "CW_SANDBOX_WRITE": "/w"}, None, None)
+    assert deny_paths(cfg, Path("/h"))[0] == "/h/.ssh"
+    assert deny_paths(cfg, Path("/h"))[-1] == "/s"
+    assert deny_globs(cfg)[-1] == "**/x"
+    assert sandbox_write(cfg, Path("/h"), "") == (
+        TMP,
+        "/private/tmp",
+        TMP,
+        "/h/Library/Caches",
+        "/h/.cache",
+        "/h/Library/Developer",
+        "/h/Library/Application Support/Godot",
+        "/w",
+    )
+
+
+def test_codex_filesystem_config_dedupes() -> None:
+    text = codex.filesystem_config(["/a", "/b", "/a", ""], ["**/.env", "**/.env"])
+    assert text == 'permissions.cw.filesystem={"/a"="deny","/b"="deny",":workspace_roots"={"**/.env"="deny"}}'
+
+
+def test_codex_window_and_argv() -> None:
+    models = contract.parse_codex_models(
+        '[{"slug":"s","context_window":1000001,"effective_context_window_percent":95},{"slug":"t"}]'
+    )
+    assert codex.window(models, "s") == WINDOW
+    assert codex.window(models, "t") == 0
+    assert codex.window(None, "s") == 0
+    argv = codex.argv(
+        slug="s", effort="low", sp_file=Path("/l.sp"), web=False, coder=True, fs_config="fs", schema="o.json",
+        resume="cx-1",
+    )  # fmt: skip
+    assert argv[:4] == ["codex", "exec", "resume", "cx-1"]
+    assert argv[-1] == "-"
+    for want in ('model_reasoning_effort="low"', 'web_search="disabled"', 'permissions.cw.extends=":workspace"'):
+        assert want in argv
+    assert argv[argv.index("--output-schema") + 1] == "o.json"
+
+
+def test_codex_to_routing_week_defaults_to_five() -> None:
+    r = codex.to_routing(contract.CodexLimits(five=20, week=None, plan="plus"))
+    assert (r.five, r.week, r.plan) == (20, 20, "plus")
+
+
+CKSUMS = {b"abc": 1219131554, b"": 4294967295, b"hello world\n": 3733384285}  # printf ... | cksum
+
+
+def test_cksum_matches_posix() -> None:
+    for data, want in CKSUMS.items():
+        assert agy.cksum(data) == want
+
+
+def test_agy_sandbox_profile(tmp_path: Path) -> None:
+    wd = str(tmp_path.resolve())
+    prof = agy.sandbox_profile([wd, "", f"{wd}/"], ["/no/such/x/"], ["**/.env", "**/*.pem", "src/*.key"], wd)
+    lines = prof.splitlines()
+    assert lines[:2] == ["(version 1)", "(allow default)"]
+    assert lines[2] == f'(deny file-write* (require-all (require-not (subpath "{wd}"))))'
+    assert lines[3] == f'(deny file-write* (subpath "{wd}/.git"))'
+    assert '(subpath "/no/such/x")' in lines[4]
+    assert "\\\\.env$" in lines[4]
+    assert "[^/]*\\\\.pem$" in lines[4]
+    assert ".key" not in lines[4]
+
+
+def test_agy_deny_settings() -> None:
+    scout = cast("dict[str, dict[str, list[str]]]", json.loads(agy.deny_settings(coder=False)))
+    assert scout["permissions"]["deny"] == sorted(
+        ["command(bash -c)", "command(sh -c)", "command(zsh -c)", "command(eval)"]
+    )
+    coder = json.loads(agy.deny_settings(coder=True))["permissions"]["deny"]
+    for want in ("command(git push)", "command(Remove-Item)", "command(kill)", "command(rm -rf)"):
+        assert want in coder
+    assert "command(sh)" not in coder
+    assert len(HARD) > 0
+
+
+def test_agy_agent_and_put(tmp_path: Path) -> None:
+    name, text = agy.agent("coder", web=True, system_prompt="sp\n")
+    assert name == f"cw-coder-web-{agy.cksum(b'sp' + bytes([10]))}"
+    assert "tools: [read_file, write_file, edit_file, run_command, search_web]" in text.splitlines()
+    assert text.endswith("# Instructions\nsp")
+    agy.put_agent(tmp_path, name, text)
+    path = tmp_path / f"{name}.md"
+    first = path.stat().st_mtime_ns
+    agy.put_agent(tmp_path, name, text)
+    assert path.stat().st_mtime_ns == first
+    assert path.read_text(encoding="utf-8") == text + "\n"
+
+
+def test_agy_env_unsets_git_identity() -> None:
+    env = agy.env({"GIT_AUTHOR_NAME": "a", "EMAIL": "e", "KEEP": "1"}, ah=Path("/ah"), bash="/bin/bash")
+    assert "GIT_AUTHOR_NAME" not in env
+    assert "EMAIL" not in env
+    assert (env["KEEP"], env["HOME"], env["GIT_CONFIG_COUNT"]) == ("1", "/ah", "3")
+
+
+def test_api_reading_spent_window(tmp_path: Path) -> None:
+    (tmp_path / "dirs").mkdir()
+    cfg = config.load({"CW_API_RETRY": "3600"}, None, None)
+    assert api.reading(cfg, tmp_path, "k", NOW).spent_until is None
+    api.mark_spent(tmp_path)
+    r = api.reading(cfg, tmp_path, "", NOW)
+    assert not r.key_present
+    assert r.spent_until is not None
+    assert r.spent_until > NOW

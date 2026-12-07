@@ -24,6 +24,9 @@ def test_is_pid_rejects_the_rest(text: str) -> None:
         ("/x/cw other", False),
         ("/x/cwkill 5", False),
         ("cw coder", False),
+        ("/usr/bin/python3 -m cwcrew cw coder -t 60", True),
+        ("python -m cwcrew cwkill 5", False),
+        ("python -m cwcrew cwgo w coder", False),
         (None, False),
     ],
 )

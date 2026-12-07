@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from cwcrew import config
-from cwcrew.fleet import codex_limits, go, kill, ls, mark, stats, wait, wt
+from cwcrew.fleet import codex_limits, cw, go, kill, ls, mark, stats, wait, wt
 from cwcrew.fleet import open as open_
 from cwcrew.out import err
 
@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 
 # Ported commands register here in Phase 3: name -> entry taking argv (without the command name).
 COMMANDS: dict[str, Callable[[Sequence[str]], int]] = {
+    "cw": cw.main,
     "cwkill": kill.main,
     "cwmark": mark.main,
     "cwstats": stats.main,

@@ -1,0 +1,233 @@
+"""cw's pure pieces: option parsing, title, prompt contract, Jev answers, acceptance and rerun rules."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from cwcrew import accept, config, contract, platform, prompts, rerun, routing, runner, selfcall
+from cwcrew.failure import Failure
+from cwcrew.fleet import cw
+
+EXIT_5, TERM_RC = 5, 143
+
+
+def test_getopts_clusters_attached_values_and_stops() -> None:
+    assert cw.getopts(["-wX", "-t60", "-f", "a", "--", "-w"]) == [("w", ""), ("X", ""), ("t", "60"), ("f", "a")]
+    assert cw.getopts(["-w", "extra", "-X"]) == [("w", "")]
+
+
+@pytest.mark.parametrize(
+    ("args", "first"), [(["-z"], "cw: illegal option -- z"), (["-t"], "cw: option requires an argument -- t")]
+)
+def test_getopts_errors_end_in_usage(args: list[str], first: str) -> None:
+    with pytest.raises(cw.Stop) as e:
+        _ = cw.getopts(args)
+    assert (e.value.rc, e.value.lines) == (2, (first, cw.USAGE))
+
+
+def test_parse_args_last_wins_and_lists_repeat() -> None:
+    o = cw.parse_args(["coder", "-r", "a", "-r", "b", "-D", "/x", "-D", "/y", "-a", "Bash(ls)", "-C", "d", "-X"])
+    assert (o.resume, o.adddirs, o.granted, o.dir, o.dir_set, o.escalate) == (
+        "b",
+        ("/x", "/y"),
+        ("Bash(ls)",),
+        "d",
+        True,
+        True,
+    )
+    with pytest.raises(cw.Stop):
+        _ = cw.parse_args(["boss"])
+
+
+@pytest.mark.parametrize(
+    ("args", "env", "msg"),
+    [
+        (["coder", "-t", "10m"], {}, "cw: -t takes seconds, got '10m'"),
+        (["coder", "-t", "0"], {}, "cw: -t takes seconds, got '0'"),
+        (
+            ["coder", "-M", "flash"],
+            {},
+            "cw: -M takes haiku|sonnet|opus (Claude) or luna|sol|astra (Codex), got 'flash'",
+        ),
+        (["coder", "-e", "turbo"], {}, "cw: -e takes auto|low|medium|high, got 'turbo'"),
+        (["coder"], {"CW_PRIORITY": "codex:nope"}, "cw: unknown provider: nope"),
+        (["coder", "-P", "nope"], {}, "cw: unknown provider: nope"),
+        (["coder"], {"CW_PRIORITY": "codex:"}, "cw: empty provider name"),
+        (["scout", "-p", "f"], {}, "cw: -p is for reviewer"),
+        (["reviewer", "-w"], {}, "cw: reviewer has no web"),
+    ],
+)
+def test_validate_errors(args: list[str], env: dict[str, str], msg: str) -> None:
+    with pytest.raises(cw.Stop) as e:
+        _ = cw.validate(cw.parse_args(args), env)
+    assert e.value.lines == (msg,)
+
+
+def test_validate_priority() -> None:
+    assert cw.validate(cw.parse_args(["coder"]), {}) is None
+    assert cw.validate(cw.parse_args(["coder", "-P", "claude"]), {}) == (routing.Provider.CLAUDE,)
+    got = cw.validate(cw.parse_args(["coder"]), {"CW_PRIORITY": "api:claude"})
+    assert got == (routing.Provider.API, routing.Provider.CLAUDE)
+
+
+@pytest.mark.parametrize(
+    ("task", "title"),
+    [
+        ("\n\n# Goal: fix it\nmore", "fix it"),
+        ("Task:\nreal line", "real line"),
+        ("TASK fix", "fix"),
+        ("x" * 200, "x" * 160),
+        ("   \n", ""),
+    ],
+)
+def test_task_title(task: str, title: str) -> None:
+    assert cw.task_title(task) == title
+
+
+def test_cut_diff_and_resolve() -> None:
+    assert cw.cut_diff("abcdef", 3) == "abc\n[diff cut at 3 chars: Read the remaining files yourself]"
+    assert cw.cut_diff("ab", 3) == "ab"
+    assert cw.resolve("/w", "/abs") == Path("/abs")
+    assert cw.resolve("/w", "C:\\x") == Path("C:\\x")
+    assert cw.resolve("/w", "rel") == Path("/w/rel")
+
+
+@pytest.mark.parametrize(
+    ("model", "level", "want"),
+    [
+        ("codex/gpt-6-luna", "1", 1),
+        ("codex/x", "sol", 2),
+        ("codex/x", "astra", 3),
+        ("agy/gemini", "1", 2),
+        ("opus", "", 3),
+        ("claude-sonnet-5", "", 2),
+        ("haiku", "3", 1),
+    ],
+)
+def test_contract_level(model: str, level: str, want: int) -> None:
+    assert cw.contract_level(model, level) == want
+
+
+def test_finish_prompt_fills_report_and_tail() -> None:
+    sp = cw.finish_prompt(prompts.CODER, 1)
+    assert "@@" not in sp
+    assert prompts.PROTO in sp
+    assert sp.endswith(prompts.TAIL_1)
+    assert "VERIFIED" not in cw.finish_prompt(prompts.SCOUT, 3)
+    assert cw.finish_prompt(prompts.CODER, 3).endswith("values, ")
+
+
+def test_jev_answer() -> None:
+    def ans(choice: str, high: float) -> str:
+        return json.dumps(
+            {"answers": {"effort": {"choice": choice, "probabilities": {"low": 0, "medium": 1 - high, "high": high}}}}
+        )
+
+    sure = cw.jev_answer(ans("high", 0.9), 70)
+    assert sure == cw.Effort("high", contract.EffortSrc.JEV, "l0 m9 h90", "high")
+    unsure = cw.jev_answer(ans("high", 0.6), 70)
+    assert unsure is not None
+    assert (unsure.value, unsure.jev) == ("medium", "high")
+    assert cw.jev_answer('{"answers":{"effort":{"choice":"max"}}}', 70) is None
+    assert cw.jev_answer("not json", 70) is None
+    low = cw.jev_answer('{"answers":{"effort":{"choice":"low"}}}', 70)
+    assert low == cw.Effort("low", contract.EffortSrc.JEV, "", "low")
+
+
+def test_jev_request_body() -> None:
+    cfg = config.load({}, None, None)
+    body = json.loads(cw.jev_request(cfg, "scout", "haiku", "s" * 30000, ["a.md", "b.md"]))
+    assert body["state"]["worker_model"] == "haiku (read-only research)"
+    assert body["state"]["files_given"] == "a.md b.md"
+    assert len(body["state"]["task_spec"]) == cw.JEV_SPEC_MAX
+    assert list(body["questions"]["effort"]["criteria"]) == ["low", "medium", "high"]
+
+
+def test_accept_rules(tmp_path: Path) -> None:
+    rule = config.load({}, None, None).accept_fail_re
+    assert not accept.output_ok("ok\n  FAIL test\n", rule)
+    assert accept.output_ok("FAIL: 0\n", rule)
+    assert accept.output_ok("FAIL x\n", "")
+    assert not accept.output_ok("x\n", "(")
+    assert (accept.next_effort("low"), accept.next_effort("medium"), accept.next_effort("high")) == (
+        "medium",
+        "high",
+        "",
+    )
+    ev = [contract.Event(kind=k, t=0) for k in ("ok", "error", "ok")]
+    assert accept.made_progress(ev)
+    assert not accept.made_progress([*ev, contract.Event(kind="error", t=0)])
+    f = tmp_path / "a"
+    _ = f.write_text("".join(f"{i}\n" for i in range(30)), encoding="utf-8")
+    assert accept.tail(f, 2) == "28\n29"
+    assert accept.tail(tmp_path / "none") == ""
+    assert accept.Verdict(1, "output").meta == " accept=FAIL(output)"
+    assert accept.Verdict(0, "rc=0").meta == " accept=pass"
+
+
+def test_accept_run_checks_output_and_exit(tmp_path: Path) -> None:
+    out = tmp_path / "acc"
+    rule = r"^\s*FAIL\b"
+    assert accept.run("echo fine", tmp_path, out, timeout=30, fail_re=rule) == accept.Verdict(0, "rc=0")
+    assert accept.run("echo FAIL x", tmp_path, out, timeout=30, fail_re=rule) == accept.Verdict(1, "output")
+    assert accept.run("exit 7", tmp_path, out, timeout=30, fail_re=rule) == accept.Verdict(7, "rc=7")
+
+
+def test_rerun_helpers() -> None:
+    assert rerun.skip_list("", "api") == "api"
+    assert rerun.skip_list("codex", "api") == "codex:api"
+    assert rerun.parse_skip("codex::bogus:api") == (routing.Provider.CODEX, routing.Provider.API)
+    run = contract.RunResult(subtype="context_limit")
+    assert rerun.dry_subtype(routing.Provider.CODEX, Failure.LIMIT, run) == "context_limit"
+    assert rerun.dry_subtype(routing.Provider.CODEX, Failure.UNKNOWN, contract.RunResult(subtype="failed")) == ""
+    assert rerun.dry_subtype(routing.Provider.API, Failure.LIMIT, None) == "usage_limit"
+    assert rerun.dry_subtype(routing.Provider.AGY, Failure.MODEL, None) == "model_unavailable"
+    assert rerun.dry_subtype(routing.Provider.CLAUDE, Failure.AUTH, None) == ""
+
+
+def test_runner_env_and_result_line() -> None:
+    env = runner.scrubbed_env(
+        {"CLAUDECODE": "1", "CW_API_KEY": "k", "PATH": os.pathsep.join(["/a", "/x/cmux-cli-shims", "/b"])},
+        ("CW_API_KEY",),
+    )
+    assert env == {"PATH": os.pathsep.join(["/a", "/b"])}
+    assert runner._result_line('{"type": "result", "x": 1}') == '{"type":"result","x":1}'  # pyright: ignore[reportPrivateUsage]  # noqa: SLF001
+    assert runner._result_line('{"type":"assistant"}') is None  # pyright: ignore[reportPrivateUsage]  # noqa: SLF001
+    assert runner._redact("a SECRET b", "SECRET") == "a [api-key] b"  # pyright: ignore[reportPrivateUsage]  # noqa: SLF001
+
+
+def test_tree_snapshot_and_diff_event(tmp_path: Path) -> None:
+    assert runner.tree_snapshot(tmp_path) == ""
+    git = ["git", "-C", str(tmp_path)]
+    _ = subprocess.run([*git, "init", "-q"], check=True)  # noqa: S603
+    _ = (tmp_path / "a").write_text("1\n", encoding="utf-8")
+    t0 = runner.tree_snapshot(tmp_path)
+    assert t0
+    assert runner.diff_event(tmp_path, t0, t0) is None
+    _ = (tmp_path / "a").write_text("1\n2\n", encoding="utf-8")
+    _ = (tmp_path / "b").write_text("x\n", encoding="utf-8")
+    ev = runner.diff_event(tmp_path, t0, runner.tree_snapshot(tmp_path))
+    assert ev is not None
+    assert (ev.add, ev.del_, ev.files) == (2, 0, 2)
+
+
+def test_selfcall_env_puts_the_package_first_once() -> None:
+    env = selfcall.env({"PYTHONPATH": "/x"})
+    assert env["PYTHONPATH"].split(os.pathsep) == [str(selfcall.ROOT), "/x"]
+    assert selfcall.env(env)["PYTHONPATH"] == env["PYTHONPATH"]
+    assert selfcall.argv("cwwt", "path", "n")[1:] == ["-m", "cwcrew", "cwwt", "path", "n"]
+
+
+def test_run_limited_times_out_with_142(tmp_path: Path) -> None:
+    code = "import time; time.sleep(30)"
+    assert platform.run_limited([sys.executable, "-c", code], timeout=0.3, cwd=tmp_path) == platform.TIMEOUT_RC
+    assert platform.run_limited([sys.executable, "-c", "raise SystemExit(5)"], timeout=30) == EXIT_5
+    assert platform.run_limited([str(tmp_path / "missing")], timeout=30) == platform.NOT_FOUND_RC
+    assert platform.signal_exit_code(-15) == TERM_RC
+    assert platform.keychain_secret("") == ""

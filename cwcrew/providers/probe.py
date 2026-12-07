@@ -1,0 +1,96 @@
+"""Availability readings for routing, taken lazily: a provider is probed only when routing reaches it (bin/cw order)."""
+
+from __future__ import annotations
+
+import time
+from dataclasses import replace
+from typing import TYPE_CHECKING
+
+from cwcrew import contract, routing
+from cwcrew.providers import agy, api, codex
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from cwcrew.config import Config
+
+
+class Prober:
+    """Holds what the probes found (limits, catalog, key, agy home) for the run that follows the choice."""
+
+    def __init__(self, cfg: Config, logdir: Path, home: Path, *, codex_max: float) -> None:
+        super().__init__()
+        self.cfg = cfg
+        self.logdir = logdir
+        self.home = home
+        self.codex_max = codex_max
+        self.codex_limits: contract.CodexLimits | None = None
+        self.codex_models: contract.CodexModels | None = None
+        self.catalog_read = False
+        self.api_key = ""
+        self.agy_home: Path | None = None
+        self.agy_quota: tuple[int | None, int | None] = (None, None)
+        self._probed: set[routing.Provider] = set()
+        self._readings = routing.Readings(
+            claude=routing.ClaudeModels(scout=cfg.scout_model, coder=cfg.coder_model, reviewer=cfg.reviewer_model),
+            now=time.time(),
+        )
+
+    @property
+    def readings(self) -> routing.Readings:
+        return self._readings
+
+    def probe(self, p: routing.Provider, request: routing.Request) -> None:
+        if p in self._probed:
+            return
+        self._probed.add(p)
+        match p:
+            case routing.Provider.CODEX:
+                self._readings = replace(self._readings, codex=self._codex(request))
+            case routing.Provider.AGY:
+                self._readings = replace(self._readings, agy=self._agy(request))
+            case routing.Provider.API:
+                self.api_key = api.key(self.cfg)
+                reading = api.reading(self.cfg, self.logdir, self.api_key, self._readings.now)
+                self._readings = replace(self._readings, api=reading)
+            case routing.Provider.CLAUDE:
+                pass
+
+    def _codex(self, request: routing.Request) -> routing.CodexReading:
+        installed = codex.installed()
+        if routing.codex_precheck(request, installed=installed):
+            return routing.CodexReading(installed=installed, max_used=self.codex_max)
+        lim = codex.limits(self.cfg, self.logdir)
+        self.codex_limits = lim
+        if lim is not None and not request.resume_id:
+            used = max(lim.five, lim.five if lim.week is None else lim.week)
+            if int(used) < self.codex_max:
+                self.codex_models = self.catalog(lim.plan)
+        return codex.reading(
+            self.cfg, is_installed=installed, lim=lim, models=self.codex_models, max_used=self.codex_max
+        )
+
+    def catalog(self, plan: str) -> contract.CodexModels | None:
+        self.catalog_read = True
+        return codex.catalog(self.cfg, self.logdir, plan)
+
+    def _agy(self, request: routing.Request) -> routing.AgyReading:
+        installed = agy.installed()
+        reading = agy.reading(self.cfg, is_installed=installed, five=None, week=None)
+        if routing.agy_precheck(request, installed=installed, sandbox_exec=reading.sandbox_exec):
+            return reading
+        ah = agy.home_dir(self.cfg, self.home)
+        agy.make_home(ah, self.home)
+        self.agy_home = ah
+        five, week = agy.quota(self.cfg, self.logdir, ah)
+        self.agy_quota = (five, week)
+        return replace(reading, five_left=five, week_left=week)
+
+    def route(self, request: routing.Request) -> routing.Decision | routing.NoProvider:
+        """routing.choose, probing each candidate only once routing gets to it."""
+        for p in routing.candidates(request):
+            self.probe(p, request)
+            found = routing.choose(request, self._readings)
+            if isinstance(found, routing.Decision) and found.provider is p:
+                return found
+        return routing.choose(request, self._readings)

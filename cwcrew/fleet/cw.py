@@ -1,0 +1,1248 @@
+"""cw: run one headless worker. Task on stdin, report on stdout, one meta line on stderr (port of bin/cw).
+
+    cw scout|coder|reviewer [-M tier] [-P provider] [-C dir] [-W name [-K path]...] [-r sid] [-t sec]
+       [-e auto|low|medium|high] [-w] [-f file]... [-a rule]... [-D dir]... [-B ref] [-p findings]...
+       [-S schema.json] [-T cmd] [-X] < task
+
+The options, the routing (CW_PRIORITY or the legacy CW_CODEX tiers), the files written and every stderr line
+follow bin/cw; see its header for what each option does.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import TYPE_CHECKING, Final, cast
+
+from cwcrew import accept, classify, config, contract, platform, prompts, rerun, routing, runner, selfcall
+from cwcrew.failure import Failure
+from cwcrew.out import err, out
+from cwcrew.providers import CODER_ASK, HARD, RO_ALLOW, agy, claude, codex, deny_globs, deny_paths, sandbox_write
+from cwcrew.providers.probe import Prober
+from cwcrew.streams.agy import AgyStream
+from cwcrew.streams.claude import ClaudeStream
+from cwcrew.streams.codex import CodexStream
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from cwcrew.contract import JsonValue
+
+USAGE: Final = (
+    "usage: cw scout|coder|reviewer [-M tier] [-P provider] [-C dir] [-W name [-K path]...] [-r sid] [-t sec] "
+    "[-e auto|low|medium|high] [-w] [-f file]... [-a rule]... [-D dir]... [-B ref] [-p findings]... "
+    "[-S schema.json] [-T cmd] [-X] < task"
+)
+OPTSTRING: Final = "C:r:t:wf:p:e:a:W:K:T:D:B:M:S:P:X"
+ROLES: Final = ("scout", "coder", "reviewer")
+TIERS: Final = ("", "1", "2", "3", "haiku", "sonnet", "opus", "luna", "sol", "astra")
+EFFORTS: Final = ("auto", "low", "medium", "high", "xhigh", "max")
+LEVEL: Final = {"1": 1, "haiku": 1, "luna": 1, "2": 2, "sonnet": 2, "sol": 2, "3": 3, "opus": 3, "astra": 3}
+CODEX_TIERS: Final = {"luna": 1, "sol": 2, "astra": 3}
+RULE_FILES: Final = ("AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md")
+TITLE_RE: Final = re.compile(r"^\s*(#+\s*)?(goal|task)\s*:?\s*", re.IGNORECASE)
+TITLE_MAX: Final = 160
+JEV_SPEC_MAX: Final = 20000
+JEV_SECONDS: Final = 4
+DAY: Final = 86400
+OK, FAIL, USAGE_RC, QUESTION, PERMISSION = 0, 1, 2, 3, 4
+
+
+class Stop(Exception):  # noqa: N818 - control flow: exit with this code after printing lines
+    def __init__(self, rc: int, *lines: str) -> None:
+        super().__init__(rc)
+        self.rc: int = rc
+        self.lines: tuple[str, ...] = lines
+
+
+def usage(*before: str) -> Stop:
+    return Stop(USAGE_RC, *before, USAGE)
+
+
+# --- options ------------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Opts:
+    role: str
+    base: str = ""
+    dir: str = ""
+    dir_set: bool = False
+    accept: str = ""
+    wtname: str = ""
+    keep: tuple[str, ...] = ()
+    resume: str = ""
+    tmo: str = ""
+    web: bool = False
+    files: tuple[str, ...] = ()
+    prior: tuple[str, ...] = ()
+    effort: str = "auto"
+    granted: tuple[str, ...] = ()
+    adddirs: tuple[str, ...] = ()
+    tier: str = ""
+    schema: str = ""
+    forced: str = ""
+    escalate: bool = False
+
+
+def getopts(args: Sequence[str], spec: str = OPTSTRING) -> list[tuple[str, str]]:
+    """bash getopts: clustered flags, `-tVAL` or `-t VAL`, stops at the first non-option or `--`."""
+    takes = {c: spec[i + 1 : i + 2] == ":" for i, c in enumerate(spec) if c != ":"}
+    found: list[tuple[str, str]] = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            break
+        if not a.startswith("-") or a == "-":
+            break
+        j = 1
+        while j < len(a):
+            c = a[j]
+            if c not in takes:
+                msg = f"cw: illegal option -- {c}"
+                raise usage(msg)
+            if not takes[c]:
+                found.append((c, ""))
+                j += 1
+                continue
+            if j + 1 < len(a):
+                found.append((c, a[j + 1 :]))
+            elif i + 1 < len(args):
+                i += 1
+                found.append((c, args[i]))
+            else:
+                msg = f"cw: option requires an argument -- {c}"
+                raise usage(msg)
+            break
+        i += 1
+    return found
+
+
+def parse_args(argv: Sequence[str]) -> Opts:
+    role = argv[0] if argv else ""
+    if role not in ROLES:
+        raise usage()
+    o = Opts(role=role, dir=os.getcwd())  # noqa: PTH109 - bash $PWD
+    lists: dict[str, list[str]] = {"K": [], "f": [], "p": [], "a": [], "D": []}
+    scalar = {"B": "base", "T": "accept", "W": "wtname", "r": "resume", "t": "tmo", "e": "effort", "M": "tier"}
+    scalar |= {"S": "schema", "P": "forced"}
+    for c, v in getopts(argv[1:]):
+        if c in lists:
+            lists[c].append(v)
+        elif c in scalar:
+            o = replace(o, **{scalar[c]: v})
+        elif c == "C":
+            o = replace(o, dir=v, dir_set=True)
+        elif c == "w":
+            o = replace(o, web=True)
+        else:
+            o = replace(o, escalate=True)
+    return replace(
+        o,
+        keep=tuple(lists["K"]),
+        files=tuple(lists["f"]),
+        prior=tuple(lists["p"]),
+        granted=tuple(lists["a"]),
+        adddirs=tuple(lists["D"]),
+    )
+
+
+def validate(o: Opts, env: dict[str, str]) -> tuple[routing.Provider, ...] | None:
+    """Option errors exit 2 in bin/cw's order; the priority list (None: the legacy CW_CODEX tiers)."""
+    if o.tmo and (not (o.tmo.isascii() and o.tmo.isdigit()) or o.tmo == "0"):
+        raise Stop(USAGE_RC, f"cw: -t takes seconds, got '{o.tmo}'")
+    if o.tier not in TIERS:
+        raise Stop(USAGE_RC, f"cw: -M takes haiku|sonnet|opus (Claude) or luna|sol|astra (Codex), got '{o.tier}'")
+    if o.effort not in EFFORTS:
+        raise Stop(USAGE_RC, f"cw: -e takes auto|low|medium|high, got '{o.effort}'")
+    if o.escalate and (o.role != "coder" or not o.accept):
+        err("cw: -X is ignored without -T on a coder")
+    priority = None
+    raw = env.get("CW_PRIORITY", "")
+    if raw or o.forced:
+        try:
+            priority = routing.parse_priority(raw or o.forced)
+            if o.forced:
+                _ = routing.parse_priority(o.forced)
+        except routing.RoutingError as e:
+            raise Stop(USAGE_RC, f"cw: {e}") from e
+    if o.role != "reviewer" and o.prior:
+        raise Stop(USAGE_RC, "cw: -p is for reviewer")
+    if o.role == "reviewer" and o.web:
+        raise Stop(USAGE_RC, "cw: reviewer has no web")
+    return priority
+
+
+def compact_schema(o: Opts) -> str:
+    if not o.schema:
+        return ""
+    if o.role == "reviewer":
+        raise Stop(USAGE_RC, "cw: -S is for scout and coder")
+    path = Path(o.schema)
+    if not path.is_file():
+        raise Stop(USAGE_RC, f"cw: no such schema file: {o.schema}")
+    try:
+        doc = cast("object", json.loads(path.read_text(encoding="utf-8")))
+    except (ValueError, OSError) as e:
+        raise Stop(USAGE_RC, f"cw: schema is not valid JSON: {o.schema}") from e
+    return json.dumps(doc, separators=(",", ":"), ensure_ascii=False)
+
+
+# --- task ---------------------------------------------------------------------------------------------------------
+
+
+def cmdsub(text: str) -> str:
+    """`$(...)`: the output without its trailing newlines."""
+    return text.rstrip("\n")
+
+
+def read_text(path: Path) -> str:
+    return path.read_bytes().decode("utf-8", errors="replace")
+
+
+def resolve(workdir: str, f: str) -> Path:
+    """A path as given when absolute (POSIX or drive letter), else under the work dir."""
+    if f.startswith("/") or re.match(r"[A-Za-z]:[/\\]", f):
+        return Path(f)
+    return Path(workdir) / f
+
+
+def inline(task: str, workdir: str, files: Sequence[str], tag: str) -> str:
+    """Inline files so the worker spends no tool turns (each turn resends the whole context) reading them."""
+    for f in files:
+        p = resolve(workdir, f)
+        if not p.is_file():
+            raise Stop(USAGE_RC, f"cw: no such file: {f}")
+        task += f'\n\n<{tag} path="{f}">\n{cmdsub(read_text(p))}\n</{tag}>'
+    return task
+
+
+def task_title(task: str) -> str:
+    """First non-blank line minus a `goal:` / `task:` prefix, cut to 160 characters."""
+    for line in task.splitlines(keepends=True):
+        rest = TITLE_RE.sub("", line, count=1)
+        if re.search(r"\S", rest):
+            return cmdsub(rest[:TITLE_MAX])
+    return ""
+
+
+def cut_diff(diff: str, cap: int) -> str:
+    if len(diff) > cap:
+        return f"{diff[:cap]}\n[diff cut at {cap} chars: Read the remaining files yourself]"
+    return diff
+
+
+def self_run(*args: str, cwd: str) -> tuple[int, str]:
+    """Another cw-crew command (cwwt) in cwd: (rc, stdout); its stderr is ours."""
+    _ = sys.stderr.flush()
+    try:
+        done = subprocess.run(  # noqa: S603 - this interpreter running this package
+            selfcall.argv(*args),
+            cwd=cwd,
+            env=selfcall.env(os.environ),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+    except OSError:
+        return 1, ""
+    return done.returncode, done.stdout
+
+
+def review_diff(o: Opts, workdir: str, cfg: config.Config) -> str:
+    """The diff a fresh reviewer gets inline: the worktree's changes, changes since -B, or the uncommitted ones."""
+    if o.wtname:
+        rc, d = self_run("cwwt", "diff", o.wtname, cwd=workdir)
+        if rc != 0:
+            raise Stop(USAGE_RC)
+        src = f"worktree {o.wtname}"
+    else:
+        wd = Path(workdir)
+        if not runner.git_out(wd, "rev-parse", "-q", "--git-dir"):
+            raise Stop(USAGE_RC, "cw: reviewer needs a git repo")
+        start, src = "HEAD", "uncommitted changes"
+        if o.base:
+            start = runner.git_out(wd, "merge-base", o.base, "HEAD")
+            if not start:
+                raise Stop(USAGE_RC, f"cw: no merge base with {o.base}")
+            src = f"changes since {o.base}"
+        d = runner.git_out(wd, "diff", start, runner.tree_snapshot(wd))
+    d = cmdsub(d)
+    if not d:
+        raise Stop(USAGE_RC, f"cw: nothing to review ({src})")
+    return f'\n\n<diff of="{src}">\n{cut_diff(d, cfg.review_max)}\n</diff>'
+
+
+def project_rules(workdir: str, cfg: config.Config) -> str:
+    """The work dir's own instruction file (nearest to it, up to the git root), as a <project-rules> block."""
+    if not cfg.rules:
+        return ""
+    top = runner.git_out(Path(workdir), "rev-parse", "--show-toplevel")
+    if not top:
+        return ""
+    d, root = Path(os.path.realpath(workdir)), Path(os.path.realpath(top))
+    found = None
+    while found is None:
+        found = next((d / n for n in RULE_FILES if (d / n).is_file() and not (d / n).is_symlink()), None)
+        if d in (root, Path(d.anchor)):
+            break
+        d = d.parent
+    if found is None:
+        return ""
+    data = found.read_bytes()
+    text = cmdsub(data[: cfg.rules_max].decode("utf-8", errors="replace"))
+    if len(data) > cfg.rules_max:
+        text += f"\n[cut at {cfg.rules_max} bytes: Read {found} for the rest]"
+    return f'\n\n<project-rules path="{found}">\n{text}\n</project-rules>'
+
+
+# --- roles, routing, prompt ---------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RoleSetup:
+    model: str
+    sp: str
+    tools: str
+    maxt: int
+    args: tuple[str, ...]
+    ask: tuple[str, ...] = ()
+
+
+def role_setup(o: Opts, cfg: config.Config) -> RoleSetup:
+    models = routing.ClaudeModels(scout=cfg.scout_model, coder=cfg.coder_model, reviewer=cfg.reviewer_model)
+    if o.role == "scout":
+        allow = list(RO_ALLOW)
+        tools = "Read,Bash"
+        if o.web:
+            tools += ",WebFetch,WebSearch"
+            allow += ["WebFetch", "WebSearch"]
+        args = ("--permission-mode", "dontAsk", "--max-turns", "40", "--allowedTools", *allow)
+        return RoleSetup(routing.role_model(routing.Role.SCOUT, 1, models), prompts.SCOUT, tools, 40, args)
+    if o.role == "reviewer":
+        args = ("--permission-mode", "dontAsk", "--max-turns", "20", "--allowedTools", *RO_ALLOW)
+        return RoleSetup(routing.role_model(routing.Role.REVIEWER, 2, models), prompts.REVIEWER, "Read,Bash", 20, args)
+    cwkill = str(selfcall.BIN / "cwkill")
+    sp = prompts.CODER.replace("{cwkill}", cwkill)
+    maxt = cfg.max_turns
+    args = ("--permission-mode", "auto", "--max-turns", str(maxt), "--allowedTools", f"Bash({cwkill} *)")
+    args += ("--disallowedTools", *HARD)
+    return RoleSetup(
+        routing.role_model(routing.Role.CODER, 2, models), sp, "Read,Edit,Write,Bash", maxt, args, CODER_ASK
+    )
+
+
+@dataclass(frozen=True)
+class Route:
+    provider: routing.Provider
+    model: str
+    tier: str  # the legacy path fills in the role default; reruns forward it as -M
+    level: str  # what the contract level reads: the level number, else the tier name
+    slug: str = ""  # Codex model
+    quota: contract.Quota | None = None
+    sp_extra: str = ""
+    keep_saved: bool = True  # a resumed Claude session keeps the model of its earlier run
+    decision: routing.Decision | None = None
+    skipped_line: str = ""
+
+
+@dataclass(frozen=True)
+class Session:
+    """What -r tells: the session's kind, its saved Codex model, and the newest run that had it."""
+
+    kind: routing.SessionKind = routing.SessionKind.NONE
+    codex_model: str = ""
+    prev: Path | None = None
+
+
+def session_of(resume: str, logdir: Path) -> Session:
+    if not resume:
+        return Session()
+    dirs = logdir / "dirs"
+    mark = dirs / f"{resume}.codex"
+    kind = routing.SessionKind.CLAUDE
+    slug = ""
+    if mark.is_file():
+        kind, slug = routing.SessionKind.CODEX, cmdsub(read_text(mark))
+    elif (dirs / f"{resume}.agy").is_file():
+        kind = routing.SessionKind.AGY
+    needle = f'"session_id":"{resume}"'
+    runs = [p for d in (logdir, Path(f"{logdir}-archive")) for p in sorted(d.glob("*.json")) if p.is_file()]
+    hits = sorted(str(p) for p in runs if needle in read_text(p))
+    return Session(kind, slug, Path(hits[-1]) if hits else None)
+
+
+def prev_meta(s: Session) -> contract.StatsMeta | None:
+    if s.prev is None:
+        return None
+    meta = s.prev.with_name(s.prev.name.removesuffix(".json") + ".meta")
+    try:
+        return contract.parse_stats_meta(read_text(meta))
+    except (OSError, contract.ContractError):
+        return None
+
+
+def codex_quota(lim: contract.CodexLimits | None) -> contract.Quota:
+    five = None if lim is None else lim.five_remaining()
+    week = None if lim is None else lim.week_remaining()
+    return contract.Quota(home="codex", bucket=codex.BUCKET, five=five, week=week)
+
+
+def route_priority(o: Opts, rs: RoleSetup, prober: Prober, priority: tuple[routing.Provider, ...], s: Session) -> Route:
+    level = LEVEL.get(o.tier, 1 if o.role == "scout" else 2)
+    request = routing.Request(
+        role=routing.Role(o.role),
+        level=level,
+        priority=priority,
+        grants=bool(o.granted),
+        schema=bool(o.schema),
+        forced=routing.Provider(o.forced) if o.forced else None,
+        resume_id=o.resume,
+        resume_kind=s.kind,
+        resume_model=s.codex_model,
+        skip=rerun.parse_skip(os.environ.get("CW_SKIP", "")),
+    )
+    found = prober.route(request)
+    if isinstance(found, routing.NoProvider):
+        raise Stop(USAGE_RC, f"cw: {found.message}")
+    line = f"cw: {found.describe()}" if os.environ.get("CW_PRIORITY") else ""
+    base = Route(found.provider, rs.model, o.tier, str(level), decision=found, skipped_line=line)
+    if found.provider is routing.Provider.CODEX:
+        lim = prober.codex_limits
+        if not prober.catalog_read:
+            prober.codex_models = prober.catalog(lim.plan if lim else "")
+        slug = found.model.removeprefix("codex/")
+        q = codex_quota(lim)
+        return replace(base, model=found.model, slug=slug, quota=q, sp_extra=prompts.CODEX_BOX, keep_saved=False)
+    if found.provider is routing.Provider.AGY:
+        five, week = prober.agy_quota
+        q = contract.Quota(home="agy", bucket=agy.BUCKET, five=five, week=week)
+        return replace(base, model=found.model, quota=q, keep_saved=False)
+    return replace(base, model=found.model if o.tier else rs.model)
+
+
+def legacy_codex_why(o: Opts, cfg: config.Config, prober: Prober, s: Session, tier: str) -> tuple[str, str]:
+    """(why Codex cannot run, model slug) for a luna|sol|astra tier without CW_PRIORITY."""
+    if not cfg.codex:
+        return "codex tiers are off (CW_CODEX=1 turns them on)", ""
+    request = routing.Request(
+        role=routing.Role(o.role),
+        level=CODEX_TIERS[tier],
+        priority=(routing.Provider.CODEX,),
+        grants=bool(o.granted),
+        resume_id=o.resume,
+        resume_kind=s.kind,
+        resume_model=s.codex_model,
+    )
+    if o.resume:  # a Codex session resumes without a limit reading
+        why = routing.codex_precheck(request, installed=codex.installed())
+        return why, s.codex_model
+    found = prober.route(request)
+    if isinstance(found, routing.NoProvider):
+        return (found.skipped[0].reason if found.skipped else found.message), ""
+    return "", found.model.removeprefix("codex/")
+
+
+def route_legacy(o: Opts, cfg: config.Config, rs: RoleSetup, prober: Prober, s: Session) -> Route:
+    tier = o.tier
+    if not tier and cfg.codex and not o.granted and (not o.resume or s.kind is routing.SessionKind.CODEX):
+        tier = "luna" if o.role == "scout" else "sol"
+    if not tier and o.role != "reviewer":
+        tier = "sonnet" if o.role == "coder" else "haiku"
+    if tier in ("1", "2", "3"):
+        raise usage()
+    named = {"haiku": cfg.scout_model, "sonnet": cfg.coder_model, "opus": "opus"}
+    model = named.get(tier, rs.model)
+    claude_route = Route(routing.Provider.CLAUDE, model, tier, tier)
+    if tier not in CODEX_TIERS:
+        return claude_route
+    why, slug = legacy_codex_why(o, cfg, prober, s, tier)
+    if why:
+        if o.resume and s.kind is routing.SessionKind.CODEX:
+            raise Stop(USAGE_RC, f"cw: {why}; a Codex session cannot resume on Claude: rerun it fresh")
+        models = routing.ClaudeModels(scout=cfg.scout_model, coder=cfg.coder_model, reviewer=cfg.reviewer_model)
+        role = routing.Role(o.role)
+        model = routing.role_model(role, 1 if o.role == "scout" else 2, models)
+        if tier == "astra" and o.role == "coder":
+            model = "opus"
+        err(f"cw: {why}, using {model}")
+        return replace(claude_route, model=model)
+    if not prober.catalog_read:
+        lim = prober.codex_limits
+        prober.codex_models = prober.catalog(lim.plan if lim else "")
+    return Route(
+        routing.Provider.CODEX,
+        f"codex/{slug}",
+        tier,
+        tier,
+        slug=slug,
+        quota=codex_quota(prober.codex_limits),
+        sp_extra=prompts.CODEX_BOX,
+    )
+
+
+def contract_level(model: str, level: str) -> int:
+    """1 explicit (haiku, luna, unknown/small models), 2 shorter (sonnet, sol, agy), 3 minimal (opus, astra)."""
+    if model.startswith("codex/"):
+        return 3 if level in ("3", "opus", "astra") else 2 if level in ("2", "sonnet", "sol") else 1
+    if model.startswith("agy/"):
+        return 2
+    return 3 if "opus" in model else 2 if "sonnet" in model else 1
+
+
+def report_for(level: int) -> str:
+    text = {1: prompts.REPORT_1, 2: prompts.REPORT_2}.get(level, prompts.REPORT_3)
+    return f"{text} {prompts.PROTO}"
+
+
+def finish_prompt(sp: str, level: int) -> str:
+    tail = {1: prompts.TAIL_1, 2: prompts.TAIL_2}.get(level, "")
+    return sp.replace("@@TAIL@@", tail).replace("@@REPORT@@", report_for(level))
+
+
+# --- effort -------------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Effort:
+    value: str
+    src: contract.EffortSrc
+    p: str = ""
+    jev: str = ""
+
+
+def jev_request(cfg: config.Config, role: str, model: str, spec: str, files: Sequence[str]) -> bytes:
+    suffix = {"scout": " (read-only research)", "reviewer": " (read-only diff review)"}.get(
+        role, " (writes code, runs tests)"
+    )
+    criteria: dict[str, JsonValue] = dict(prompts.JEV_CRITERIA)
+    body: dict[str, JsonValue] = {
+        "model": cfg.jev_model,
+        "state": {
+            "worker_role": role,
+            "worker_model": model + suffix,
+            "files_given": " ".join(files),
+            "task_spec": spec[:JEV_SPEC_MAX],
+        },
+        "questions": {
+            "effort": {"type": "choice", "instructions": prompts.JEV_INSTRUCTIONS, "criteria": criteria},
+        },
+    }
+    return json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def jev_answer(text: str, sure_min: int) -> Effort | None:
+    """Jev's reply -> effort; a high pick below CW_JEV_SURE percent runs at medium."""
+    try:
+        doc = cast("object", json.loads(text))
+    except ValueError:
+        return None
+    eff = cast("dict[str, object]", doc).get("answers") if isinstance(doc, dict) else None
+    eff = cast("dict[str, object]", eff).get("effort") if isinstance(eff, dict) else None
+    if not isinstance(eff, dict):
+        return None
+    ans = cast("dict[str, object]", eff)
+    pick = ans.get("choice")
+    if pick not in ("low", "medium", "high"):
+        return None
+    probs_raw = ans.get("probabilities")
+    probs = cast("dict[str, object]", probs_raw) if isinstance(probs_raw, dict) else {}
+    nums = {k: v for k, v in probs.items() if isinstance(v, int | float) and not isinstance(v, bool)}
+    p = " ".join(f"{k[:1]}{math.floor(v * 100)}" for k, v in nums.items()) if isinstance(probs_raw, dict) else ""
+    sure_v = nums.get(str(pick), 1)
+    effort = "medium" if pick == "high" and math.floor(sure_v * 100) < sure_min else str(pick)
+    return Effort(effort, contract.EffortSrc.JEV, p, str(pick))
+
+
+def jev_pick(cfg: config.Config, body: bytes, key: str) -> Effort | None:
+    req = urllib.request.Request(  # noqa: S310 - CW_JEV_URL is the user's own setting
+        cfg.jev_url,
+        data=body,
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=JEV_SECONDS) as resp:  # noqa: S310
+            text = cast("bytes", resp.read()).decode("utf-8", errors="replace")
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+    return jev_answer(text, cfg.jev_sure)
+
+
+def pick_effort(o: Opts, cfg: config.Config, model: str, spec: str, meta: contract.StatsMeta | None) -> Effort:
+    """-e wins; a resume keeps its run's effort; with CW_JEV=1 Jev picks it; otherwise the role default."""
+    if o.effort != "auto":
+        return Effort(o.effort, contract.EffortSrc.FLAG)
+    default = Effort("medium" if o.role == "coder" else "low", contract.EffortSrc.DEFAULT)
+    if meta is not None and meta.effort:
+        return Effort(meta.effort, contract.EffortSrc.RESUME)
+    if not cfg.jev:
+        return default
+    key = os.environ.get("OPENROUTER_API_KEY", "") or platform.keychain_secret(cfg.jev_keychain)
+    if not key:
+        return default
+    picked = jev_pick(cfg, jev_request(cfg, o.role, model, spec, o.files), key)
+    if picked is None:
+        err(f"cw: Jev effort pick failed, using {default.value}")
+        return default
+    return picked
+
+
+# --- the run ------------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Plan:
+    """Everything decided before the worker starts."""
+
+    o: Opts
+    cfg: config.Config
+    logdir: Path
+    workdir: str
+    task: str
+    spec: str
+    tmo: int
+    schema: str
+    priority: tuple[routing.Provider, ...] | None
+    rs: RoleSetup
+    route: Route
+    sp: str
+    contract: int
+    effort: Effort
+    args: tuple[str, ...]
+    ask: tuple[str, ...]
+
+
+@dataclass
+class Live:
+    """Run state that the end of the run reads and updates (rc first of all)."""
+
+    log: Path
+    start: int
+    tree0: str
+    rc: int = 0
+    ah: Path | None = None
+    sid: str = ""
+    tree1: str = ""
+    extra_env: dict[str, str] = field(default_factory=dict[str, str])
+
+
+def run_file(log: Path, ext: str) -> Path:
+    return Path(f"{log}.{ext}")
+
+
+def sweep(logdir: Path) -> None:
+    """The crew pane lists the log dir on every poll: once a day, move run files older than 2 days aside."""
+    stamp = logdir / "dirs" / ".archived"
+    age = platform.age_seconds(stamp)
+    if age is not None and age < DAY:
+        return
+    stamp.touch()
+    archive = Path(f"{logdir}-archive")
+    archive.mkdir(parents=True, exist_ok=True)
+    for f in logdir.iterdir():
+        a = platform.age_seconds(f)
+        if f.is_file() and not f.is_symlink() and a is not None and a >= 2 * DAY:
+            _ = shutil.move(f, archive / f.name)
+    live = logdir / "live"
+    for f in live.iterdir() if live.is_dir() else ():
+        a = platform.age_seconds(f)
+        if f.is_file() and a is not None and a >= 2 * DAY:
+            f.unlink()  # markers of workers killed before .done
+
+
+def new_log(logdir: Path, role: str) -> Path:
+    log = logdir / f"{time.strftime('%Y%m%d-%H%M%S')}-{role}-{os.getpid()}"
+    while run_file(log, "meta").exists():
+        log = Path(f"{log}-next")
+    return log
+
+
+def write_meta(p: Plan, live: Live) -> None:
+    o, r = p.o, p.route
+    m = contract.Meta(
+        name=os.environ.get("CW_NAME", ""),
+        role=contract.Role(o.role),
+        model=r.model,
+        provider=contract.Provider(r.provider.value),
+        session=os.environ.get("CLAUDE_CODE_SESSION_ID", ""),
+        resume=o.resume,
+        task=task_title(p.task),
+        start=live.start,
+        tmo=p.tmo,
+        web=o.web,
+        pid=os.getpid(),
+        effort=p.effort.value,
+        effort_src=p.effort.src,
+        effort_p=p.effort.p,
+        effort_jev=p.effort.jev,
+        maxt=p.rs.maxt,
+        branch=runner.git_out(Path(p.workdir), "branch", "--show-current"),
+        wt=o.wtname,
+        cont=os.environ.get("CW_CONT") == "1",
+        contract=p.contract,
+        quota=r.quota,
+        accept=bool(o.accept),
+        acc_tmo=p.cfg.accept_tmo if o.accept else None,
+    )
+    _ = run_file(live.log, "meta").write_text(contract.serialize_meta(contract.stamp_meta(m)), encoding="utf-8")
+
+
+def worker_env(p: Plan) -> dict[str, str]:
+    unset: tuple[str, ...] = ()
+    if p.priority is not None:
+        unset = ("CW_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+        if p.route.provider is not routing.Provider.API:
+            unset += ("ANTHROPIC_API_KEY",)
+    return runner.scrubbed_env(dict(os.environ), unset)
+
+
+def bash_path() -> str:
+    return shutil.which("bash") or "bash"
+
+
+def run_claude(p: Plan, live: Live, api_key: str) -> None:
+    o, cfg, home = p.o, p.cfg, str(Path.home())
+    coder = o.role == "coder"
+    paths, globs = deny_paths(cfg, Path.home()), deny_globs(cfg)
+    deny = claude.deny_rules(paths, globs, home, coder=coder)
+    wd = Path(os.path.abspath(p.workdir))  # noqa: PTH100 - bash $PWD after cd: logical, not resolved
+    box: dict[str, JsonValue] = dict(claude.SANDBOX_OFF)
+    if wd.is_dir():
+        write = sandbox_write(cfg, Path.home(), os.environ.get("TMPDIR", ""))
+        box = claude.sandbox_settings(paths, claude.secret_files(wd, globs), write, o.granted, cfg.sandbox_exclude)
+    sp = f"{p.sp} {prompts.CLAUDE_BOX} {prompts.SECRETS}"
+    env = worker_env(p)
+    if cfg.entrypoint and p.route.provider is not routing.Provider.API:
+        env["CLAUDE_CODE_ENTRYPOINT"] = cfg.entrypoint
+    env["CLAUDE_CODE_SHELL"] = bash_path()
+    if p.route.provider is routing.Provider.API:
+        env["ANTHROPIC_API_KEY"] = api_key
+    argv = claude.argv(
+        settings_json=claude.settings(p.ask, deny, box), model=p.route.model, system_prompt=sp, tools=p.rs.tools,
+        extra=p.args,
+    )  # fmt: skip
+    job = runner.Job(argv, wd, env, p.task, p.tmo, redact=api_key, exit_grace=cfg.exit_grace)
+    done = runner.run(job, live.log, ClaudeStream(runner.now_ms))
+    live.rc = done.rc
+    _ = run_file(live.log, "json").write_text(f"{done.result_line}\n" if done.result_line else "", encoding="utf-8")
+
+
+def uv_sync(p: Plan) -> dict[str, str]:
+    """The Codex sandbox has no network and cannot write uv's cache: sync out here; inside, `uv run` uses .venv."""
+    wd = Path(p.workdir)
+    if p.o.role != "coder" or not (wd / "uv.lock").is_file() or shutil.which("uv") is None:
+        return {}
+    uv = shutil.which("uv") or "uv"
+    rc = platform.run_limited([uv, "sync", "--frozen", "-q"], timeout=codex.UV_SYNC_SECONDS, cwd=wd)
+    if rc != 0:
+        err(f"cw: uv sync failed in {p.workdir}")
+    tmp = os.environ.get("TMPDIR", "") or "/tmp"  # noqa: S108 - bin/cw's ${TMPDIR:-/tmp}
+    return {"UV_NO_SYNC": "1", "UV_CACHE_DIR": f"{tmp}/cw-uv"}
+
+
+def run_codex(p: Plan, live: Live, models: contract.CodexModels | None) -> None:
+    o, cfg = p.o, p.cfg
+    sp_file = run_file(live.log, "sp")
+    _ = sp_file.write_text(p.sp + "\n", encoding="utf-8")
+    paths = (*deny_paths(cfg, Path.home()), *cfg.codex_deny, *cfg.codex_only_deny)
+    globs = (*deny_globs(cfg), *cfg.codex_deny_globs)
+    uvenv = uv_sync(p)
+    argv = codex.argv(
+        slug=p.route.slug, effort=p.effort.value, sp_file=sp_file, web=o.web, coder=o.role == "coder",
+        fs_config=codex.filesystem_config(paths, globs), schema=o.schema, resume=o.resume,
+    )  # fmt: skip
+    env = {**worker_env(p), **uvenv, "SHELL": bash_path()}
+    stream = CodexStream(
+        runner.now_ms, model=p.route.model, win=codex.window(models, p.route.slug), schema=bool(p.schema)
+    )
+    done = runner.run(runner.Job(argv, Path(p.workdir), env, p.task, p.tmo), live.log, stream)
+    live.rc = done.rc
+    run = stream.finish().run
+    _ = run_file(live.log, "json").write_text(contract.serialize_result(run) if run else "", encoding="utf-8")
+
+
+def run_agy(p: Plan, live: Live, ah: Path) -> str:
+    """The whole agy process runs in a sandbox-exec box: agy runs its tools in-process, not through $SHELL."""
+    o, cfg, home = p.o, p.cfg, Path.home()
+    coder = o.role == "coder"
+    wd = os.path.realpath(p.workdir)
+    write = [str(home / ".gemini"), str(ah), "/dev", "/private/var/folders"]
+    write += sandbox_write(cfg, home, os.environ.get("TMPDIR", ""))
+    if coder:
+        write.insert(0, wd)
+    profile = run_file(live.log, "sb")
+    _ = profile.write_text(agy.sandbox_profile(write, deny_paths(cfg, home), deny_globs(cfg), wd), encoding="utf-8")
+    sp = f"{p.sp} {prompts.AGY_BOX.replace('{coder}', prompts.AGY_CODER if coder else '')}"
+    name, text = agy.agent(o.role, web=o.web, system_prompt=sp)
+    agy.put_agent(ah / ".gemini" / "antigravity-cli" / "agents", name, text)
+    where = f"Workspace: {p.workdir}"
+    if o.adddirs:
+        where += f" (also readable: {''.join(d + ' ' for d in o.adddirs)})"
+    argv = agy.argv(
+        profile=profile, prompt=f"{where}.\n\n{p.task}", agent_name=name, model=p.route.model.removeprefix("agy/"),
+        settings_json=agy.deny_settings(coder=coder), add_dirs=o.adddirs, resume=o.resume,
+    )  # fmt: skip
+    env = agy.env(worker_env(p), ah=ah, bash=bash_path())
+    stream = AgyStream(runner.now_ms, model=p.route.model)
+    done = runner.run(runner.Job(argv, Path(p.workdir), env, None, p.tmo), live.log, stream)
+    live.rc = 1 if done.rc == QUESTION else done.rc  # agy model error; in cw rc 3 means QUESTION
+    stderr = read_text(run_file(live.log, "err"))
+    run = stream.finish(stderr).run
+    _ = run_file(live.log, "json").write_text(contract.serialize_result(run) if run else "", encoding="utf-8")
+    return stderr
+
+
+# --- after the run ------------------------------------------------------------------------------------------------
+
+
+def json_text(live: Live) -> str:
+    try:
+        return read_text(run_file(live.log, "json"))
+    except FileNotFoundError:
+        return ""
+
+
+def write_done(live: Live) -> None:
+    platform.atomic_write(run_file(live.log, "done"), contract.serialize_done(contract.Done(min(max(live.rc, 0), 255))))
+
+
+def drop_live(p: Plan, live: Live) -> None:
+    (p.logdir / "live" / live.log.name).unlink(missing_ok=True)
+
+
+def init_sid(live: Live) -> str:
+    """The newest `init` event's session id (a run that died before its result)."""
+    sid = ""
+    try:
+        text = read_text(run_file(live.log, "events"))
+    except FileNotFoundError:
+        return ""
+    for line in text.splitlines():
+        try:
+            ev = contract.parse_event(line)
+        except contract.ContractError:
+            continue
+        if ev.kind == "init":
+            sid = ev.sid or ""
+    return sid
+
+
+def record_session(p: Plan, live: Live, sid: str) -> None:
+    if not sid:
+        return
+    dirs = p.logdir / "dirs"
+    _ = (dirs / sid).write_text(f"{p.workdir}\n", encoding="utf-8")
+    if p.route.slug:
+        _ = (dirs / f"{sid}.codex").write_text(f"{p.route.slug}\n", encoding="utf-8")  # a resume stays on Codex
+    if p.route.provider is routing.Provider.AGY and live.ah is not None:
+        _ = (dirs / f"{sid}.agy").write_text(f"{live.ah}\n", encoding="utf-8")
+
+
+def forward_flags(p: Plan) -> list[str]:
+    """The flags a rerun (auto-continue, escalate) must carry over."""
+    o = p.o
+    again: list[str] = []
+    if o.accept:
+        again += ["-T", o.accept]
+    if o.schema:
+        again += ["-S", o.schema]
+    if o.forced:
+        again += ["-P", o.forced]
+    if o.wtname:
+        again += ["-W", o.wtname]
+    if o.web:
+        again.append("-w")
+    if p.route.tier:
+        again += ["-M", p.route.tier]
+    if o.escalate:
+        again.append("-X")
+    for g in o.granted:
+        again += ["-a", g]
+    for d in o.adddirs:
+        again += ["-D", d]
+    return again
+
+
+def classify_run(p: Plan, live: Live, text: str) -> classify.Classification:
+    stderr = read_text(run_file(live.log, "err")) if run_file(live.log, "err").exists() else ""
+    jsonl = read_text(run_file(live.log, "jsonl")) if run_file(live.log, "jsonl").exists() else ""
+    return classify.classify(p.route.provider.value, live.rc, contract.result_object(text), stderr, jsonl)
+
+
+def provider_hop(p: Plan, live: Live, prober: Prober, argv: Sequence[str]) -> int | None:  # noqa: C901
+    """CW_PRIORITY: a dry provider hands the task to the next one; claude/api failures stop with the reason."""
+    decision = p.route.decision
+    if p.priority is None or decision is None:
+        return None
+    provider = decision.provider
+    text = json_text(live)
+    run = contract.parse_result_loose(text)
+    failure = classify_run(p, live, text).failure
+    if provider in (routing.Provider.API, routing.Provider.CLAUDE):
+        if failure is Failure.LIMIT and provider is routing.Provider.API:
+            (p.logdir / "dirs" / ".api-spent").touch()
+        elif failure in (Failure.MODEL, Failure.AUTH, Failure.REFUSAL, Failure.UNKNOWN):
+            live.rc = live.rc or 1
+            stop = routing.next_after(replace(decision, model=p.route.model), failure)
+            if isinstance(stop, routing.Stop) and stop.message:
+                err(f"cw: {stop.message}")
+            return None
+    dry = rerun.dry_subtype(provider, failure, run)
+    if not dry:
+        return None
+    sid = live.sid or init_sid(live)
+    fixed = contract.provider_limit_result(run, session_id=sid, model=p.route.model, subtype=dry)
+    platform.atomic_write(run_file(live.log, "json"), contract.serialize_result(fixed))
+    live.rc = live.rc or 1
+    unchanged = bool(live.tree0) and live.tree1 == live.tree0
+    if rerun.can_hop(prober, decision, failure, session_id=sid, unchanged=unchanged):
+        write_done(live)
+        drop_live(p, live)
+        skip = rerun.skip_list(os.environ.get("CW_SKIP", ""), provider.value)
+        if provider in (routing.Provider.CODEX, routing.Provider.AGY):
+            for cache in (codex.LIMITS, agy.USAGE):
+                (p.logdir / "dirs" / cache).unlink(missing_ok=True)
+            err(f"cw: {provider} stopped ({fixed.subtype}), no file changes; trying next provider")
+            return rerun.again(argv, p.spec, {"CW_SKIP": skip})
+        err(f"cw: {provider} stopped ({dry}); trying next provider" + (f", resuming sid={sid}" if sid else ""))
+        spec = prompts.CONTINUE_LIMIT if sid else p.spec
+        return rerun.again([*argv, "-r", sid], spec, {"CW_SKIP": skip, "CW_CONT": "1"})
+    if live.tree0 and live.tree1 != live.tree0:
+        err(f"cw: {provider} stopped ({dry}) with file changes; not rerunning. Hand the tree to a fresh worker.")
+    return None
+
+
+def codex_fallback(p: Plan, live: Live, argv: Sequence[str]) -> int | None:
+    """Legacy tiers: Codex hit a limit or a full context with no work to keep: run the same task on Claude."""
+    if p.priority is not None or not p.route.slug:
+        return None
+    run = contract.parse_result_loose(json_text(live))
+    sub = run.subtype if run else ""
+    if sub not in rerun.DRY_SUBTYPES or p.o.resume:
+        return None
+    if p.o.role == "coder" and not (live.tree0 and live.tree1 == live.tree0):
+        return None
+    write_done(live)
+    drop_live(p, live)
+    (p.logdir / "dirs" / codex.LIMITS).unlink(missing_ok=True)
+    err(f"cw: codex stopped ({sub}), no file changes; rerunning on Claude")
+    return rerun.again(argv, p.spec, {"CW_CODEX": "0"})
+
+
+def auto_continue(p: Plan, live: Live) -> int | None:
+    """Turn limit: resume once with a standard message, only when the segment made progress."""
+    left = p.cfg.auto_continue
+    run = contract.parse_result_loose(json_text(live))
+    if p.o.role != "coder" or not live.sid or left <= 0 or run is None or run.subtype != "error_max_turns":
+        return None
+    if live.tree1 == live.tree0:
+        return None
+    try:
+        events = contract.parse_events(read_text(run_file(live.log, "events")))
+    except (OSError, contract.ContractError):
+        return None
+    if not accept.made_progress(events):
+        return None
+    err(f"cw: turn limit hit after {int(time.time()) - live.start}s, auto-continuing sid={live.sid} ({left} left)")
+    drop_live(p, live)  # no .done for this segment: the resumed run carries on
+    args = ["coder", "-r", live.sid, "-t", str(p.tmo), *forward_flags(p)]
+    env = {"CW_AUTO_CONTINUE": str(left - 1), "CW_CONT": "1"}
+    return rerun.again(args, prompts.CONTINUE_TURNS, env)
+
+
+def say(line: contract.ErrLine, plain: str) -> None:
+    """A `[cw ...]` line through the contract serializer; the plain text when a field does not fit the format."""
+    try:
+        err(contract.serialize_err_line(line))
+    except contract.ContractError:
+        err(plain)
+
+
+def no_json(p: Plan, live: Live) -> int:
+    write_done(live)
+    drop_live(p, live)
+    hint = "; raise -t or CW_TIMEOUT" if live.rc == platform.TIMEOUT_RC else ""
+    err(f"cw: worker produced no JSON (rc={live.rc}, 142 = timeout){hint}")
+    tail = accept.tail(run_file(live.log, "err"), 5)
+    if tail:
+        err(tail)
+    sid = init_sid(live)
+    record_session(replace(p, route=replace(p.route, provider=routing.Provider.CLAUDE)), live, sid)
+    secs = int(time.time()) - live.start
+    log = f"{live.log}.err"
+    sid_part = f" sid={sid}" if sid else ""
+    plain = f"[cw {p.o.role} {p.route.model} rc={live.rc}{sid_part} {secs}s log={log}]"
+    say(contract.MetaLineShort(contract.Role(p.o.role), p.route.model, live.rc, sid or None, secs, log), plain)
+    return live.rc or 1
+
+
+def acceptance(p: Plan, live: Live) -> tuple[str, int | None]:
+    """Run -T; on failure maybe escalate (one level up, once). (meta field, rerun rc or None)."""
+    o = p.o
+    runner.append_event(live.log, contract.Event(kind="accept", t=int(time.time()) * 1000))
+    out_file = run_file(live.log, "accept")
+    v = accept.run(o.accept, Path(p.workdir), out_file, timeout=p.cfg.accept_tmo, fail_re=p.cfg.accept_fail_re)
+    if not v.passed:
+        out(f"\n--- acceptance FAILED ({v.why}): {o.accept}\n")
+        tail = accept.tail(out_file)
+        if tail:
+            out(tail + "\n")
+        if o.role == "coder" and (o.escalate or p.cfg.escalate) and os.environ.get("CW_ESCALATED") != "1":
+            new = accept.next_effort(p.effort.value)
+            run = contract.parse_result_loose(json_text(live))
+            esid = run.session_id if run else ""
+            if not new:
+                err(f"cw: accept failed, not escalating: effort is already {p.effort.value}")
+            elif not esid:
+                err("cw: accept failed, not escalating: no session to resume")
+            else:
+                err(f"cw: accept failed, escalating effort {p.effort.value}→{new}")
+                end = contract.Event(kind="accept_end", t=int(time.time()) * 1000, ok=False, rc=v.rc)
+                runner.append_event(live.log, end)
+                drop_live(p, live)
+                args = ["coder", "-r", esid, "-t", str(p.tmo), "-e", new, *forward_flags(p)]
+                text = f"{prompts.ESCALATE}\n{accept.tail(out_file)}"
+                return v.meta, rerun.again(args, text, {"CW_ESCALATED": "1", "CW_CONT": "1"})
+    end = contract.Event(kind="accept_end", t=int(time.time()) * 1000, ok=v.passed, rc=v.rc)
+    runner.append_event(live.log, end)
+    return v.meta, None
+
+
+def meta_line(p: Plan, live: Live, run: contract.RunResult, extra: tuple[str, str]) -> None:
+    acc, sch = extra
+    secs = int(time.time()) - live.start
+    models = ",".join(m.model for m in run.model_usage)
+    u = run.usage
+    log = f"{live.log}.json"
+    new_in = u.input_tokens + u.cache_creation_input_tokens
+    plain = (
+        f"[cw {p.o.role} {models} effort={p.effort.value}({p.effort.src.value}) rc={live.rc} {run.subtype}"
+        f" sid={run.session_id} turns={run.num_turns} new_in={new_in} cache_r={u.cache_read_input_tokens}"
+        f" out={u.output_tokens} denied={len(run.permission_denials)} {secs}s{acc}{sch} log={log}]"
+    )
+    accepted = None
+    if acc:
+        m = re.fullmatch(r" accept=FAIL\(rc=(\d+)\)", acc)
+        accepted = contract.Accept(passed=acc == " accept=pass", rc=int(m[1]) if m else None)
+    line = contract.MetaLine(
+        role=contract.Role(p.o.role),
+        model=models,
+        effort=p.effort.value,
+        effort_src=p.effort.src,
+        rc=live.rc,
+        sub=run.subtype,
+        sid=run.session_id,
+        turns=str(run.num_turns),
+        new_in=new_in,
+        cache_r=u.cache_read_input_tokens,
+        out=u.output_tokens,
+        denied=len(run.permission_denials),
+        seconds=secs,
+        log=log,
+        accept=accepted,
+        schema=None if not sch else sch == " schema=pass",
+    )
+    say(line, plain)
+
+
+def tojson(v: JsonValue) -> str:
+    return json.dumps(v, separators=(",", ":"), ensure_ascii=False)
+
+
+def finish(p: Plan, live: Live, prober: Prober, argv: Sequence[str]) -> int:  # noqa: C901, PLR0911, PLR0912
+    run = contract.parse_result_loose(json_text(live))
+    live.sid = run.session_id if run else ""
+    record_session(p, live, live.sid)
+    live.tree1 = runner.tree_snapshot(Path(p.workdir))
+    diff = runner.diff_event(Path(p.workdir), live.tree0, live.tree1)
+    if diff is not None:
+        runner.append_event(live.log, diff)
+    for step in (
+        lambda: provider_hop(p, live, prober, argv),
+        lambda: codex_fallback(p, live, argv),
+        lambda: auto_continue(p, live),
+    ):
+        rc = step()
+        if rc is not None:
+            return rc
+    text = json_text(live)
+    run = contract.parse_result_loose(text)
+    ask = contract.ask_from_report(run.result) if run else None
+    if ask is not None:
+        try:
+            body = contract.serialize_ask(ask)
+        except contract.ContractError:
+            body = f"{ask.text}\n"
+        _ = run_file(live.log, "ask").write_text(body, encoding="utf-8")
+    if run is None:
+        return no_json(p, live)
+    out(contract.result_report(text) + "\n")
+    sch = ""
+    so = dict(run.extra).get("structured_output")
+    if p.schema:
+        if isinstance(so, dict):
+            sch = " schema=pass"
+        else:
+            sch = " schema=FAIL"
+            if live.rc == 0 and ask is None:
+                live.rc = 1  # an open question stays an ask
+    acc = ""
+    if p.o.accept and not run.is_error and (ask is None):
+        acc, again = acceptance(p, live)
+        if again is not None:
+            return again
+    if sch == " schema=pass" and so is not None:
+        out(tojson(so) + "\n")
+    write_done(live)
+    drop_live(p, live)
+    if p.o.wtname:
+        wt = contract.WorktreeLine(p.o.wtname, p.workdir)
+        say(wt, f"[cw WT {p.o.wtname} dir={p.workdir}  merge: cwwt diff|apply|rm {p.o.wtname}]")
+    meta_line(p, live, run, (acc, sch))
+    if run.is_error:
+        return live.rc or 1
+    if ask is not None and ask.kind is contract.AskKind.PERMISSION:
+        say(contract.PermLine(run.session_id, ask.text), f"[cw PERM sid={run.session_id} req={ask.text}]")
+        for d in run.permission_denials:
+            shown = tojson(d.tool_input)[:300]
+            say(contract.DeniedLine(d.tool_name, shown), f"[cw DENIED {d.tool_name} {shown}]")
+        return PERMISSION
+    if ask is not None:
+        say(contract.AskLine(run.session_id, ask.text), f"[cw ASK sid={run.session_id} q={ask.text}]")
+        return QUESTION
+    return live.rc
+
+
+# --- main ---------------------------------------------------------------------------------------------------------
+
+
+def read_task(o: Opts) -> str:
+    if sys.stdin is None or sys.stdin.isatty():
+        if o.role != "reviewer":
+            raise Stop(USAGE_RC, "cw: task must come on stdin")
+        task = ""
+    else:
+        task = cmdsub(sys.stdin.buffer.read().decode("utf-8", errors="replace"))
+    if o.role == "reviewer" and not task:
+        task = "Review the diff below."
+    if not task:
+        raise Stop(USAGE_RC, "cw: empty task")
+    return task
+
+
+def work_dir(o: Opts, logdir: Path) -> str:
+    if o.wtname and o.role == "reviewer":
+        rc, path = self_run("cwwt", "path", o.wtname, cwd=o.dir)
+        if rc != 0:
+            raise Stop(USAGE_RC, f"cw: no worktree {o.wtname} to review")
+        return cmdsub(path)
+    if o.wtname:
+        keep = [x for k in o.keep for x in ("-K", k)]
+        rc, path = self_run("cwwt", "create", o.wtname, *keep, cwd=o.dir)
+        if rc != 0:
+            raise Stop(USAGE_RC, "cw: worktree setup failed")
+        return cmdsub(path)
+    saved = logdir / "dirs" / o.resume
+    if o.resume and not o.dir_set and saved.is_file():
+        return cmdsub(read_text(saved))  # a resumed session must run where it ran before
+    return o.dir
+
+
+def build_plan(argv: Sequence[str]) -> tuple[Plan, Prober]:
+    if shutil.which("claude") is None:
+        raise Stop(USAGE_RC, "cw: needs claude on PATH")
+    o = parse_args(argv)
+    priority = validate(o, dict(os.environ))
+    try:
+        cfg = config.current()
+    except config.ConfigError as e:
+        raise Stop(USAGE_RC, f"cw: {e}") from e
+    schema = compact_schema(o)
+    if o.role != "reviewer" and (sys.stdin is None or sys.stdin.isatty()):
+        raise Stop(USAGE_RC, "cw: task must come on stdin")
+    tmo = int(o.tmo) if o.tmo else cfg.timeout or (3600 if o.role == "coder" else 1200)
+    task = read_task(o)
+    logdir = config.log_dir(cfg)
+    (logdir / "dirs").mkdir(parents=True, exist_ok=True)
+    sweep(logdir)
+    workdir = work_dir(o, logdir)
+    o = replace(o, dir=workdir)
+    spec = task
+    task = inline(task, workdir, o.files, "file")
+    task = inline(task, workdir, o.prior, "prior-findings")
+    if o.role == "reviewer" and not o.resume:
+        task += review_diff(o, workdir, cfg)
+    rs = role_setup(o, cfg)
+    args = rs.args + (("--resume", o.resume) if o.resume else ()) + (("--json-schema", schema) if schema else ())
+    ask = rs.ask
+    if o.granted:
+        args += ("--allowedTools", *o.granted)
+        ask = claude.filter_ask(ask, o.granted)
+    session = session_of(o.resume, logdir)
+    cmax = cfg.codex_max if cfg.codex_max is not None else (100 if os.environ.get("CW_PRIORITY") else 90)
+    prober = Prober(cfg, logdir, Path.home(), codex_max=cmax)
+    route = route_priority(o, rs, prober, priority, session) if priority else route_legacy(o, cfg, rs, prober, session)
+    if route.skipped_line:
+        err(route.skipped_line)
+    sp = rs.sp + (f" {route.sp_extra}" if route.sp_extra else "") + project_rules(workdir, cfg)
+    meta = prev_meta(session)
+    saved = meta.model if meta and not o.tier and session.kind is not routing.SessionKind.CODEX else ""
+    if saved and route.keep_saved:
+        route = replace(route, model=saved)
+    level = contract_level(route.model, route.level)
+    effort = pick_effort(o, cfg, route.model, spec, meta)
+    args += ("--effort", effort.value, *(x for d in o.adddirs for x in ("--add-dir", d)))
+    if route.provider is routing.Provider.AGY:
+        route = replace(route, model=f"{route.model}-{'xhigh' if effort.value == 'max' else effort.value}")
+    plan = Plan(o, cfg, logdir, workdir, task, spec, tmo, schema, priority, rs, route, finish_prompt(sp, level),
+                level, effort, args, ask)  # fmt: skip
+    return plan, prober
+
+
+def start_run(p: Plan, prober: Prober) -> Live:
+    live = Live(new_log(p.logdir, p.o.role), int(time.time()), runner.tree_snapshot(Path(p.workdir)))
+    write_meta(p, live)
+    marker = p.logdir / "live" / live.log.name
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.touch()
+    runner.Heartbeat(live.log).start()
+    match p.route.provider:
+        case routing.Provider.AGY:
+            ah = prober.agy_home or agy.home_dir(p.cfg, Path.home())
+            live.ah = ah
+            _ = run_agy(p, live, ah)
+        case routing.Provider.CODEX:
+            run_codex(p, live, prober.codex_models)
+        case routing.Provider.API | routing.Provider.CLAUDE:
+            run_claude(p, live, prober.api_key)
+    return live
+
+
+def run(argv: Sequence[str]) -> int:
+    plan, prober = build_plan(argv)
+    live = start_run(plan, prober)
+    return finish(plan, live, prober, argv)
+
+
+def main(argv: Sequence[str]) -> int:
+    try:
+        return run(argv)
+    except Stop as e:
+        for line in e.lines:
+            err(line)
+        return e.rc

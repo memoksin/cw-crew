@@ -977,6 +977,111 @@ def serialize_result(r: RunResult) -> str:
     return _dumps(_merge(d, r.extra, RESULT_KEYS, r.session_id)) + "\n"
 
 
+def _loose_int(v: object) -> int:
+    return v if isinstance(v, int) and not isinstance(v, bool) else 0
+
+
+def _loose_obj(v: object) -> dict[str, object]:
+    return cast("dict[str, object]", v) if isinstance(v, dict) else {}
+
+
+def parse_result_loose(text: str) -> RunResult | None:
+    """`RUN.json` read the way cw's jq reads it: wrong-typed fields become defaults; None if it is not an object."""
+    try:
+        o = _load_object(text)
+    except ContractError:
+        return None
+    if o.get("type") != "result":
+        return None
+    try:
+        return parse_result(text)
+    except ContractError:
+        pass  # a field of the wrong type: fall back to field-by-field defaults below
+    u = _loose_obj(o.get("usage"))
+    raw_denials = o.get("permission_denials")
+    denials = cast("list[object]", raw_denials) if isinstance(raw_denials, list) else []
+    return RunResult(
+        subtype=_text(o.get("subtype")),
+        is_error=o.get("is_error") is True,
+        result=_text(o.get("result")),
+        session_id=_text(o.get("session_id")),
+        num_turns=_loose_int(o.get("num_turns")),
+        usage=Usage(
+            input_tokens=_loose_int(u.get("input_tokens")),
+            cache_creation_input_tokens=_loose_int(u.get("cache_creation_input_tokens")),
+            cache_read_input_tokens=_loose_int(u.get("cache_read_input_tokens")),
+            output_tokens=_loose_int(u.get("output_tokens")),
+        ),
+        model_usage=tuple(ModelUsage(model=k) for k in _loose_obj(o.get("modelUsage"))),
+        permission_denials=tuple(
+            Denial(tool_name=_text(d.get("tool_name")), tool_input=cast("JsonValue", d.get("tool_input")))
+            for d in map(_loose_obj, denials)
+        ),
+    )
+
+
+def result_object(text: str) -> dict[str, object] | None:
+    """`RUN.json` as a plain object (what classify reads); None when empty, `null` or not an object."""
+    try:
+        return _load_object(text)
+    except ContractError:
+        return None
+
+
+def _jq_text(v: object) -> str:
+    """jq string interpolation / `-r` output of a value."""
+    if isinstance(v, str):
+        return v
+    return json.dumps(v, separators=(",", ":"), ensure_ascii=False)
+
+
+def result_report(text: str) -> str:
+    """The report cw prints: `.result // "(no result: <subtype>)"` of RUN.json (raises ContractError if no object)."""
+    o = _load_object(text)
+    r = o.get("result")
+    if r is None or r is False:
+        return f"(no result: {_jq_text(o.get('subtype'))})"
+    return _jq_text(r)
+
+
+PROVIDER_LIMIT_TEXT: Final = "Provider limit reached"
+
+
+def provider_limit_result(existing: RunResult | None, *, session_id: str, model: str, subtype: str) -> RunResult:
+    """The `.json` cw leaves when a provider runs dry: the run's own result (or a stub) forced to an error."""
+    base = existing or RunResult(result=PROVIDER_LIMIT_TEXT, session_id=session_id)
+    return replace(
+        base,
+        is_error=True,
+        subtype=subtype,
+        model_usage=base.model_usage or (ModelUsage(model=model),),
+    )
+
+
+# --- .ask from a report ---------------------------------------------------------------------------------------------
+
+_ASK_LINE: Final = {
+    kind: re.compile(rf"^[ \t\n\v\f\r*_>`-]*{word}:[ \t\n\v\f\r*]*(.*)$")
+    for kind, word in ((AskKind.QUESTION, "QUESTION"), (AskKind.PERMISSION, "PERMISSION"))
+}
+_NOT_AN_ASK: Final = re.compile(r"none|none[.,: ].*|n/a.*|-|", re.DOTALL)
+
+
+def _last_ask(report: str, kind: AskKind) -> str:
+    found = [m[1] for line in report.split("\n") if (m := _ASK_LINE[kind].match(line))]
+    text = found[-1] if found else ""
+    return "" if _NOT_AN_ASK.fullmatch(text.lower()) else text
+
+
+def ask_from_report(report: str) -> Ask | None:
+    """The report's last `QUESTION:` / `PERMISSION:` line (PERMISSION wins); None for none, n/a, `-` or empty."""
+    perm = _last_ask(report, AskKind.PERMISSION)
+    if perm:
+        return Ask(kind=AskKind.PERMISSION, text=perm)
+    question = _last_ask(report, AskKind.QUESTION)
+    return Ask(kind=AskKind.QUESTION, text=question) if question else None
+
+
 # --- stderr lines of cw ([cw ...] lines, also fleet NAME.err) -------------------------------------------------------
 
 _ROLES: Final = "scout|coder|reviewer"

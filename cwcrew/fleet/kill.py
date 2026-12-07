@@ -17,12 +17,12 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 OK, FAIL, USAGE, REFUSED = 0, 1, 2, 3
-_WORKER = re.compile(r"/cw (?:coder|scout|reviewer)")
+_WORKER = re.compile(r"(?:/|-m cwcrew )cw (?:coder|scout|reviewer)")  # bin/cw, or the Python port
 _SHOWN = 80
 
 
 def is_worker_command(command: str | None) -> bool:
-    """True for the command line of a cw worker process (`.../cw coder|scout|reviewer ...`)."""
+    """True for a cw worker process: `.../cw coder|scout|reviewer ...` or `python -m cwcrew cw coder ...`."""
     return command is not None and _WORKER.search(command) is not None
 
 
