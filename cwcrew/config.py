@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field, fields
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
@@ -213,3 +215,31 @@ def load(env: Mapping[str, str], user_json: str | None, project_json: str | None
     if not any("priority" in layer for layer in layers) and merged.get("codex") is True:
         merged["priority"] = ("codex", "claude")
     return Config(**cast("dict[str, Any]", merged))
+
+
+def _text(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+
+
+def project_root(start: Path) -> Path | None:
+    """The nearest directory at or above start that holds .git (a dir, or a file in a worktree)."""
+    for d in (start, *start.parents):
+        if (d / ".git").exists():
+            return d
+    return None
+
+
+def current(env: Mapping[str, str] | None = None, cwd: Path | None = None, home: Path | None = None) -> Config:
+    """The settings this process runs with: env, then <repo>/.claude/cw.json, then ~/.claude/cw.json."""
+    env = os.environ if env is None else env
+    home = Path.home() if home is None else home
+    root = project_root(Path.cwd() if cwd is None else cwd)
+    project = _text(root / ".claude" / "cw.json") if root else None
+    return load(env, _text(home / ".claude" / "cw.json"), project)
+
+
+def log_dir(cfg: Config, home: Path | None = None) -> Path:
+    return Path(cfg.log_dir) if cfg.log_dir else (Path.home() if home is None else home) / ".claude" / "cw-runs"

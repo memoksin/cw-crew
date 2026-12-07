@@ -8,7 +8,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from cwcrew.config import PROVIDERS, Config, ConfigError, load
+from cwcrew.config import PROVIDERS, Config, ConfigError, current, load, log_dir
 from cwcrew.docs import env_names
 
 ENV_TURNS = 30
@@ -212,3 +212,21 @@ def test_first_source_wins(e: int, p: int, u: int) -> None:
     proj = json.dumps({"max_turns": p}) if p else None
     user = json.dumps({"max_turns": u}) if u else None
     assert load(env, user, proj).max_turns == (e or p or u or 80)
+
+
+def test_current_reads_both_cw_json_files_env_first(tmp_path: Path) -> None:
+    home, repo = tmp_path / "home", tmp_path / "repo"
+    (home / ".claude").mkdir(parents=True)
+    (repo / ".git").mkdir(parents=True)
+    (repo / "sub").mkdir()
+    (repo / ".claude").mkdir()
+    _ = (home / ".claude" / "cw.json").write_text('{"max_turns": 7, "rules_max": 9}', encoding="utf-8")
+    _ = (repo / ".claude" / "cw.json").write_text('{"max_turns": 8}', encoding="utf-8")
+    c = current({"CW_RULES_MAX": "10"}, cwd=repo / "sub", home=home)
+    assert (c.max_turns, c.rules_max) == (8, 10)
+    assert current({}, cwd=tmp_path, home=tmp_path / "none").max_turns == load({}, None, None).max_turns
+
+
+def test_log_dir_defaults_under_home(tmp_path: Path) -> None:
+    assert log_dir(load({}, None, None), home=tmp_path) == tmp_path / ".claude" / "cw-runs"
+    assert log_dir(load({"CW_LOG_DIR": "/x"}, None, None)) == Path("/x")
