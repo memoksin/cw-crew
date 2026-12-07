@@ -19,7 +19,10 @@ if TYPE_CHECKING:
 
     from tests.py.harness import Env
 
-pytestmark = pytest.mark.cmd("cwkill")
+pytestmark = [
+    pytest.mark.cmd("cwkill"),
+    pytest.mark.skipif(sys.platform == "win32", reason="fake worker tree is built from sleep/sh/bash"),
+]
 REFUSED = 3
 
 # Fake worker: its command line is "<python> .../cw coder x". It starts a child and a grandchild sleep,
