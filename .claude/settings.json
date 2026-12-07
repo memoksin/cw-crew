@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [{ "type": "command", "command": "cd \"$CLAUDE_PROJECT_DIR\" && uv run --frozen --offline -q python tools/lint_file.py", "timeout": 60 }]
+      }
+    ]
+  }
+}
