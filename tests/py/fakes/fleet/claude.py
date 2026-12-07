@@ -31,6 +31,8 @@ def main() -> int:
     args = sys.argv[1:]
     append("args", "".join(a + "\n" for a in args))
     prompt = sys.stdin.read()
+    if fleet_pid_alive():
+        _ = (FAKE / "worker.live").write_text("live\n", encoding="utf-8")
     if "Review against this task spec" in prompt:
         if fleet_pid_alive():
             _ = (FAKE / "rv.live").write_text("live\n", encoding="utf-8")

@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.py.harness import FAIL, FAKES, OK, ROOT, USAGE, append, write, write_launcher
+from tests.py.harness import FAIL, FAKES, OK, USAGE, append, write, write_launcher
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -20,15 +20,6 @@ if TYPE_CHECKING:
     from tests.py.harness import Env, Result
 
 TWO = "one\ntwo\n"
-LIVE_WORKER_TRAP = (
-    'trap \'case $BASH_COMMAND in "CW_NAME=\\$n nohup "*) [ -f "$fleet/$n.pid" ] && kill -0 "$(cat "$fleet/$n.pid")" '
-    '2>/dev/null && echo live > "$FAKE/worker.live" ;; esac\' DEBUG\n'
-)
-RACE_TRAP = """trap 'case $BASH_COMMAND in
-  "cat "*) trap - DEBUG
-    BASH_ENV= "$CWGO" race coder -P claude -- "$FAKE/second.md" > "$FAKE/second.out" ;;
-esac' DEBUG
-"""
 
 
 def fleet(env: Env) -> Path:
@@ -66,26 +57,25 @@ def test_concurrent_launches_keep_separate_tasks_and_reports(env: Env) -> None:
     _ = setup(env)
     race = env.root / "race"
     race.mkdir()
-    first, second = env.root / "first.md", env.root / "second.md"
-    write(first, "first\n")
-    write(second, "second\n")
-    race_env = env.root / "race.env"
-    write(race_env, RACE_TRAP)
-    r = env.run(
-        "cwgo",
-        "race",
-        "coder",
-        "-P",
-        "claude",
-        "--",
-        str(first),
-        cwd=race,
-        env={"CW_FLEET": str(env.root / "race-fleet"), "CWGO": str(ROOT / "bin" / "cwgo"), "BASH_ENV": str(race_env)},
-    )
-    assert (env.root / "race-fleet" / "race.task").read_text(encoding="utf-8") == "first\n"
-    assert (env.root / "race-fleet" / "race.2.task").read_text(encoding="utf-8") == "second\n"
-    assert "=== FINISHED: race" in lines(r.out)
-    assert "=== FINISHED: race.2" in lines(env.read("second.out"))
+    out = env.root / "race-fleet"
+    procs: list[subprocess.Popen[str]] = []
+    for name in ("first", "second"):
+        spec = env.root / f"{name}.md"
+        write(spec, f"{name}\n")
+        procs.append(
+            subprocess.Popen(  # noqa: S603 - argv built from fixed paths
+                env.argv("cwgo", ("race", "coder", "-P", "claude", "--", str(spec))),
+                cwd=race,
+                env={**env.vars, "CW_FLEET": str(out)},
+                stdout=subprocess.PIPE,
+                text=True,
+            )
+        )
+    reports = [p.communicate(timeout=60)[0] for p in procs]
+    tasks = {(out / f"{n}.task").read_text(encoding="utf-8") for n in ("race", "race.2")}
+    assert tasks == {"first\n", "second\n"}
+    finished = sorted(line for r in reports for line in lines(r) if line.startswith("=== FINISHED: "))
+    assert finished == ["=== FINISHED: race", "=== FINISHED: race.2"]
 
 
 @pytest.mark.cmd("cwgo")
@@ -109,9 +99,7 @@ def test_auto_apply_with_scout_exits_2(env: Env) -> None:
 @pytest.mark.cmd("cwgo")
 def test_light_diff_applies_and_skips_review(env: Env) -> None:
     task = setup(env)
-    trap = env.root / "env"
-    write(trap, LIVE_WORKER_TRAP)
-    _, out = auto(env, task, "grep -q three a.txt", {"BASH_ENV": str(trap)})
+    _, out = auto(env, task, "grep -q three a.txt")
     assert env.read("worker.live").strip() == "live"
     assert re.search(r"^=== APPLIED w:.*review=skipped \(light\)", out, re.MULTILINE)
     assert "three" in (env.repo / "a.txt").read_text(encoding="utf-8")
