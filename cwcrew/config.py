@@ -243,3 +243,12 @@ def current(env: Mapping[str, str] | None = None, cwd: Path | None = None, home:
 
 def log_dir(cfg: Config, home: Path | None = None) -> Path:
     return Path(cfg.log_dir) if cfg.log_dir else (Path.home() if home is None else home) / ".claude" / "cw-runs"
+
+
+def fleet_dir(cfg: Config, cwd: Path | None = None, home: Path | None = None) -> Path:
+    """`CW_FLEET`, else ~/.claude/cw-runs/fleet/<name of the repo root, else of the cwd> (never under CW_LOG_DIR)."""
+    if cfg.fleet:
+        return Path(cfg.fleet)
+    here = Path.cwd() if cwd is None else cwd
+    root = project_root(here) or here
+    return (Path.home() if home is None else home) / ".claude" / "cw-runs" / "fleet" / root.name

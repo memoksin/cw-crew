@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from cwcrew.fleet import kill, mark, stats, wt
+from cwcrew.fleet import codex_limits, go, kill, ls, mark, stats, wait, wt
+from cwcrew.fleet import open as open_
 from cwcrew.out import err
 
 if TYPE_CHECKING:
@@ -14,6 +15,11 @@ COMMANDS: dict[str, Callable[[Sequence[str]], int]] = {
     "cwmark": mark.main,
     "cwstats": stats.main,
     "cwwt": wt.main,
+    "cwcodex": codex_limits.main,
+    "cwls": ls.main,
+    "cwopen": open_.main,
+    "cwwait": wait.main,
+    "cwgo": go.main,
 }
 
 

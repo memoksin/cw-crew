@@ -1331,3 +1331,85 @@ def parse_stats_verdict(text: str) -> bool | None:
     except ContractError:
         return None
     return _truthy(o.get("ok"))
+
+
+# --- lenient readers of fleet NAME.err --------------------------------------------------------------------------------
+# The fleet tools grep these files; real ones hold `[cw ...]` lines the strict parser above rejects, so they read by
+# the same patterns the bash tools used and never raise.
+
+_RESULT_START: Final = re.compile(rf"\[cw (?:{_ROLES}) ")
+_REQUEST_START: Final = re.compile(r"\[cw (?:ASK|PERM) ")
+_ROLE_OF: Final = re.compile(rf"\[cw ({_ROLES}) ")
+_LINE_SID: Final = re.compile(r".* sid=([^ ]+) ")
+_INFO: Final = re.compile(r".* (sid=[^ ]+) (turns=[0-9]+).* ([0-9]+s)( accept=[^ ]+)? log=.*")
+_LOG_BASE: Final = re.compile(r".* log=(.+)\.json\]$")
+
+
+def _lines(text: str) -> list[str]:
+    return text.split("\n")
+
+
+def is_result_line(line: str) -> bool:
+    """A worker's end line (full or no-JSON form): `[cw <role> `."""
+    return _RESULT_START.match(line) is not None
+
+
+def last_result_line(text: str) -> str | None:
+    found = [ln for ln in _lines(text) if is_result_line(ln)]
+    return found[-1] if found else None
+
+
+def last_request_line(text: str) -> str | None:
+    """The last `[cw ASK ` / `[cw PERM ` line."""
+    found = [ln for ln in _lines(text) if _REQUEST_START.match(ln)]
+    return found[-1] if found else None
+
+
+def has_line_starting(text: str, prefix: str) -> bool:
+    return any(ln.startswith(prefix) for ln in _lines(text))
+
+
+def last_role(text: str) -> str | None:
+    roles = [m[1] for ln in _lines(text) if (m := _ROLE_OF.match(ln))]
+    return roles[-1] if roles else None
+
+
+def line_sid(line: str) -> str:
+    """The last ` sid=X ` of the line; "" when it has none (an empty `sid=` counts as none)."""
+    m = _LINE_SID.match(line)
+    return m[1] if m else ""
+
+
+def has_rc(line: str, rc: int) -> bool:
+    return f" rc={rc} " in line
+
+
+def result_info(line: str) -> str:
+    """`<N>s turns=<T> sid=<S>[ accept=<A>]` as cwls shows it; "" when the line is not in the full form."""
+    m = _INFO.fullmatch(line)
+    return f"{m[3]} {m[2]} {m[1]}{m[4] or ''}" if m else ""
+
+
+def log_base(line: str) -> str | None:
+    """The run's log path without `.json` (`.ask` and `.meta` sit beside it); None if the line has no such log."""
+    m = _LOG_BASE.match(line)
+    return m[1] if m else None
+
+
+def meta_resume(text: str) -> str:
+    """`.meta` `resume` (the session a run continued); "" when absent. Other fields are not checked."""
+    return _parse_object(text).str_("resume", "")
+
+
+def parse_rate_limits_reply(text: str) -> CodexLimits | None:
+    """`codex app-server` reply to `account/rateLimits/read`; None when it carries no five-hour reading (an error)."""
+    result = _parse_object(text).opt_obj("result")
+    limits = result.opt_obj("rateLimits") if result else None
+    if limits is None:
+        return None
+    primary, secondary = limits.opt_obj("primary"), limits.opt_obj("secondary")
+    five = primary.opt_num("usedPercent") if primary else None
+    if five is None:
+        return None
+    week = secondary.opt_num("usedPercent") if secondary else None
+    return CodexLimits(five=five, week=week, plan=limits.opt_str("planType") or "")
