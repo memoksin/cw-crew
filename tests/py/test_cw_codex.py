@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from cwcrew.providers.claude import rule_path
+from cwcrew.providers.claude import deny_rules
 from tests.py.harness import OK, USAGE, Result, write, write_launcher
 
 if TYPE_CHECKING:
@@ -295,7 +295,8 @@ def test_claude_settings_deny_ssh_and_cw_deny_paths_even_with_a(env: Env) -> Non
     for want in (
         "Read(~/.ssh/**)",
         "Write(~/.ssh/**)",
-        f"Read(/{rule_path(str(env.root))}/shared/**)",
+        # under home on Windows (temp lives in the profile), so the rule may be ~/...; build it like cw does
+        *deny_rules([f"{env.root}/shared"], [], HOME, coder=False),
         "Read(**/.env)",
         "Read(**/shared.json)",
     ):
