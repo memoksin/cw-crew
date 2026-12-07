@@ -493,6 +493,8 @@ ev='fromjson? |
     cin:.usage.cache_read_input_tokens,nin:((.usage.input_tokens // 0) + (.usage.cache_creation_input_tokens // 0)),
     win:([.modelUsage[]?.contextWindow // empty] | max)}
   else empty end | .t=(now*1000|floor)'
+# A model the account or key cannot use: like a limit, the next provider may still run the task.
+nomodel_re='model\b.{0,80}\b(not (supported|available|found)|does not exist|unavailable)|access to (the |this )?model|model_not_found|not_found_error|issue with the selected model'
 cx_limit_re='usage limit|rate limit|quota'; cx_context_re='context (window|length)|too long|too large'
 api_limit_re='credit balance|billing'; claude_limit_re='usage limit|limit reached|rate limit'
 # A worker that prints its own environment must not put the API key into the run logs.
@@ -566,9 +568,11 @@ if [ "${provider:-}" = agy ]; then
   aturns=$(jq -Rn '[inputs | fromjson? | select(.event=="step_update" and .step_update.step_type=="agent_response" and .step_update.state=="DONE")] | length' "$log.jsonl")
   jq -c --argjson n "$aturns" 'if .e=="result" then .turns=$n else . end' "$log.events" > "$log.events.tmp" && mv "$log.events.tmp" "$log.events"
   lim=$(grep -qiE 'RESOURCE_EXHAUSTED|quota|rate limit' "$log.err" 2>/dev/null && echo 1)
-  jq -Rsc --arg m "$model" --argjson n "$aturns" --arg lim "$lim" '[split("\n")[] | fromjson? | select(.event=="result") | .result] | last | if . == null then null else ((.response // "") == "") as $empty
+  nomod=$(grep -qiE "$nomodel_re" "$log.err" 2>/dev/null && echo 1)
+  jq -Rsc --arg m "$model" --argjson n "$aturns" --arg lim "$lim" --arg nomod "$nomod" --arg nm "$nomodel_re" '[split("\n")[] | fromjson? | select(.event=="result") | .result] | last | if . == null then null else ((.response // "") == "") as $empty
     | {type:"result", is_error:(.status != "SUCCESS" or $empty),
-       subtype:(if .status != "SUCCESS" then (if $lim != "" or ((.response // "")|test("RESOURCE_EXHAUSTED|quota";"i")) then "usage_limit" else (.status|ascii_downcase) end)
+       subtype:(if .status != "SUCCESS" then (if $lim != "" or ((.response // "")|test("RESOURCE_EXHAUSTED|quota";"i")) then "usage_limit"
+           elif $nomod != "" or ((.response // "")|test($nm;"i")) then "model_unavailable" else (.status|ascii_downcase) end)
          elif $empty then "empty_response" else "success" end),
        result:(.response // ""), session_id:(.conversation_id // ""), num_turns:$n,
        usage:{input_tokens:(.usage.input_tokens // 0), cache_creation_input_tokens:0,
@@ -627,14 +631,15 @@ elif [ -n "$cdx" ]; then
   rc=${PIPESTATUS[1]}
   # Codex JSONL -> a Claude-shaped .json so everything below works unchanged. `error` events alone are not fatal: Codex
   # also sends them for retries, so only a missing turn.completed fails the run.
-  jq -Rsc --arg m "$model" --arg sch "${schema:+1}" --arg lim "$cx_limit_re" --arg ctx "$cx_context_re" '[split("\n")[] | fromjson?] as $e
+  jq -Rsc --arg m "$model" --arg sch "${schema:+1}" --arg lim "$cx_limit_re" --arg ctx "$cx_context_re" --arg nm "$nomodel_re" '[split("\n")[] | fromjson?] as $e
     | ($e | map(select(.type=="turn.completed")) | last) as $d
     | ($e | map(select(.type=="item.completed" and .item.type=="agent_message") | .item.text) | last // "") as $txt
     | ($e | map(select(.type=="turn.failed" or .type=="error") | (.error.message // .message // "")) | last // "") as $err
     | {type:"result", is_error:($d == null or $txt == ""),
        subtype:(if $d == null then
            (if ($err|test($lim;"i")) then "usage_limit"
-            elif ($err|test($ctx;"i")) then "context_limit" else "failed" end)
+            elif ($err|test($ctx;"i")) then "context_limit"
+            elif ($err|test($nm;"i")) then "model_unavailable" else "failed" end)
          elif $txt == "" then "empty_response" else "success" end),
        result:(if $txt != "" then $txt else $err end), session_id:($e | map(select(.type=="thread.started") | .thread_id) | first // ""),
        num_turns:(1 + ($e | map(select(.type=="item.completed" and (.item.type|test("command_execution|file_change|web_search")))) | length)),
@@ -683,17 +688,18 @@ if [ -n "$tree0" ] && [ -n "$tree1" ] && [ "$tree0" != "$tree1" ]; then
   git -C "$dir" diff --numstat "$tree0" "$tree1" 2>/dev/null | awk -v t="$(( $(date +%s) * 1000 ))" \
     '{a+=$1; d+=$2; n++} END {printf "{\"e\":\"diff\",\"add\":%d,\"del\":%d,\"files\":%d,\"t\":%s}\n", a, d, n, t}' >> "$log.events"
 fi
-# Failure class of an api/claude run: none|turns|limit|auth|refusal|unknown. Structured fields first, text only as a last resort;
+# Failure class of an api/claude run: none|turns|limit|model|auth|refusal|unknown. Structured fields first, text only as a last resort;
 # a run with is_error false is never a failure. Without a result line, stderr is all there is.
 cw_class() {
   local re=$1 e
   if [ -s "$log.json" ]; then
-    jq -r --arg re "$re" '
+    jq -r --arg re "$re" --arg nm "$nomodel_re" '
       def txt: ((.result // "") | tostring);
       def st: (.api_error_status // .error.status // null | tostring);
       def ty: (.error.type // .api_error_type // "" | tostring);
       if .is_error != true then "none"
       elif (.subtype // "") | test("^error_max_(turns|budget)") then "turns"
+      elif (ty | test("not_found";"i")) or (txt | test($nm;"i")) then "model"
       elif (st | test("^(401|403)$")) or (ty | test("authentication|permission";"i")) then "auth"
       elif (.stop_reason == "refusal") or ((.subtype // "") == "refusal") or (ty | test("refusal";"i")) then "refusal"
       elif (st == "429") or (ty | test("rate_limit|billing|quota";"i")) then "limit"
@@ -702,6 +708,7 @@ cw_class() {
       elif (txt | test("^(i )?(can.?t|cannot|won.?t) (help|assist|comply)|violates? (our|the) (usage )?polic|usage policy";"i")) then "refusal"
       else "unknown" end' "$log.json" 2>/dev/null || echo unknown
   elif grep -qiE "$re" "$log.err" 2>/dev/null; then echo limit
+  elif grep -qiE "$nomodel_re" "$log.err" 2>/dev/null; then echo model
   elif grep -qiE 'invalid api key|authentication|unauthorized|forbidden|not logged in|\b40[13]\b' "$log.err" 2>/dev/null; then echo auth
   elif [ "$rc" != 0 ]; then echo unknown
   else echo none; fi
@@ -710,19 +717,24 @@ cw_class() {
 if [ -n "$priority" ]; then
   dry=""
   case $provider in
-    codex) case $(jq -r '.subtype // ""' "$log.json" 2>/dev/null) in usage_limit|context_limit) dry=1 ;; esac ;;
-    agy) { [ -n "$lim" ] || [ "$(jq -r '.subtype // ""' "$log.json" 2>/dev/null)" = usage_limit ]; } && dry=1 ;;
+    codex) dry=$(jq -r '.subtype // ""' "$log.json" 2>/dev/null)
+      case $dry in usage_limit|context_limit|model_unavailable) ;; *) dry="" ;; esac ;;
+    agy) case $(jq -r '.subtype // ""' "$log.json" 2>/dev/null) in
+        usage_limit) dry=usage_limit ;; model_unavailable) dry=model_unavailable ;;
+        *) if [ -n "$lim" ]; then dry=usage_limit; elif [ -n "$nomod" ]; then dry=model_unavailable; fi ;;
+      esac ;;
     api|claude) cls=$(cw_class "$([ "$provider" = api ] && echo "$api_limit_re" || echo "$claude_limit_re")")
       case $cls in
-        limit) dry=1; [ "$provider" != api ] || touch "$logdir/dirs/.api-spent" ;;
+        limit) dry=usage_limit; [ "$provider" != api ] || touch "$logdir/dirs/.api-spent" ;;
+        model) dry=model_unavailable ;;
         auth|refusal|unknown) [ "$rc" != 0 ] || rc=1; echo "cw: $provider failed ($cls); not falling back" >&2 ;;
       esac ;;
   esac
   if [ -n "$dry" ]; then
     [ -n "$sid" ] || sid=$(jq -sr 'map(select(.e=="init")) | last | .sid // empty' "$log.events" 2>/dev/null)
-    jq -sc --arg sid "$sid" --arg model "$model" '
+    jq -sc --arg sid "$sid" --arg model "$model" --arg dry "$dry" '
       {type:"result",result:"Provider limit reached",session_id:$sid,num_turns:0,usage:{input_tokens:0,cache_creation_input_tokens:0,cache_read_input_tokens:0,output_tokens:0},modelUsage:{($model):{}},permission_denials:[]}
-      + (.[0] // {}) + {is_error:true} | .subtype = (if .subtype == "context_limit" then .subtype else "usage_limit" end) | if (.modelUsage | length) > 0 then . else .modelUsage = {($model):{}} end' "$log.json" > "$log.tmp" && mv "$log.tmp" "$log.json"
+      + (.[0] // {}) + {is_error:true} | .subtype = $dry | if (.modelUsage | length) > 0 then . else .modelUsage = {($model):{}} end' "$log.json" > "$log.tmp" && mv "$log.tmp" "$log.json"
     [ "$rc" != 0 ] || rc=1
     skip=${CW_SKIP:+$CW_SKIP:}$provider
     if { [ "$provider" != codex ] && [ "$provider" != agy ] || { [ -z "$resume" ] && { [ "$role" != coder ] || { [ -n "$tree0" ] && [ "$tree1" = "$tree0" ]; }; }; }; } \
@@ -735,7 +747,7 @@ if [ -n "$priority" ]; then
         CW_SKIP=$skip exec "$0" "${again[@]}" <<< "$spec"
       fi
       again+=(-r "$sid")
-      echo "cw: $provider stopped (usage_limit); trying next provider${sid:+, resuming sid=$sid}" >&2
+      echo "cw: $provider stopped ($dry); trying next provider${sid:+, resuming sid=$sid}" >&2
       [ -n "$sid" ] && spec="You hit a provider limit mid-task. Continue exactly where you stopped; do not redo finished work. Finish the task, run the acceptance commands, then send the full report the task asks for."
       CW_SKIP=$skip CW_CONT=1 exec "$0" "${again[@]}" <<< "$spec"
     fi
@@ -743,7 +755,7 @@ if [ -n "$priority" ]; then
 fi
 # Codex hit a limit or a full context with no work to keep: run the same task on Claude. A coder that changed files
 # stops here, so the lead can hand that tree to a fresh Claude worker.
-case $([ -z "$priority" ] && [ -n "$cdx" ] && jq -r '.subtype // ""' "$log.json" 2>/dev/null) in usage_limit|context_limit)
+case $([ -z "$priority" ] && [ -n "$cdx" ] && jq -r '.subtype // ""' "$log.json" 2>/dev/null) in usage_limit|context_limit|model_unavailable)
   if [ -z "$resume" ] && { [ "$role" != coder ] || { [ -n "$tree0" ] && [ "$tree1" = "$tree0" ]; }; }; then
     write_done; rm -f "$live" "$logdir/dirs/.codex-limits"
     echo "cw: codex stopped ($(jq -r .subtype "$log.json")), no file changes; rerunning on Claude" >&2

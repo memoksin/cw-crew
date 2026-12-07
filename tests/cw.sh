@@ -18,6 +18,7 @@ if { [ "${FAKE_DRY:-}" = api ] && [ "${ANTHROPIC_API_KEY+x}" = x ]; } || { [ "${
   [ "${FAKE_DRY_EDIT:-0}" != 1 ] || echo progress >> a.txt
   echo '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"Credit balance is too low: usage limit reached","session_id":"sid-1"}'; exit 1
 fi
+[ "${FAKE_DRY:-}" = api-model ] && [ "${ANTHROPIC_API_KEY+x}" = x ] && { echo '{"type":"result","subtype":"success","is_error":true,"api_error_status":404,"result":"There'"'"'s an issue with the selected model (x). It may not exist or you may not have access to it.","session_id":"sid-m"}'; exit 1; }
 [ -n "${FAKE_RAW:-}" ] && { echo "$FAKE_RAW"; exit 1; }
 sub=${FAKE_SUBTYPE:-success}
 if [ "${FAKE_TURNS:-0}" = 1 ] && ! grep -qx -- --resume "$FAKE/args"; then
@@ -203,6 +204,7 @@ printf '%s\n' "$@" > "$FAKE/cxargs"; cat > "$FAKE/cxprompt"; printf '%s\n' "${UV
 echo '{"type":"thread.started","thread_id":"cx-1"}'
 case ${FAKE_CX:-ok} in
   limit) echo '{"type":"turn.failed","error":{"message":"You have hit your usage limit"}}'; exit 1 ;;
+  nomodel) echo '{"type":"error","message":"The '"'"'gpt-6.10-sol'"'"' model is not supported when using Codex with a ChatGPT account."}'; echo '{"type":"turn.failed","error":{"message":"The '"'"'gpt-6.10-sol'"'"' model is not supported when using Codex with a ChatGPT account."}}'; exit 1 ;;
   edit) echo x >> a.txt; echo '{"type":"turn.failed","error":{"message":"You have hit your usage limit"}}'; exit 1 ;;
   *) [ -z "${FAKE_THINK:-}" ] || echo '{"type":"item.completed","item":{"id":"0","type":"reasoning","text":"'"$FAKE_THINK"'"}}'
      echo '{"type":"item.started","item":{"id":"1","type":"command_execution","command":"ls"}}'
@@ -275,6 +277,8 @@ rm -f "$t/args"; FAKE_USED=95 CW_CODEX=1 CW_CODEX_TTL=0 "$here/bin/cw" scout <<<
 check "limit at CW_CODEX_MAX: scout falls back to Haiku" 'arg haiku && grep -q "Codex limit at 95% used" "$t/err"'
 rm -f "$t/args"; FAKE_CX=limit CW_CODEX=1 CW_CODEX_TTL=0 "$here/bin/cw" coder -M sol <<< "x" >/dev/null 2>"$t/err"; rc=$?
 check "limit mid-run, no changes: rerun on Claude" 'arg sonnet && grep -q "rerunning on Claude" "$t/err" && [ $rc = 0 ]'
+rm -f "$t/args"; FAKE_CX=nomodel CW_CODEX=1 CW_CODEX_TTL=0 "$here/bin/cw" coder -M sol <<< "x" >/dev/null 2>"$t/err"; rc=$?
+check "model the plan rejects, no changes: rerun on Claude" 'arg sonnet && grep -q "codex stopped (model_unavailable), no file changes; rerunning on Claude" "$t/err" && [ $rc = 0 ]'
 rm -f "$t/args"; git stash -qu 2>/dev/null; FAKE_CX=edit CW_CODEX=1 CW_CODEX_TTL=0 "$here/bin/cw" coder -M sol <<< "x" >/dev/null 2>"$t/err"; rc=$?
 check "limit mid-run with changes: stops for the lead" '[ ! -e "$t/args" ] && [ $rc != 0 ] && grep -q "usage_limit" "$t/err"'
 git checkout -q -- a.txt 2>/dev/null
@@ -314,6 +318,9 @@ check "fallback: 401 failure does not hop" '[ $rc != 0 ] && [ "$(cat "$t/calls")
 : > "$t/calls"
 CW_PRIORITY=api:claude FAKE_DRY=api "$here/bin/cw" coder <<< "x" >/dev/null 2>"$t/err"; rc=$?
 check "fallback: real usage limit still hops to next provider" '[ "$(head -1 "$t/calls")" = "api " ] && [ "$(sed -n 2p "$t/calls" | cut -c1-4)" != "api " ] && grep -q "api stopped (usage_limit); trying next provider" "$t/err" && ! grep -q "not falling back" "$t/err"'
+: > "$t/calls"; rm -f "$CW_LOG_DIR/dirs/.api-spent"
+CW_PRIORITY=api:claude FAKE_DRY=api-model "$here/bin/cw" coder <<< "x" >/dev/null 2>"$t/err"; rc=$?
+check "fallback: a model the key cannot use hops on, credit not marked spent" '[ $rc = 0 ] && [ "$(head -1 "$t/calls")" = "api " ] && [ "$(wc -l < "$t/calls" | tr -d " ")" = 2 ] && grep -q "api stopped (model_unavailable); trying next provider" "$t/err" && [ ! -e "$CW_LOG_DIR/dirs/.api-spent" ]'
 rm -f "$CW_LOG_DIR/dirs/.api-spent"
 CW_PRIORITY="" CW_CODEX=1 FAKE_USED=95 "$here/bin/cw" scout <<< "x" >/dev/null 2>"$t/err"; rc=$?
 check "empty priority: legacy Codex threshold and no provider diagnostic" '[ $rc = 0 ] && arg haiku && grep -q "Codex limit at 95% used" "$t/err" && ! grep -q "cw: provider=" "$t/err"'
@@ -332,6 +339,9 @@ check "priority: plan change refreshes the catalog; no Sol on the plan skips Cod
 rm -f "$t/args"
 FAKE_PLAN=free FAKE_CATALOG=luna "$here/bin/cw" scout <<< "x" >/dev/null 2>"$t/err"; rc=$?
 check "priority: the same plan still runs Luna scouts on Codex" '[ $rc = 0 ] && cx gpt-6-luna && [ ! -e "$t/args" ]'
+rm -f "$t/args" "$t/cxargs"
+FAKE_CX=nomodel "$here/bin/cw" coder <<< "x" >/dev/null 2>"$t/err"; rc=$?
+check "priority: a Codex model the plan rejects at run time reruns on the next provider" '[ $rc = 0 ] && arg sonnet && grep -q "codex stopped (model_unavailable), no file changes; trying next provider" "$t/err"'
 export CW_PRIORITY=api:claude
 : > "$t/calls"
 FAKE_DRY=api "$here/bin/cw" coder -M opus <<< "x" >/dev/null 2>"$t/err"; rc=$?
@@ -466,6 +476,7 @@ cat > "$t/bin/agy" <<'A'
 #!/usr/bin/env bash
 if [ "$2" = /usage ]; then printf 'Gemini Models\tWeekly Limit Remaining\t%s%%\tx\nGemini Models\tFive Hour Limit Remaining\t90%%\tx\n' "${FAKE_AGY_LEFT:-80}"; exit 0; fi
 printf '%s\n' "$@" > "$FAKE/agyargs"; printf '%s' "$HOME" > "$FAKE/agyhome"
+[ -n "${FAKE_AGY_NOMODEL:-}" ] && { echo '{"event":"init","conversation_id":"c-1"}'; echo 'Error: model gemini-4-hydrogen-low not found' >&2; exit 1; }
 [ -n "${FAKE_AGY_LIMIT:-}" ] && { echo '{"event":"init","conversation_id":"c-1"}'; echo 'RESOURCE_EXHAUSTED: quota' >&2; exit 1; }
 echo '{"event":"init","conversation_id":"c-1"}'
 echo '{"event":"step_update","step_update":{"step_type":"tool","state":"ACTIVE","tool_name":"read_file","tool_info":{"parameters":{"Path":"/r/a.txt"}}}}'
@@ -491,6 +502,8 @@ CW_PRIORITY=agy:claude FAKE_AGY_LEFT=1 "$here/bin/cw" scout <<< "x" >/dev/null 2
 check "agy: low Gemini quota skips agy" '[ $rc = 0 ] && grep -q "skipped agy: Gemini quota at 90% (5h) / 1% (week) left" "$t/err"'
 CW_PRIORITY=agy:claude FAKE_AGY_LIMIT=1 "$here/bin/cw" scout <<< "x" >/dev/null 2>"$t/err"; rc=$?
 check "agy: quota out mid-run reruns fresh on the next provider" '[ $rc = 0 ] && grep -q "agy stopped (usage_limit), no file changes; trying next provider" "$t/err" && ! arg --resume'
+CW_PRIORITY=agy:claude FAKE_AGY_NOMODEL=1 "$here/bin/cw" scout <<< "x" >/dev/null 2>"$t/err"; rc=$?
+check "agy: a model the account cannot use reruns on the next provider" '[ $rc = 0 ] && grep -q "agy stopped (model_unavailable), no file changes; trying next provider" "$t/err"'
 rm -f "$t/bin/agy" "$t/bin/sandbox-exec"; unset CW_AGY_HOME CW_AGY_TTL
 
 "$here/bin/cwwt" rm w1 >/dev/null 2>&1
