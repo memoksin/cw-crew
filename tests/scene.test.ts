@@ -1,18 +1,58 @@
 import { expect, test } from 'claude-code/testing'
 
 import {
-  ALL_POSES, BIG_H, BIG_W, CLEAR, bigSprite, frameCount, imageSource, lookAt, lookKey, smallSprite, SMALL_H, SMALL_W,
+  ALL_POSES,
+  BIG_H,
+  BIG_W,
+  CLEAR,
+  bigSprite,
+  frameCount,
+  imageSource,
+  lookAt,
+  lookKey,
+  smallSprite,
+  SMALL_H,
+  SMALL_W,
 } from '../hooks/creatures'
-import { KEEP_MS, isShelved, shelved, modelLabel, msysToWin, buildWorkers, DETAIL_ROWS, drawDetail, drawScene, gauges, layout, runState, sceneRows, sceneSvg, type Meta, type Run } from '../hooks/scene'
+import {
+  KEEP_MS,
+  isShelved,
+  shelved,
+  modelLabel,
+  msysToWin,
+  buildWorkers,
+  DETAIL_ROWS,
+  drawDetail,
+  drawScene,
+  gauges,
+  layout,
+  runState,
+  sceneRows,
+  sceneSvg,
+  type Meta,
+  type Run,
+} from '../hooks/scene'
 
 const T0 = 1_791_562_000
 const meta = (over: Partial<Meta> = {}): Meta => ({
-  role: 'scout', model: 'haiku', session: 's', resume: '', task: 'Find callers', start: T0, tmo: 1200, web: false, pid: 1, ...over,
+  role: 'scout',
+  model: 'haiku',
+  session: 's',
+  resume: '',
+  task: 'Find callers',
+  start: T0,
+  tmo: 1200,
+  web: false,
+  pid: 1,
+  ...over,
 })
 
 test('a question parks the worker and a resume continues the same one', async () => {
   const asked: Run = {
-    id: 'a', meta: meta(), rc: 0, question: 'snake_case or camelCase?',
+    id: 'a',
+    meta: meta(),
+    rc: 0,
+    question: 'snake_case or camelCase?',
     events: [
       { e: 'init', t: T0 * 1000 + 100 },
       { e: 'tool', tool: 'Bash', arg: 'rg -n speed src', t: T0 * 1000 + 500 },
@@ -25,8 +65,12 @@ test('a question parks the worker and a resume continues the same one', async ()
   expect(w?.question).toBe('snake_case or camelCase?')
 
   const resumed: Run = {
-    id: 'b', meta: meta({ resume: 'sid-1', start: T0 + 10, task: 'ANSWER: snake_case' }),
-    events: [{ e: 'init', t: (T0 + 10) * 1000 + 50 }, { e: 'tool', tool: 'Edit', arg: 'src/player.gd', t: (T0 + 10) * 1000 + 200 }],
+    id: 'b',
+    meta: meta({ resume: 'sid-1', start: T0 + 10, task: 'ANSWER: snake_case' }),
+    events: [
+      { e: 'init', t: (T0 + 10) * 1000 + 50 },
+      { e: 'tool', tool: 'Edit', arg: 'src/player.gd', t: (T0 + 10) * 1000 + 200 },
+    ],
   }
   const later = buildWorkers([resumed, asked], (T0 + 12) * 1000)
   expect(later.length).toBe(1)
@@ -39,7 +83,8 @@ test('a question parks the worker and a resume continues the same one', async ()
 
 test('a permission denial shows as blocked, then fades to thinking', async () => {
   const run: Run = {
-    id: 'c', meta: meta({ role: 'coder', model: 'sonnet' }),
+    id: 'c',
+    meta: meta({ role: 'coder', model: 'sonnet' }),
     events: [
       { e: 'init', t: T0 * 1000 + 100 },
       { e: 'tool', tool: 'Bash', arg: 'rm -rf build', t: T0 * 1000 + 1000 },
@@ -54,7 +99,8 @@ test('a permission denial shows as blocked, then fades to thinking', async () =>
 
 test('a resume that replays the old result first keeps working', async () => {
   const run: Run = {
-    id: 'r', meta: meta({ resume: 'sid-1', tmo: 7200 }),
+    id: 'r',
+    meta: meta({ resume: 'sid-1', tmo: 7200 }),
     events: [
       { e: 'init', sid: 'sid-1', t: T0 * 1000 + 100 },
       { e: 'result', ok: true, sub: 'success', sid: 'sid-1', turns: 0, t: T0 * 1000 + 101 },
@@ -75,7 +121,9 @@ test('a run that died without a result is failed', async () => {
 
 test('the scene fills exactly cols x rows cells of printable glyphs', async () => {
   const runs: Run[] = ['scout', 'coder', 'coder'].map((role, i) => ({
-    id: `r${i}`, meta: meta({ role: role as Meta['role'], start: T0 + i }), events: [{ e: 'think', t: T0 * 1000 + 50 }],
+    id: `r${i}`,
+    meta: meta({ role: role as Meta['role'], start: T0 + i }),
+    events: [{ e: 'think', t: T0 * 1000 + 50 }],
   }))
   const ws = buildWorkers(runs, T0 * 1000 + 4000)
   for (const cols of [40, 60, 100]) {
@@ -90,7 +138,9 @@ test('the scene fills exactly cols x rows cells of printable glyphs', async () =
 
 test('an overflowing crew fits the pane: cards, then one-line rows, then a +N row', async () => {
   const runs: Run[] = Array.from({ length: 9 }, (_, i) => ({
-    id: `o${i}`, meta: meta({ start: T0 + i }), events: [{ e: 'think', t: T0 * 1000 + 50 }],
+    id: `o${i}`,
+    meta: meta({ start: T0 + i }),
+    events: [{ e: 'think', t: T0 * 1000 + 50 }],
     ...(i < 4 ? { rc: 0 } : {}),
   }))
   const now = T0 * 1000 + 4000
@@ -116,7 +166,7 @@ test('cards sort by rank, and finished workers shrink to lines after KEEP_MS ins
   const late = T0 * 1000 + KEEP_MS + 60_000
   const ws = buildWorkers(runs, late)
   expect(ws.length).toBe(2)
-  const old = ws.filter(w => isShelved(w, late)).length
+  const old = ws.filter((w) => isShelved(w, late)).length
   expect(old).toBe(1)
   expect(layout(2, 60, 256, old)).toEqual({ rows: 2 + 6 + 1, cards: 1, lines: 1, more: 0 })
   expect(drawScene(ws, 60, late).rows).toBe(9)
@@ -124,34 +174,60 @@ test('cards sort by rank, and finished workers shrink to lines after KEEP_MS ins
 
 test('two resumes of one sid, the first killed before its result, stay one worker', async () => {
   const first: Run = {
-    id: 'k1', meta: meta({ role: 'coder' }), rc: 0,
-    events: [{ e: 'init', t: T0 * 1000 + 100 }, { e: 'result', ok: true, sid: 'sid-k', turns: 5, out: 10, t: T0 * 1000 + 900 }],
+    id: 'k1',
+    meta: meta({ role: 'coder' }),
+    rc: 0,
+    events: [
+      { e: 'init', t: T0 * 1000 + 100 },
+      { e: 'result', ok: true, sid: 'sid-k', turns: 5, out: 10, t: T0 * 1000 + 900 },
+    ],
   }
   const killed: Run = {
-    id: 'k2', meta: meta({ role: 'coder', resume: 'sid-k', start: T0 + 10 }), rc: 143,
-    events: [{ e: 'init', t: (T0 + 10) * 1000 + 100 }, { e: 'error', t: (T0 + 20) * 1000 }],
+    id: 'k2',
+    meta: meta({ role: 'coder', resume: 'sid-k', start: T0 + 10 }),
+    rc: 143,
+    events: [
+      { e: 'init', t: (T0 + 10) * 1000 + 100 },
+      { e: 'error', t: (T0 + 20) * 1000 },
+    ],
   }
   const again: Run = {
-    id: 'k3', meta: meta({ role: 'coder', resume: 'sid-k', start: T0 + 30 }), rc: 0,
-    events: [{ e: 'init', t: (T0 + 30) * 1000 + 100 }, { e: 'result', ok: true, sid: 'sid-k', turns: 2, out: 5, t: (T0 + 40) * 1000 }],
+    id: 'k3',
+    meta: meta({ role: 'coder', resume: 'sid-k', start: T0 + 30 }),
+    rc: 0,
+    events: [
+      { e: 'init', t: (T0 + 30) * 1000 + 100 },
+      { e: 'result', ok: true, sid: 'sid-k', turns: 2, out: 5, t: (T0 + 40) * 1000 },
+    ],
   }
   const ws = buildWorkers([first, killed, again], (T0 + 50) * 1000)
   expect(ws.length).toBe(1)
   expect(ws[0]?.state).toBe('done')
-  expect(new Set(ws.map(w => w.key)).size).toBe(ws.length)
+  expect(new Set(ws.map((w) => w.key)).size).toBe(ws.length)
 })
 
 test('a timed-out run chains its resume through the init sid; a renamed resume shows its own name, task and clock', async () => {
   const timedOut: Run = {
-    id: 't1', meta: meta({ role: 'coder', name: 'camera_assist', task: 'Camera assist' }), rc: 142,
-    events: [{ e: 'init', sid: 'sid-t', t: T0 * 1000 + 100 }, { e: 'tool', tool: 'Edit', arg: 'src/main.gd', t: T0 * 1000 + 500 }],
+    id: 't1',
+    meta: meta({ role: 'coder', name: 'camera_assist', task: 'Camera assist' }),
+    rc: 142,
+    events: [
+      { e: 'init', sid: 'sid-t', t: T0 * 1000 + 100 },
+      { e: 'tool', tool: 'Edit', arg: 'src/main.gd', t: T0 * 1000 + 500 },
+    ],
   }
   const finish: Run = {
-    id: 't2', meta: meta({ role: 'coder', name: 'camera_assist', resume: 'sid-t', start: T0 + 100, task: 'You hit the time limit' }), rc: 0,
-    events: [{ e: 'init', sid: 'sid-t', t: (T0 + 100) * 1000 + 50 }, { e: 'result', ok: true, sid: 'sid-t', turns: 3, out: 5, t: (T0 + 200) * 1000 }],
+    id: 't2',
+    meta: meta({ role: 'coder', name: 'camera_assist', resume: 'sid-t', start: T0 + 100, task: 'You hit the time limit' }),
+    rc: 0,
+    events: [
+      { e: 'init', sid: 'sid-t', t: (T0 + 100) * 1000 + 50 },
+      { e: 'result', ok: true, sid: 'sid-t', turns: 3, out: 5, t: (T0 + 200) * 1000 },
+    ],
   }
   const fix: Run = {
-    id: 't3', meta: meta({ role: 'coder', name: 'camera_fix', resume: 'sid-t', start: T0 + 300, task: 'Playtest fixes' }),
+    id: 't3',
+    meta: meta({ role: 'coder', name: 'camera_fix', resume: 'sid-t', start: T0 + 300, task: 'Playtest fixes' }),
     events: [{ e: 'init', sid: 'sid-t', t: (T0 + 300) * 1000 + 50 }],
   }
   const now = (T0 + 360) * 1000
@@ -168,25 +244,28 @@ test('a timed-out run chains its resume through the init sid; a renamed resume s
 
 test('each card gets a details button over its name, inside the card', async () => {
   const runs: Run[] = ['x', 'y'].map((id, i) => ({
-    id, meta: meta({ role: 'coder', name: id, start: T0 + i }), events: [{ e: 'init', t: (T0 + i) * 1000 }],
+    id,
+    meta: meta({ role: 'coder', name: id, start: T0 + i }),
+    events: [{ e: 'init', t: (T0 + i) * 1000 }],
   }))
   const now = (T0 + 5) * 1000
   const ws = buildWorkers(runs, now)
-  expect(ws.map(w => w.runIds)).toEqual([['x'], ['y']])
+  expect(ws.map((w) => w.runIds)).toEqual([['x'], ['y']])
   const cols = 100
   const { hits, rows } = drawScene(ws, cols, now)
-  expect(hits.map(h => h.key)).toEqual(ws.map(w => w.key))
+  expect(hits.map((h) => h.key)).toEqual(ws.map((w) => w.key))
   for (const h of hits) {
     expect(h.y).toBeLessThan(rows)
     expect(h.x + h.label.length).toBeLessThan(cols)
-    expect(h.w).toBe(h.label.length)   // the name, drawn in the card
+    expect(h.w).toBe(h.label.length) // the name, drawn in the card
     expect(h.h).toBe(1)
   }
 })
 
 test('a turn-limited run that cw auto-continues is never shown as failed', async () => {
   const seg: Run = {
-    id: 'm1', meta: meta({ role: 'coder', model: 'sonnet' }),
+    id: 'm1',
+    meta: meta({ role: 'coder', model: 'sonnet' }),
     events: [
       { e: 'tool', tool: 'Write', arg: 'a.txt', t: T0 * 1000 + 300 },
       { e: 'result', ok: false, sub: 'error_max_turns', sid: 'sid-m', turns: 3, out: 9, t: T0 * 1000 + 900 },
@@ -204,14 +283,20 @@ test('a turn-limited run that cw auto-continues is never shown as failed', async
 })
 
 test('every role, model and state has a drawn sprite at both sizes in every frame', async () => {
-  for (const [role, opus] of [['scout', false], ['reviewer', false], ['coder', false], ['coder', true]] as const) {
+  for (const [role, opus] of [
+    ['scout', false],
+    ['reviewer', false],
+    ['coder', false],
+    ['coder', true],
+  ] as const) {
     for (const state of ALL_POSES) {
       for (let frame = 0; frame < frameCount(state); frame++) {
         const look = { role, opus, state, frame, blink: false }
-        const big = bigSprite(look), small = smallSprite(look)
+        const big = bigSprite(look),
+          small = smallSprite(look)
         expect([big.w, big.h, small.w, small.h]).toEqual([BIG_W, BIG_H, SMALL_W, SMALL_H])
-        expect(big.px.filter(c => c !== CLEAR).length > 300).toBe(true)
-        expect(small.px.filter(c => c !== CLEAR).length > 20).toBe(true)
+        expect(big.px.filter((c) => c !== CLEAR).length > 300).toBe(true)
+        expect(small.px.filter((c) => c !== CLEAR).length > 20).toBe(true)
       }
     }
   }
@@ -240,7 +325,9 @@ test('frames loop on the clock, a state change restarts its intro, Opus shows in
 
 test('in image mode each card leaves its sprite cells blank and lists one Image spot', async () => {
   const runs: Run[] = ['scout', 'coder', 'coder'].map((role, i) => ({
-    id: `i${i}`, meta: meta({ role: role as Meta['role'], start: T0 + i }), events: [{ e: 'think', t: T0 * 1000 + 50 }],
+    id: `i${i}`,
+    meta: meta({ role: role as Meta['role'], start: T0 + i }),
+    events: [{ e: 'think', t: T0 * 1000 + 50 }],
   }))
   const now = T0 * 1000 + 4000
   const ws = buildWorkers(runs, now)
@@ -248,14 +335,15 @@ test('in image mode each card leaves its sprite cells blank and lists one Image 
   const pics = drawScene(ws, 140, now, undefined, true)
   expect(cells.spots.length).toBe(0)
   expect(pics.rows).toBe(cells.rows)
-  expect(pics.spots.map(s => s.key)).toEqual(['s0', 's1', 's2'])
+  expect(pics.spots.map((s) => s.key)).toEqual(['s0', 's1', 's2'])
   for (const s of pics.spots) {
-    for (let y = s.y; y < s.y + 4; y++) for (let x = s.x; x < s.x + 15; x++) {
-      expect(pics.words[(y * 140 + x) * 3]).toBe(0x20)
-    }
+    for (let y = s.y; y < s.y + 4; y++)
+      for (let x = s.x; x < s.x + 15; x++) {
+        expect(pics.words[(y * 140 + x) * 3]).toBe(0x20)
+      }
   }
   expect(drawScene([], 40, now, undefined, true).spots.length).toBe(2)
-  expect(drawScene([], 60, now, undefined, true).spots.map(s => s.alt)).toEqual(['scout asleep', 'coder asleep', 'reviewer asleep'])
+  expect(drawScene([], 60, now, undefined, true).spots.map((s) => s.alt)).toEqual(['scout asleep', 'coder asleep', 'reviewer asleep'])
 })
 
 test('the acceptance run after the result shows as testing, then done or failed', async () => {
@@ -319,8 +407,13 @@ test('motion is gentle: a loop frame moves few pixels from the one before it', a
 
 test('a card shows the activity strip, the quiet warning and a budget bar', async () => {
   const run: Run = {
-    id: 'q', meta: meta({ tmo: 100 }),
-    events: [{ e: 'init', t: T0 * 1000 + 100 }, { e: 'tool', tool: 'Read', arg: 'src/a.gd', t: T0 * 1000 + 2000 }, { e: 'text', t: T0 * 1000 + 3000 }],
+    id: 'q',
+    meta: meta({ tmo: 100 }),
+    events: [
+      { e: 'init', t: T0 * 1000 + 100 },
+      { e: 'tool', tool: 'Read', arg: 'src/a.gd', t: T0 * 1000 + 2000 },
+      { e: 'text', t: T0 * 1000 + 3000 },
+    ],
   }
   const now = T0 * 1000 + 80_000
   const ws = buildWorkers([run], now)
@@ -331,14 +424,26 @@ test('a card shows the activity strip, the quiet warning and a budget bar', asyn
   expect(text.includes('▃') || text.includes('▂')).toBe(true)
   // 80 s of a 100 s budget: the time limit is the closest one, red on the bottom edge and named on the card
   expect(text.includes('time 0:20 left')).toBe(true)
-  const B = 2 + 5, i = (B * 60 + 2) * 3, fg = words[i + 1] ?? 0
+  const B = 2 + 5,
+    i = (B * 60 + 2) * 3,
+    fg = words[i + 1] ?? 0
   expect(words[i]).toBe(0x2580)
   expect([fg >> 16 > 0xd0, ((fg >> 8) & 255) < 0x70]).toEqual([true, true])
 })
 
 test('a finished coder carries its context, cost, cache, diff and test result through a resume', async () => {
   const first: Run = {
-    id: 'f1', meta: meta({ role: 'coder', model: 'claude-sonnet-5-5', maxt: 80, wt: 'api', effort: 'medium', effort_src: 'jev', effort_p: 'l10 m70 h20' }), rc: 0,
+    id: 'f1',
+    meta: meta({
+      role: 'coder',
+      model: 'claude-sonnet-5-5',
+      maxt: 80,
+      wt: 'api',
+      effort: 'medium',
+      effort_src: 'jev',
+      effort_p: 'l10 m70 h20',
+    }),
+    rc: 0,
     events: [
       { e: 'init', sid: 'sid-f', t: T0 * 1000 },
       { e: 'tool', tool: 'Edit', arg: 'a.ts', ctx: 30_000, mid: 'm1', t: T0 * 1000 + 100 },
@@ -349,14 +454,29 @@ test('a finished coder carries its context, cost, cache, diff and test result th
     ],
   }
   const live: Run = {
-    id: 'f2', meta: meta({ role: 'coder', model: 'claude-sonnet-5-5', resume: 'sid-f', start: T0 + 10, maxt: 80, cont: true }),
-    events: [{ e: 'init', sid: 'sid-f', t: (T0 + 10) * 1000 }, { e: 'tool', tool: 'Read', arg: 'b.ts', mid: 'm3', t: (T0 + 10) * 1000 + 50 }],
+    id: 'f2',
+    meta: meta({ role: 'coder', model: 'claude-sonnet-5-5', resume: 'sid-f', start: T0 + 10, maxt: 80, cont: true }),
+    events: [
+      { e: 'init', sid: 'sid-f', t: (T0 + 10) * 1000 },
+      { e: 'tool', tool: 'Read', arg: 'b.ts', mid: 'm3', t: (T0 + 10) * 1000 + 50 },
+    ],
   }
   const [done] = buildWorkers([first], (T0 + 5) * 1000)
-  expect(done).toMatchObject({ ctx: 42_000, win: 200_000, cost: 0.05, cin: 60_000, add: 30, del: 4, files: 2, wt: 'api', effortSrc: 'jev', runTurns: 2 })
+  expect(done).toMatchObject({
+    ctx: 42_000,
+    win: 200_000,
+    cost: 0.05,
+    cin: 60_000,
+    add: 30,
+    del: 4,
+    files: 2,
+    wt: 'api',
+    effortSrc: 'jev',
+    runTurns: 2,
+  })
   expect(done?.accept).toEqual({ ok: false, rc: 1 })
   const g = gauges(done!, (T0 + 5) * 1000)
-  expect(g.map(x => x.name)).toEqual(['context', 'turns', 'time'])
+  expect(g.map((x) => x.name)).toEqual(['context', 'turns', 'time'])
   expect(g[0]?.value).toBe('21%')
   expect(g[1]?.value).toBe('2/80')
   const [w] = buildWorkers([first, live], (T0 + 12) * 1000)
@@ -366,7 +486,8 @@ test('a finished coder carries its context, cost, cache, diff and test result th
   const { words, rows } = drawDetail(done!, 70, (T0 + 5) * 1000)
   expect(rows).toBe(DETAIL_ROWS)
   const text = String.fromCodePoint(...Array.from({ length: words.length / 3 }, (_, i) => words[i * 3] ?? 32))
-  for (const s of ['context', '42.0k / 200.0k', '2/80', '$0.05', 'cache 75%', 'jev 70%', 'api', '+30 −4 · 2 files', '✗ test']) expect(text).toContain(s)
+  for (const s of ['context', '42.0k / 200.0k', '2/80', '$0.05', 'cache 75%', 'jev 70%', 'api', '+30 −4 · 2 files', '✗ test'])
+    expect(text).toContain(s)
 })
 
 test('the header sums the crew cost and shows its share of the 5-hour limit', () => {
@@ -389,7 +510,8 @@ test('sceneSvg turns half-blocks into rects and text into text', () => {
 })
 
 test('sceneSvg never puts a space in a text run, so no surface can stretch one', () => {
-  const D = 0x01000000, c = 0x4fd1c5
+  const D = 0x01000000,
+    c = 0x4fd1c5
   // Same colour on both sides of a gap: one run would span it.
   const words = Uint32Array.of(0x2503, c, D, 0x20, D, D, 0x20, D, D, 0x64, c, D)
   const svg = sceneSvg(words, 4, 1)
@@ -406,14 +528,20 @@ test('msysToWin maps /c/... to C:/... and leaves other paths alone', () => {
 
 test('a reviewer gets its own names, colour, owl in glasses and 20-turn budget', async () => {
   const runs: Run[] = ['reviewer', 'scout', 'reviewer'].map((role, i) => ({
-    id: `v${i}`, meta: meta({ role: role as Meta['role'], model: role === 'reviewer' ? 'claude-sonnet-5-5' : 'haiku', start: T0 + i }),
+    id: `v${i}`,
+    meta: meta({ role: role as Meta['role'], model: role === 'reviewer' ? 'claude-sonnet-5-5' : 'haiku', start: T0 + i }),
     events: [{ e: 'think', t: T0 * 1000 + 50 }],
   }))
   const ws = buildWorkers(runs, T0 * 1000 + 4000)
-  expect(ws.map(w => [w.role, w.name, w.maxTurns])).toEqual([['reviewer', 'LENS', 20], ['scout', 'KIRI', 40], ['reviewer', 'OPAL', 20]])
+  expect(ws.map((w) => [w.role, w.name, w.maxTurns])).toEqual([
+    ['reviewer', 'LENS', 20],
+    ['scout', 'KIRI', 40],
+    ['reviewer', 'OPAL', 20],
+  ])
   const look = lookAt('reviewer', 'claude-sonnet-5-5', 'think', T0 * 1000, T0 * 1000, 0)
   expect(imageSource(look, '/mod').file.startsWith('/mod/frames/reviewer-think-')).toBe(true)
-  const scout = bigSprite({ ...look, role: 'scout' }).px, rev = bigSprite(look).px
+  const scout = bigSprite({ ...look, role: 'scout' }).px,
+    rev = bigSprite(look).px
   expect(rev.some((c, i) => c !== scout[i])).toBe(true)
   // An Opus reviewer keeps the uncrowned owl: frames/ has no reviewer_opus files.
   expect(lookAt('reviewer', 'claude-opus-5-5', 'think', 0, 0, 0).opus).toBe(false)
@@ -433,11 +561,15 @@ test('a Codex worker shows its quota gauge and home on the card', () => {
   expect(at(drawDetail(ws[0]!, 100, now).words)).toContain('quota')
   // a worker without quota meta: no quota gauge
   const plain = buildWorkers([{ id: 'p', meta: meta(), events: [{ e: 'init', t: T0 * 1000 + 100 }] }], now)
-  expect(gauges(plain[0]!, now).map(g => g.name)).toEqual(['context', 'turns', 'time'])
+  expect(gauges(plain[0]!, now).map((g) => g.name)).toEqual(['context', 'turns', 'time'])
 })
 test('an agy worker tags its quota gauge gem', () => {
   const quota = { home: 'agy', bucket: 'Gemini Models', five: 90, week: 80 }
-  const run: Run = { id: 'a', meta: meta({ model: 'agy/gemini-4-hydrogen-low', provider: 'agy', quota }), events: [{ e: 'init', t: T0 * 1000 + 100 }] }
+  const run: Run = {
+    id: 'a',
+    meta: meta({ model: 'agy/gemini-4-hydrogen-low', provider: 'agy', quota }),
+    events: [{ e: 'init', t: T0 * 1000 + 100 }],
+  }
   const now = T0 * 1000 + 1000
   const q = gauges(buildWorkers([run], now)[0]!, now)[0]!
   expect([q.short, q.value, q.note]).toEqual(['gem', '80% left', 'agy: 5h 90% · wk 80%'])
@@ -453,12 +585,17 @@ test('a tool note shows what the worker is doing and clears on the next plain st
 
 test('the context window falls back to a per-model default, and a real one from the run wins', async () => {
   const run = (model: string, win?: number): Run => ({
-    id: model, meta: meta({ role: 'coder', model }),
-    events: [{ e: 'init', sid: 's-' + model, t: T0 * 1000 }, { e: 'tool', tool: 'Read', arg: 'a.ts', ctx: 1000, mid: 'm1', t: T0 * 1000 + 10 },
-      ...(win ? [{ e: 'result' as const, ok: true, sid: 's-' + model, turns: 1, win, t: T0 * 1000 + 20 }] : [])],
+    id: model,
+    meta: meta({ role: 'coder', model }),
+    events: [
+      { e: 'init', sid: 's-' + model, t: T0 * 1000 },
+      { e: 'tool', tool: 'Read', arg: 'a.ts', ctx: 1000, mid: 'm1', t: T0 * 1000 + 10 },
+      ...(win ? [{ e: 'result' as const, ok: true, sid: 's-' + model, turns: 1, win, t: T0 * 1000 + 20 }] : []),
+    ],
   })
   const win = (model: string, w?: number) => buildWorkers([run(model, w)], (T0 + 5) * 1000)[0]?.win
-  for (const m of ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-2', 'claude-sonnet[1m]']) expect(win(m)).toBe(1_000_000)
+  for (const m of ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-2', 'claude-sonnet[1m]'])
+    expect(win(m)).toBe(1_000_000)
   expect(win('gpt-6.1-sol')).toBe(200_000)
   expect(win('gpt-6-luna')).toBe(200_000)
   expect(win('gpt-6-astra')).toBe(200_000)
@@ -470,7 +607,8 @@ test('the context window falls back to a per-model default, and a real one from 
 
 test('a live Codex run gets its window from init, without a finished run', () => {
   const run: Run = {
-    id: 'live', meta: meta({ role: 'coder', model: 'codex/gpt-99-sol' }),
+    id: 'live',
+    meta: meta({ role: 'coder', model: 'codex/gpt-99-sol' }),
     events: [{ e: 'init', win: 950_000, t: T0 * 1000 }],
   }
   expect(runState(run, T0 * 1000 + 100).win).toBe(950_000)
@@ -490,25 +628,37 @@ test('the model label names any provider except the claude subscription', () => 
 })
 
 test('a Codex reasoning summary becomes the note of the next tool step', () => {
-  const run: Run = { id: 'n', meta: meta({ provider: 'codex' }), events: [
-    { e: 'think', note: 'Checking the tests', t: T0 * 1000 + 100 },
-    { e: 'tool', tool: 'Bash', arg: 'ls', note: 'ls', t: T0 * 1000 + 200 },
-    { e: 'tool', tool: 'Bash', arg: 'pwd', note: 'pwd', t: T0 * 1000 + 300 },
-  ] }
+  const run: Run = {
+    id: 'n',
+    meta: meta({ provider: 'codex' }),
+    events: [
+      { e: 'think', note: 'Checking the tests', t: T0 * 1000 + 100 },
+      { e: 'tool', tool: 'Bash', arg: 'ls', note: 'ls', t: T0 * 1000 + 200 },
+      { e: 'tool', tool: 'Bash', arg: 'pwd', note: 'pwd', t: T0 * 1000 + 300 },
+    ],
+  }
   expect(runState(run, T0 * 1000 + 400).note).toBe('pwd')
   expect(runState({ ...run, events: run.events.slice(0, 2) }, T0 * 1000 + 400).note).toBe('Checking the tests')
 })
 
 test('the worktree chip hides when it repeats the worker name', () => {
-  const at = (name: string) => buildWorkers([{ id: 'w', meta: meta({ name, wt: 'cc-esc', task: 'Fix the thing' }), events: [{ e: 'init', t: T0 * 1000 + 100 }] }], T0 * 1000 + 500)
-  const text = (name: string) => { const ws = drawScene(at(name), 100, T0 * 1000 + 500).words; return String.fromCodePoint(...Array.from({ length: ws.length / 3 }, (_, i) => ws[i * 3] ?? 32)) }
+  const at = (name: string) =>
+    buildWorkers(
+      [{ id: 'w', meta: meta({ name, wt: 'cc-esc', task: 'Fix the thing' }), events: [{ e: 'init', t: T0 * 1000 + 100 }] }],
+      T0 * 1000 + 500,
+    )
+  const text = (name: string) => {
+    const ws = drawScene(at(name), 100, T0 * 1000 + 500).words
+    return String.fromCodePoint(...Array.from({ length: ws.length / 3 }, (_, i) => ws[i * 3] ?? 32))
+  }
   expect(text('cc-esc')).not.toContain('⎇')
   expect(text('other')).toContain('⎇ cc-esc')
 })
 
 test('a tool stays the state until its result arrives, then falls back to thinking', async () => {
   const run: Run = {
-    id: 'p', meta: meta({ role: 'coder', model: 'sonnet' }),
+    id: 'p',
+    meta: meta({ role: 'coder', model: 'sonnet' }),
     events: [
       { e: 'init', t: T0 * 1000 + 100 },
       { e: 'tool', tool: 'Bash', arg: 'bun test', t: T0 * 1000 + 2000 },
@@ -521,7 +671,12 @@ test('a tool stays the state until its result arrives, then falls back to thinki
 
 test('a failed card says why; quota never drives the worst gauge; the worst gauge is always shown', () => {
   const t = T0 * 1000
-  const mk = (over: Partial<Run>, evs: Run['events'] = [{ e: 'init', t: t + 100 }]): Run => ({ id: 'f', meta: meta(), events: evs, ...over })
+  const mk = (over: Partial<Run>, evs: Run['events'] = [{ e: 'init', t: t + 100 }]): Run => ({
+    id: 'f',
+    meta: meta(),
+    events: evs,
+    ...over,
+  })
   const text = (words: Uint32Array) => String.fromCodePoint(...Array.from({ length: words.length / 3 }, (_, i) => words[i * 3] ?? 32))
   const why = (run: Run) => {
     const w = buildWorkers([run], t + 5000)[0]!
@@ -531,9 +686,28 @@ test('a failed card says why; quota never drives the worst gauge; the worst gaug
   expect(why(mk({ rc: 142 }))[1]).toContain('timed out')
   expect(why(mk({ rc: 137 }))[1]).toContain('killed')
   expect(why(mk({ rc: 1 }, [{ e: 'result', ok: false, sub: 'error_max_turns', t: t + 200 }]))[1]).toContain('turn limit')
-  expect(why(mk({ rc: 0 }, [{ e: 'result', ok: true, t: t + 200 }, { e: 'accept_end', ok: false, t: t + 300 }]))[1]).toContain('test failed')
+  expect(
+    why(
+      mk({ rc: 0 }, [
+        { e: 'result', ok: true, t: t + 200 },
+        { e: 'accept_end', ok: false, t: t + 300 },
+      ]),
+    )[1],
+  ).toContain('test failed')
   const quota = { home: 'codex', bucket: 'codex', five: 5, week: 90 }
-  const live = buildWorkers([{ id: 'q', meta: meta({ quota }), events: [{ e: 'init', t: t + 100 }, { e: 'tool', tool: 'Read', arg: 'a', t: t + 1900 }] }], t + 2000)[0]!
+  const live = buildWorkers(
+    [
+      {
+        id: 'q',
+        meta: meta({ quota }),
+        events: [
+          { e: 'init', t: t + 100 },
+          { e: 'tool', tool: 'Read', arg: 'a', t: t + 1900 },
+        ],
+      },
+    ],
+    t + 2000,
+  )[0]!
   const txt = text(drawScene([live], 120, t + 2000).words)
   expect(txt).not.toContain('gpt')
   expect(txt).toMatch(/(ctx|turns|time) /)

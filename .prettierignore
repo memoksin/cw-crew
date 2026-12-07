@@ -1,0 +1,12 @@
+# Prettier owns only the TypeScript/JavaScript sources; everything else has its own tooling.
+*
+!*/
+!*.ts
+!*.tsx
+!*.js
+frames/
+node_modules/
+.claude-plugin/
+.crew/
+.venv/
+.claude/

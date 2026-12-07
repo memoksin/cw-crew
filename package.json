@@ -2,7 +2,12 @@
   "name": "cw-crew-dev",
   "private": true,
   "type": "module",
-  "scripts": {},
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc -p . --noEmit",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "eslint": "10.16.0",
