@@ -3,3 +3,9 @@ node_modules/
 .DS_Store
 .serena/
 /.crew/
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
