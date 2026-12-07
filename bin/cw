@@ -43,7 +43,7 @@ base=""; ask=""; dir=$PWD; dir_set=""; resume=""; tmo=""; web=""; files=(); effo
 while getopts "C:r:t:wf:p:e:a:W:K:T:D:B:M:S:P:X" o; do
   case $o in B) base=$OPTARG ;; C) dir=$OPTARG; dir_set=1 ;; T) accept=$OPTARG ;; W) wtname=$OPTARG ;; K) keep+=(-K "$OPTARG") ;; r) resume=$OPTARG ;; t) tmo=$OPTARG ;; w) web=1 ;; f) files+=("$OPTARG") ;; p) prior+=("$OPTARG") ;; e) effort=$OPTARG ;; a) granted+=("$OPTARG") ;; D) adddirs+=(--add-dir "$OPTARG") ;; M) tier=$OPTARG ;; S) schema=$OPTARG ;; P) forced=$OPTARG ;; X) escalate=1 ;; *) usage ;; esac
 done
-priority=""; providers=()
+priority=""; providers=(); catalog=""; cat_read=""
 if [ -n "${CW_PRIORITY:-}" ] || [ -n "$forced" ]; then
   priority=1; IFS=: read -ra providers <<< "${CW_PRIORITY:-$forced}"
   [ ${#providers[@]} -gt 0 ] || { echo "cw: empty provider list" >&2; exit 2; }
@@ -187,9 +187,10 @@ fi
 # needs -a, or either limit window is at CW_CODEX_MAX percent used. A Claude session keeps resuming on Claude.
 codex_catalog() {
   local cache=$logdir/dirs/.codex-models
-  if [ ! -s "$cache" ] || ! perl -e 'exit(time - (stat $ARGV[0])[9] < $ARGV[1] ? 0 : 1)' "$cache" "${CW_CODEX_MODELS_TTL:-86400}"; then
+  # The catalog lists only the models the plan can use: a plan change (in the limits reading) makes it stale.
+  if [ ! -s "$cache" ] || [ "$(cat "$cache.plan" 2>/dev/null)" != "${cxplan:-}" ] || ! perl -e 'exit(time - (stat $ARGV[0])[9] < $ARGV[1] ? 0 : 1)' "$cache" "${CW_CODEX_MODELS_TTL:-86400}"; then
     if codex debug models > "$cache.$$" 2>/dev/null && jq -e '(if type == "array" then . else .models end) | type == "array"' "$cache.$$" >/dev/null 2>&1; then
-      mv "$cache.$$" "$cache"
+      mv "$cache.$$" "$cache"; printf '%s\n' "${cxplan:-}" > "$cache.plan"
     else
       rm -f "$cache.$$"
       return 1
@@ -207,6 +208,7 @@ codex_model() {
   newest=$(printf '%s' "$catalog" | jq -r --arg f "$1" '
     (if type == "array" then . else .models end) | map(select(.visibility == "list" and (.slug | test("^gpt-[0-9]+(\\.[0-9]+)*-" + $f + "$"))))
     | sort_by(.slug | split("-")[1] | split(".") | map(tonumber)) | last | .slug // empty' 2>/dev/null)
+  [ $# -lt 2 ] || fallback=$2
   printf '%s\n' "${pin:-${newest:-$fallback}}"
 }
 codex_available() {
@@ -224,8 +226,12 @@ codex_available() {
     fi
     used=$(jq -r '[.five, .week] | max' "$cache" 2>/dev/null)
     cx5=$(jq -r '100 - .five' "$cache" 2>/dev/null); cxw=$(jq -r '100 - .week' "$cache" 2>/dev/null)
+    cxplan=$(jq -r '.plan // empty' "$cache" 2>/dev/null)
+    case ${level:-$tier} in 1|luna) ct=luna ;; 2|sol) ct=sol ;; *) ct=astra ;; esac
     if [ -z "$used" ]; then why="no Codex limit reading (signed in? codex login)"
-    elif [ "${used%.*}" -ge "${CW_CODEX_MAX:-$max}" ]; then why="Codex limit at $used% used"; fi
+    elif [ "${used%.*}" -ge "${CW_CODEX_MAX:-$max}" ]; then why="Codex limit at $used% used"
+    elif [ -z "$resume" ] && { cat_read=1; catalog=$(codex_catalog); } && [ -z "$(codex_model "$ct" "")" ]; then
+      why="no Codex $ct model on this plan (${cxplan:-unknown})"; fi
   fi
   [ -n "$why" ] && return 1
   [ -z "$resume" ] || cdx=$(cat "$mark")
@@ -310,7 +316,7 @@ if [ -n "$priority" ]; then
   esac
   select_provider || { echo "cw: ${why:-no provider left}" >&2; exit 2; }
   if [ "$provider" = codex ]; then
-    catalog=$(codex_catalog)
+    [ -n "$cat_read" ] || catalog=$(codex_catalog)
     case $level in 1) cdx=$(codex_model luna) ;; 2) cdx=$(codex_model sol) ;; 3) cdx=$(codex_model astra) ;; esac
     [ -z "$resume" ] || cdx=$(cat "$logdir/dirs/$resume.codex")
     model=codex/$cdx; bucket=Codex; saved_model=""
@@ -343,7 +349,7 @@ if [ -n "$cdx" ]; then
     [ "$tier" = astra ] && [ "$role" = coder ] && model=opus
     echo "cw: $why, using $model" >&2; cdx=""
   else
-    catalog=$(codex_catalog)
+    [ -n "$cat_read" ] || catalog=$(codex_catalog)
     [ -n "$resume" ] || cdx=$(codex_model "$tier")
     model=codex/$cdx; bucket=Codex
     sp="$sp You run in an OS sandbox: writes outside the work dir, the network and .git are blocked, and a blocked call cannot be approved. Use your shell tool and apply_patch. Never spawn sub-agents and never wait for the user."

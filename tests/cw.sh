@@ -182,6 +182,7 @@ if [ "$1 $2" = 'debug models' ]; then
   echo call >> "$FAKE/catalog-calls"
   [ "${FAKE_CATALOG:-ok}" != fail ] || exit 1
   [ "${FAKE_CATALOG:-ok}" != invalid ] || { echo not-json; exit 0; }
+  [ "${FAKE_CATALOG:-ok}" != luna ] || { echo '{"models":[{"slug":"gpt-6-luna","visibility":"list"}]}'; exit 0; }
   echo '{"models":[
     {"slug":"gpt-6-luna","visibility":"list","context_window":272000,"effective_context_window_percent":95},
     {"slug":"gpt-6.9-sol","visibility":"list","context_window":500000,"effective_context_window_percent":95},
@@ -195,7 +196,7 @@ fi
 if [ "$1" = app-server ]; then
   read -r _; read -r _; read -r _
   echo '{"id":1,"result":{}}'
-  echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":'"${FAKE_USED:-20}"'},"secondary":{"usedPercent":3},"planType":"plus"}}}'
+  echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":'"${FAKE_USED:-20}"'},"secondary":{"usedPercent":3},"planType":"'"${FAKE_PLAN:-plus}"'"}}}'
   sleep 5; exit 0
 fi
 printf '%s\n' "$@" > "$FAKE/cxargs"; cat > "$FAKE/cxprompt"; printf '%s\n' "${UV_NO_SYNC:-}" > "$FAKE/cxuv"
@@ -325,6 +326,12 @@ check "priority: -M sonnet selects level 2 on Codex" '[ $rc = 0 ] && cx gpt-6.10
 rm -f "$t/cxargs"
 "$here/bin/cw" coder -P claude -M sonnet <<< "x" >/dev/null 2>"$t/err"; rc=$?
 check "priority: -P claude forces Claude without changing level" '[ $rc = 0 ] && arg sonnet && [ ! -e "$t/cxargs" ] && [ ! -s "$t/key" ]'
+rm -f "$t/args" "$t/cxargs"
+FAKE_PLAN=free FAKE_CATALOG=luna "$here/bin/cw" coder <<< "x" >/dev/null 2>"$t/err"; rc=$?
+check "priority: plan change refreshes the catalog; no Sol on the plan skips Codex before the run" '[ $rc = 0 ] && [ ! -e "$t/cxargs" ] && arg sonnet && grep -q "skipped codex: no Codex sol model on this plan" "$t/err"'
+rm -f "$t/args"
+FAKE_PLAN=free FAKE_CATALOG=luna "$here/bin/cw" scout <<< "x" >/dev/null 2>"$t/err"; rc=$?
+check "priority: the same plan still runs Luna scouts on Codex" '[ $rc = 0 ] && cx gpt-6-luna && [ ! -e "$t/args" ]'
 export CW_PRIORITY=api:claude
 : > "$t/calls"
 FAKE_DRY=api "$here/bin/cw" coder -M opus <<< "x" >/dev/null 2>"$t/err"; rc=$?
