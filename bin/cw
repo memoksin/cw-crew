@@ -311,7 +311,7 @@ select_provider() {
   return 1
 }
 prev=""; saved_model=""
-[ -n "$resume" ] && prev=$(grep -rlF --include='*.json' "\"session_id\":\"$resume\"" "$logdir" 2>/dev/null | sort | tail -1)
+[ -n "$resume" ] && prev=$(grep -lF "\"session_id\":\"$resume\"" "$logdir"/*.json "$logdir-archive"/*.json 2>/dev/null | sort | tail -1)
 if [ -z "$tier" ] && [ -n "$prev" ] && [ ! -f "$logdir/dirs/$resume.codex" ]; then
   saved_model=$(jq -r '.model // empty' "${prev%.json}.meta" 2>/dev/null)
 fi
@@ -543,8 +543,8 @@ if [ "${provider:-}" = agy ]; then
   aset=$(jq -nc --args '{permissions: {deny: ($ARGS.positional | unique)}}' "${adeny[@]}")
   case $role in scout) atools="read_file, run_command" ;; *) atools="read_file, write_file, edit_file, run_command" ;; esac
   [ -n "$web" ] && atools+=", search_web"
-  aname=cw-$role${web:+-web}
   sp="$sp You run in an OS sandbox: writes outside the work dir (scouts: all writes) and .git are blocked, secret files are unreadable, and a blocked call cannot be approved. Use run_command for shell commands (rg, git log, tests), read_file to read$([ "$role" = coder ] && echo ", edit_file and write_file to change files"). Open only files inside the workspace the task names. Cite path:line as plain text, no markdown links. No preamble, no restating the task. Never spawn sub-agents and never wait for the user."
+  aname=cw-$role${web:+-web}-$(printf '%s' "$sp" | cksum | cut -d' ' -f1)   # per prompt: workers in other repos share the agent dir
   put() { [ "$(cat "$1" 2>/dev/null)" = "$2" ] || { printf '%s\n' "$2" > "$1.$$" && mv "$1.$$" "$1"; }; }   # atomic: runs share it
   put "$ah/.gemini/antigravity-cli/agents/$aname.md" "$(printf -- '---\nname: %s\ndescription: cw-crew %s\ntools: [%s]\n---\n# Instructions\n%s' "$aname" "$role" "$atools" "$sp")"
   agyev='fromjson? |
@@ -776,17 +776,23 @@ esac
 # The note below is not a "[cw " line, so cwwait keeps waiting for the final one.
 # Only when the segment made progress: files changed and most tool calls did not fail. A worker that
 # loops on an error stops here with error_max_turns and the lead decides.
+fwd_flags() {   # flags a rerun (auto-continue, escalate) must carry over; appends to `again`
+  [ -n "$accept" ] && again+=(-T "$accept"); [ -n "$schema" ] && again+=(-S "$schema")
+  [ -z "$forced" ] || again+=(-P "$forced")
+  [ -z "$wtname" ] || again+=(-W "$wtname")
+  [ -z "$web" ] || again+=(-w)
+  [ -z "$tier" ] || again+=(-M "$tier")
+  [ -z "$escalate" ] || again+=(-X)
+  for g in "${granted[@]+"${granted[@]}"}"; do again+=(-a "$g"); done
+  for ((i=1; i<${#adddirs[@]}; i+=2)); do again+=(-D "${adddirs[i]}"); done
+}
 left=${CW_AUTO_CONTINUE:-1}
 if [ "$role" = coder ] && [ -n "$sid" ] && [ "$left" -gt 0 ] && [ "$(jq -r '.subtype // ""' "$log.json")" = error_max_turns ] \
    && [ "$tree1" != "$tree0" ] \
    && jq -se '(map(select(.e=="error")) | length) * 2 < (map(select(.e=="ok" or .e=="error")) | length)' "$log.events" >/dev/null 2>&1; then
   # no .done for this segment: the crew pane would toast it as failed; the resumed run (same pid) carries on
   echo "cw: turn limit hit after $(( $(date +%s) - start ))s, auto-continuing sid=$sid ($left left)" >&2
-  again=(-r "$sid" -t "$tmo"); [ -n "$accept" ] && again+=(-T "$accept"); [ -n "$schema" ] && again+=(-S "$schema")
-  [ -z "$forced" ] || again+=(-P "$forced")
-  [ -z "$escalate" ] || again+=(-X)
-  for g in "${granted[@]+"${granted[@]}"}"; do again+=(-a "$g"); done
-  for ((i=1; i<${#adddirs[@]}; i+=2)); do again+=(-D "${adddirs[i]}"); done
+  again=(-r "$sid" -t "$tmo"); fwd_flags
   rm -f "$live"
   CW_AUTO_CONTINUE=$((left - 1)) CW_CONT=1 exec "$0" coder "${again[@]}" <<< "You hit the turn limit mid-task. Continue exactly where you stopped; do not redo finished work. Finish the task, run the acceptance commands, then send the full report the task asks for."
 fi
@@ -832,10 +838,7 @@ if [ -n "$accept" ] && jq -e '.is_error | not' "$log.json" >/dev/null && [ -z "$
       else
         echo "cw: accept failed, escalating effort $effort→$neweff" >&2
         printf '{"e":"accept_end","ok":false,"rc":%s,"t":%s}\n' "$arc" "$(( $(date +%s) * 1000 ))" >> "$log.events"
-        again=(-r "$esid" -t "$tmo" -e "$neweff" -T "$accept"); [ -n "$schema" ] && again+=(-S "$schema")
-        [ -z "$forced" ] || again+=(-P "$forced")
-        for g in "${granted[@]+"${granted[@]}"}"; do again+=(-a "$g"); done
-        for ((i=1; i<${#adddirs[@]}; i+=2)); do again+=(-D "${adddirs[i]}"); done
+        again=(-r "$esid" -t "$tmo" -e "$neweff"); fwd_flags
         rm -f "$live"
         CW_ESCALATED=1 CW_CONT=1 exec "$0" coder "${again[@]}" <<< "Acceptance failed. Output below. Find the root cause and fix it; do not weaken the check.
 $(tail -20 "$log.accept")"

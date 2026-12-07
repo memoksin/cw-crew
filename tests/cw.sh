@@ -128,6 +128,19 @@ check "Claude resume keeps the newest model even with explicit effort" 'arg opus
 check "explicit -M wins over the resumed model" 'arg sonnet'
 FAKE_TURNS=1 "$here/bin/cw" coder -M opus -D "$t" -D "$r" <<< "x" >/dev/null 2>"$t/err"; rc=$?
 check "auto-continue keeps Opus and all -D dirs" '[ $rc = 0 ] && grep -q "auto-continuing sid=sid-1" "$t/err" && arg opus && arg --resume && [ "$(grep -c -- --add-dir "$t/args")" = 2 ] && arg "$t" && arg "$r"'
+FAKE_TURNS=1 "$here/bin/cw" coder -W wtc -M opus <<< "x" >/dev/null 2>"$t/err"; rc=$?
+check "auto-continue keeps -W and -M: wt in .meta, [cw WT] line, Opus" '[ $rc = 0 ] && grep -q "auto-continuing" "$t/err" && grep -q "^\[cw WT wtc " "$t/err" && jq -e ".wt == \"wtc\"" "$(ls -t "$CW_LOG_DIR"/*-coder-*.meta | head -1)" >/dev/null && arg opus && arg --resume'
+"$here/bin/cw" coder -X -e low -M opus -T false <<< "x" >/dev/null 2>"$t/err"; rc=$?
+check "escalate keeps -M and effort bump" 'grep -q "escalating effort low→medium" "$t/err" && arg opus && arg --resume && arg medium'
+"$here/bin/cwwt" rm wtc >/dev/null 2>&1
+# resume lookup: top-level and archived runs only
+mkdir -p "$CW_LOG_DIR-archive"; lm=$(ls -t "$CW_LOG_DIR"/*-coder-*.meta | head -1)
+"$here/bin/cw" coder -M opus <<< "x" >/dev/null 2>&1
+lm=$(ls -t "$CW_LOG_DIR"/*-coder-*.meta | head -1); lj=${lm%.meta}.json
+sed 's/"session_id":"sid-1"/"session_id":"sid-arch"/' "$lj" > "$CW_LOG_DIR-archive/${lj##*/}"; cp "$lm" "$CW_LOG_DIR-archive/${lm##*/}"
+rm -f "$CW_LOG_DIR"/*.json "$CW_LOG_DIR"/*.meta
+"$here/bin/cw" coder -r sid-arch <<< "x" >/dev/null 2>&1
+check "-r finds an archived run and reuses its model" 'arg opus && arg --resume'
 FAKE_STOP=142 "$here/bin/cw" coder -C "$t" <<< "x" >/dev/null 2>"$t/err"; rc=$?
 check "no result: newest init sid in timeout meta and resume directory" '[ $rc = 142 ] && grep -qE "^\[cw coder .* rc=142 sid=sid-stop [0-9]+s log=.*\.err\]$" "$t/err" && [ "$(cat "$CW_LOG_DIR/dirs/sid-stop")" = "$t" ]'
 FAKE_STOP=142 "$here/bin/cw" coder -C "$t" <<< "x" >"$t/out" 2>"$t/err"; rc=$?
@@ -509,9 +522,12 @@ A
 printf '#!/usr/bin/env bash\ncp "$2" "$FAKE/sb"; shift 2; exec "$@"\n' > "$t/bin/sandbox-exec"; chmod +x "$t/bin/agy" "$t/bin/sandbox-exec"
 export CW_LOG_DIR=$t/agy-logs CW_AGY_HOME=$t/ahome CW_AGY_TTL=0
 out=$(CW_PRIORITY=agy:claude "$here/bin/cw" scout <<< "x" 2>"$t/err"); rc=$?
-check "agy: scout runs Hydrogen in the box, quota and contract 2 in meta" '[ $rc = 0 ] && [ "$out" = "DONE agy" ] && grep -q "\[cw scout agy/gemini-4-hydrogen-low .* rc=0 success sid=c-1 turns=1" "$t/err" && grep -qx -- "--agent" "$t/agyargs" && grep -qx cw-scout "$t/agyargs" && [ "$(cat "$t/agyhome")" = "$CW_AGY_HOME" ] && jq -e ".quota.home == \"agy\" and .quota.week == 80 and .contract == 2" "$(ls -t "$CW_LOG_DIR"/*.meta | head -1)" >/dev/null'
+check "agy: scout runs Hydrogen in the box, quota and contract 2 in meta" '[ $rc = 0 ] && [ "$out" = "DONE agy" ] && grep -q "\[cw scout agy/gemini-4-hydrogen-low .* rc=0 success sid=c-1 turns=1" "$t/err" && grep -qx -- "--agent" "$t/agyargs" && grep -qx "cw-scout-[0-9]*" "$t/agyargs" && [ "$(cat "$t/agyhome")" = "$CW_AGY_HOME" ] && jq -e ".quota.home == \"agy\" and .quota.week == 80 and .contract == 2" "$(ls -t "$CW_LOG_DIR"/*.meta | head -1)" >/dev/null'
 check "agy: scout box blocks all work-dir writes, .git and deny list" '! grep -qF "(require-not (subpath \"$(pwd -P)\"))" "$t/sb" && grep -qF "(subpath \"$(pwd -P)/.git\")" "$t/sb" && grep -qF "/.ssh\")" "$t/sb" && grep -qF "env" "$t/sb"'
-check "agy: scout agent is read-only" 'grep -qx "tools: \[read_file, run_command\]" "$CW_AGY_HOME/.gemini/antigravity-cli/agents/cw-scout.md"'
+check "agy: scout agent is read-only" 'grep -qx "tools: \[read_file, run_command\]" $CW_AGY_HOME/.gemini/antigravity-cli/agents/cw-scout-*.md'
+r2=$t/repo2; mkdir -p "$r2"; git -C "$r2" init -q; printf 'rules two\n' > "$r2/AGENTS.md"
+(cd "$r2" && CW_PRIORITY=agy:claude "$here/bin/cw" scout <<< "x" >/dev/null 2>&1)
+check "agy: agent file name is unique per prompt (two repos, two files)" '[ "$(ls "$CW_AGY_HOME"/.gemini/antigravity-cli/agents/ | grep -c "^cw-scout-.*\.md$")" = 2 ]'
 CW_PRIORITY=agy:claude "$here/bin/cw" coder <<< "x" >/dev/null 2>"$t/err"; rc=$?
 check "agy: coder may write its work dir, git push/commit denied by rule" '[ $rc = 0 ] && grep -q "agy/gemini-4-hydrogen-medium" "$t/err" && grep -qF "(require-not (subpath \"$(pwd -P)\"))" "$t/sb" && grep -qF "command(git push)" "$t/agyargs"'
 CW_PRIORITY=agy:claude "$here/bin/cw" coder -M opus <<< "x" >/dev/null 2>"$t/err"; rc=$?
