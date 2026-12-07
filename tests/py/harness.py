@@ -6,8 +6,13 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 ROOT = Path(__file__).resolve().parents[2]
 FAKES = Path(__file__).resolve().parent / "fakes"
@@ -24,6 +29,16 @@ SCRUB = (
     "GIT_CONFIG_",
     "OPENROUTER_API_KEY",
 )
+
+
+def wait_for(cond: Callable[[], bool], timeout: float = 10, what: str = "condition") -> None:
+    """Poll an external process's effect until it holds; the only waiting tests may do (no bare sleeps)."""
+    deadline = time.monotonic() + timeout
+    while not cond():
+        if time.monotonic() > deadline:
+            msg = f"timed out after {timeout}s waiting for {what}"
+            raise AssertionError(msg)
+        time.sleep(0.05)  # noqa: TID251 - bounded poll of another process, not a fixed delay
 
 
 @dataclass(frozen=True)
