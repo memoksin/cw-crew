@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import pytest
@@ -11,11 +13,10 @@ import pytest
 from tests.py.harness import OK, USAGE, Result, write, write_launcher
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from tests.py.harness import Env
 
 pytestmark = pytest.mark.cmd("cw")
+HOME = str(Path.home())  # the harness keeps the real home; Windows has no HOME var
 HOME_DENY = (".ssh", ".aws", ".azure", ".config/gcloud", ".gnupg", ".netrc", ".config/gh")
 GLOB_DENY = (
     "**/.env",
@@ -84,7 +85,7 @@ def string_list(obj: object) -> list[str]:
 
 
 def assert_default_denies(env: Env) -> None:
-    text, home = cxargs(env), env.vars["HOME"]
+    text, home = cxargs(env), HOME
     assert text
     for p in HOME_DENY:
         assert f'"{home}/{p}"="deny"' in text
@@ -243,8 +244,8 @@ def test_cwcodex_error_reply_exits_non_zero(env: Env) -> None:
 
 def test_codex_scout_defaults_to_luna_read_only_and_web_flag_turns_web_on(env: Env) -> None:
     deny = {
-        "CW_CODEX_DENY": f"{env.root}/private:{env.vars['HOME']}/.ssh",
-        "CW_CODEX_DENY_GLOBS": "**/secret.json:**/.env",
+        "CW_CODEX_DENY": f"{env.root}/private{os.pathsep}{HOME}/.ssh",
+        "CW_CODEX_DENY_GLOBS": f"**/secret.json{os.pathsep}**/.env",
     }
     _ = env.run("cw", "scout", "-w", stdin="x", env=codex_env(**deny))
     text = cxargs(env)
@@ -255,15 +256,15 @@ def test_codex_scout_defaults_to_luna_read_only_and_web_flag_turns_web_on(env: E
 
 def test_codex_env_denies_add_to_defaults_without_duplicate_keys(env: Env) -> None:
     deny = {
-        "CW_CODEX_DENY": f"{env.root}/private:{env.vars['HOME']}/.ssh",
-        "CW_CODEX_DENY_GLOBS": "**/secret.json:**/.env",
+        "CW_CODEX_DENY": f"{env.root}/private{os.pathsep}{HOME}/.ssh",
+        "CW_CODEX_DENY_GLOBS": f"**/secret.json{os.pathsep}**/.env",
     }
     _ = env.run("cw", "scout", "-w", stdin="x", env=codex_env(**deny))
     assert_default_denies(env)
     text = cxargs(env)
     assert f'"{env.root}/private"="deny"' in text
     assert '"**/secret.json"="deny"' in text
-    assert text.count(f'"{env.vars["HOME"]}/.ssh"="deny"') == 1
+    assert text.count(f'"{HOME}/.ssh"="deny"') == 1
     assert text.count('"**/.env"="deny"') == 1
 
 
@@ -315,7 +316,7 @@ def test_claude_sandbox_denies_reads_and_grants_excluded_commands(env: Env) -> N
     }
     _ = env.run("cw", "coder", "-C", str(sbx), "-a", "Bash(curl -s https://x.test)", stdin="x", env=extra)
     box = get(settings(env), "sandbox")
-    home = env.vars["HOME"]
+    home = HOME
     assert get(box, "enabled") is True
     assert get(box, "autoAllowBashIfSandboxed") is True
     assert get(box, "allowUnsandboxedCommands") is False

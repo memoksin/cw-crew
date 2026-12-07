@@ -7,6 +7,8 @@ import os
 import sys
 from pathlib import Path
 
+from cwcrew.platform import is_alive
+
 FAKE = Path(os.environ["FAKE"])
 ENV = os.environ
 
@@ -21,10 +23,10 @@ def fleet_pid_alive() -> bool:
     if not pid_file.is_file():
         return False
     try:
-        os.kill(int(pid_file.read_text(encoding="utf-8").strip()), 0)
-    except (OSError, ValueError):
+        pid = int(pid_file.read_text(encoding="utf-8").strip())
+    except ValueError:
         return False
-    return True
+    return is_alive(pid)  # os.kill(pid, 0) on Windows is Ctrl+C to the whole console
 
 
 def main() -> int:

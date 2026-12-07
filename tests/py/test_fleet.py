@@ -136,7 +136,7 @@ def test_rollback_failure_is_reported_and_keeps_patch_worktree_and_releases_lock
     r, out = auto(env, task, "if [ -d .git ]; then echo changed > a.txt; echo boom; exit 1; fi")
     assert r.rc != OK
     assert "=== ROLLBACK FAILED w:" in out
-    assert f"{fleet(env)}/w.patch" in out
+    assert str(fleet(env) / "w.patch") in out
     assert "boom" in out
     assert "=== APPLY REVERTED" not in out
     assert (fleet(env) / "w.patch").stat().st_size > 0
@@ -237,7 +237,7 @@ def test_death_shows_rc_and_err_path_and_attempts_no_apply(env: Env) -> None:
         env={"CW_CODER_MODEL": "", "CW_PRIORITY": "nonesuch"},
     )
     out = both(r)
-    want = rf"^=== DIED without a result: d \(rc=\d+, log: {re.escape(str(fleet(env)))}/d\.err\)"
+    want = rf"^=== DIED without a result: d \(rc=\d+, log: {re.escape(str(fleet(env) / 'd.err'))}\)"
     assert re.search(want, out, re.MULTILINE)
     assert "NOT APPLIED" not in out
 

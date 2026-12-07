@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -56,10 +57,16 @@ def test_empty_env_kept_where_bash_uses_dash() -> None:
     assert c.sandbox_exclude == ()
 
 
-def test_colon_lists_in_env_and_lists_in_json() -> None:
-    assert load({"CW_DENY": "/a:/b"}, None, None).deny == ("/a", "/b")
+def test_path_separator_lists_in_env_and_lists_in_json() -> None:
+    sep = os.pathsep
+    assert load({"CW_DENY": f"/a{sep}/b"}, None, None).deny == ("/a", "/b")
     assert load({}, None, json.dumps({"deny": ["/a", "/b"]})).deny == ("/a", "/b")
-    assert load({"CW_DENY": "/a::/b:"}, None, None).deny == ("/a", "/b")
+    assert load({"CW_DENY": f"/a{sep}{sep}/b{sep}"}, None, None).deny == ("/a", "/b")
+
+
+def test_list_items_keep_a_drive_colon_where_paths_hold_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(os, "pathsep", ";")
+    assert load({"CW_DENY": r"C:\a;D:\b"}, None, None).deny == (r"C:\a", r"D:\b")
 
 
 def test_bools() -> None:

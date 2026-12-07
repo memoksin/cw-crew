@@ -141,7 +141,7 @@ def _from_env(spec: _Spec, raw: str, where: str) -> object:
             raise _err(where, "empty provider name")
         return _parse_providers(parts, where)
     if spec.kind == "list":
-        return tuple(p for p in raw.split(":") if p)
+        return tuple(p for p in raw.split(os.pathsep) if p)  # like PATH: ";" on Windows, where paths hold ":"
     if spec.kind == "bool":
         if raw not in ("0", "1"):
             raise _err(where, f"expected 0 or 1, got {raw!r}")

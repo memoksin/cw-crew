@@ -204,7 +204,7 @@ Only the lead may run in bypass mode. Workers run in auto mode and never decide 
 - Three tiers in `cw` (coder):
   - Hard deny, never grantable: git commit/push/reset/clean/merge/cherry-pick/revert/am/pull, `rm -rf`, pkill/killall/`kill -1`/`kill 0`, shutdown/reboot, diskutil, dd, mkfs.
   - Ask (becomes a request): sudo, `rm -r`, chmod/chown, `kill <pid>`, git checkout/restore/stash/rebase/branch -D/worktree, brew, global npm/pip/uv installs, piping into `sh`/`bash`, launchctl, osascript, `defaults write`, `open`, crontab, edits to `~/.*`, `~/.claude/**`, `~/Library/**`.
-  - Own processes: `cwkill PID` (allowed). It stops only descendants of the worker's own `cw` process, or a process whose command starts with a prefix in `CW_KILL_ALLOW` (colon-separated, e.g. an app the worker launched with `open`). It refuses anything else, so the worker asks.
+  - Own processes: `cwkill PID` (allowed). It stops only descendants of the worker's own `cw` process, or a process whose command starts with a prefix in `CW_KILL_ALLOW` (a `:` list, `;` on Windows, e.g. an app the worker launched with `open`). It refuses anything else, so the worker asks.
   - Everything else: the auto-mode classifier.
 - A denied call makes the worker stop and end with `PERMISSION: Tool(exact call) -- why`. `cw` exits 4, prints `[cw PERM sid=… req=…]` plus `[cw DENIED …]` lines, and writes `.ask` (the crew pane raises a hand). The worker's notification carries it.
 - The lead decides right away:

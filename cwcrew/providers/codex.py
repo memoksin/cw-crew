@@ -103,8 +103,8 @@ def catalog(cfg: Config, logdir: Path, plan: str) -> contract.CodexModels | None
 def _debug_models() -> str:
     """`codex debug models` stdout; "" when it fails."""
     try:
-        done = subprocess.run(
-            ["codex", "debug", "models"],  # noqa: S607 - codex from PATH, like bin/cw
+        done = subprocess.run(  # noqa: S603 - which: npm installs codex.cmd on Windows
+            [shutil.which("codex") or "codex", "debug", "models"],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,

@@ -74,6 +74,8 @@ cw reviewer -B main <<< "Focus: auth."          # review this branch since main
 
 ## Settings (env)
 
+List values are separated like `PATH`: `:`, or `;` on Windows.
+
 | Var | Default | What |
 |---|---|---|
 | `CW_SCOUT_MODEL` / `CW_CODER_MODEL` / `CW_REVIEWER_MODEL` | `haiku` / `sonnet` / `sonnet` | CLI aliases resolve to the latest Claude models; full IDs pin a version |
@@ -87,11 +89,11 @@ cw reviewer -B main <<< "Focus: auth."          # review this branch since main
 | `CW_API_KEYCHAIN` | — | macOS keychain item name to read the API key from (like `CW_JEV_KEYCHAIN`) |
 | `CW_API_RETRY` | 3600 | seconds before retrying an API provider marked spent |
 | `CW_CODEX_TTL` | 60 | seconds one limit reading is reused (macOS; Linux reads every run) |
-| `CW_DENY` | none | colon list of extra absolute paths denied to every worker, on top of the default credential dirs (Claude: Read deny rules, plus Edit/Write for coders, kept under `-a`; Codex: filesystem deny) |
-| `CW_DENY_GLOBS` | none | colon list of extra denied globs for every worker, on top of the default secret globs |
-| `CW_CODEX_ONLY_DENY` | none | colon list of absolute paths denied only to Codex workers (data kept Claude-only) |
-| `CW_CODEX_DENY` | `$HOME/` + `.ssh`, `.aws`, `.azure`, `.config/gcloud`, `.gnupg`, `.netrc`, `.config/gh` | colon list of extra absolute paths Codex workers may not read; defaults always apply. Other reads remain open; `.codex` is not denied (auth/runtime) |
-| `CW_CODEX_DENY_GLOBS` | `**/.env`, `**/.env.*`, `**/*.pem`, `**/*.key`, `**/*.p8`, `**/*.p12`, `**/*.pfx`, `**/*.crt`, `**/*.cer`, `**/*.der`, `**/*.jks`, `**/*.keystore`, `**/local.properties` | colon list of extra denied globs under the work dir; defaults always apply, at any depth (including the root) |
+| `CW_DENY` | none | list of extra absolute paths denied to every worker, on top of the default credential dirs (Claude: Read deny rules, plus Edit/Write for coders, kept under `-a`; Codex: filesystem deny) |
+| `CW_DENY_GLOBS` | none | list of extra denied globs for every worker, on top of the default secret globs |
+| `CW_CODEX_ONLY_DENY` | none | list of absolute paths denied only to Codex workers (data kept Claude-only) |
+| `CW_CODEX_DENY` | `$HOME/` + `.ssh`, `.aws`, `.azure`, `.config/gcloud`, `.gnupg`, `.netrc`, `.config/gh` | list of extra absolute paths Codex workers may not read; defaults always apply. Other reads remain open; `.codex` is not denied (auth/runtime) |
+| `CW_CODEX_DENY_GLOBS` | `**/.env`, `**/.env.*`, `**/*.pem`, `**/*.key`, `**/*.p8`, `**/*.p12`, `**/*.pfx`, `**/*.crt`, `**/*.cer`, `**/*.der`, `**/*.jks`, `**/*.keystore`, `**/local.properties` | list of extra denied globs under the work dir; defaults always apply, at any depth (including the root) |
 | `CW_CODEX_LUNA`, `CW_CODEX_SOL`, `CW_CODEX_ASTRA` | newest listed version of each family | pin the model behind each tier; defaults resolve from `codex debug models` (no tokens) |
 | `CW_CODEX_MODELS_TTL` | 86400 | seconds the model catalog is cached in `$CW_LOG_DIR/dirs` (0 refreshes every run); also supplies effective context windows |
 | `CW_MAX_TURNS` | 80 | coder turn limit |
@@ -113,15 +115,15 @@ cw reviewer -B main <<< "Focus: auth."          # review this branch since main
 | `CW_JEV_URL` | `https://openrouter.ai/api/alpha/decisions` | endpoint Jev effort selection posts to |
 | `CW_RULES` | 1 | `0` = do not inject the repo's `AGENTS.md`/`CLAUDE.md` rules into the worker prompt |
 | `CW_RULES_MAX` | 16000 | bytes of repo rules injected into the worker prompt |
-| `CW_SANDBOX_WRITE` | none | colon list of extra paths Claude workers' sandbox may write, on top of temp dirs and tool caches |
-| `CW_SANDBOX_EXCLUDE` | `swift build:swift build *:swift test:swift test *` | colon list of Bash commands that run outside the sandbox (SwiftPM nests its own sandbox); set empty for none |
+| `CW_SANDBOX_WRITE` | none | list of extra paths Claude workers' sandbox may write, on top of temp dirs and tool caches |
+| `CW_SANDBOX_EXCLUDE` | `swift build:swift build *:swift test:swift test *` | list of Bash commands that run outside the sandbox (SwiftPM nests its own sandbox); set empty for none |
 | `CW_JEV_SURE` | 70 | Jev probability (%) needed to pick `high`; a less sure `high` runs at `medium` |
 | `OPENROUTER_API_KEY` / `CW_JEV_KEYCHAIN` | — | key for `CW_JEV=1`; on macOS a keychain service name works instead of the env key |
 | `CW_ENTRYPOINT` | — | client label for Claude workers, e.g. `cw-crew`. Unset, `claude -p` reports `sdk-cli`. Undocumented by Anthropic and may change (claude-code#97074) |
-| `CW_KILL_ALLOW` | — | colon-separated command prefixes `cwkill` may also stop |
+| `CW_KILL_ALLOW` | — | list of command prefixes `cwkill` may also stop |
 | `CW_ACCEPT_FAIL_RE` | `^\s*(FAIL\b(?!:? *0\b)\|SCRIPT ERROR)` | Perl regex: a `-T` run that exits 0 but prints a matching line is `accept=FAIL(output)`. Empty turns it off |
 
-Claude workers: the deny rules cover the Read/Edit/Write tools, and Bash runs in Claude Code's OS sandbox: the deny list (and files matching the secret globs under the work dir) cannot be read, the network is off, and writes outside the work dir fail, as for Codex. A worker that needs one blocked command ends with `PERMISSION: Bash(<cmd>)`; `-a 'Bash(<cmd>)'` runs that exact command outside the sandbox. Temp dirs and build caches (`/tmp`, `$TMPDIR`, `~/Library/Caches`, `~/.cache`, `~/Library/Developer`, Godot's app data) stay writable; `CW_SANDBOX_WRITE` adds paths. `swift build` and `swift test` run outside the sandbox by default, since SwiftPM nests its own sandbox and signs entitlements (`CW_SANDBOX_EXCLUDE`, colon list of command patterns; empty turns it off).
+Claude workers: the deny rules cover the Read/Edit/Write tools, and Bash runs in Claude Code's OS sandbox: the deny list (and files matching the secret globs under the work dir) cannot be read, the network is off, and writes outside the work dir fail, as for Codex. A worker that needs one blocked command ends with `PERMISSION: Bash(<cmd>)`; `-a 'Bash(<cmd>)'` runs that exact command outside the sandbox. Temp dirs and build caches (`/tmp`, `$TMPDIR`, `~/Library/Caches`, `~/.cache`, `~/Library/Developer`, Godot's app data) stay writable; `CW_SANDBOX_WRITE` adds paths. `swift build` and `swift test` run outside the sandbox by default, since SwiftPM nests its own sandbox and signs entitlements (`CW_SANDBOX_EXCLUDE`, list of command patterns; empty turns it off).
 
 Set them in `~/.claude/settings.json` under `env`, or in `cw.json`: project `.claude/cw.json`, user `~/.claude/cw.json`. Env wins, then the project file, then the user file. Unknown keys are an error.
 
