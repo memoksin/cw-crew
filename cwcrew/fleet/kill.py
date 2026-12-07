@@ -54,11 +54,7 @@ def main(argv: Sequence[str]) -> int:  # noqa: C901 - one verdict per PID, as in
         err("cwkill: not running under a cw worker; refused")
         return REFUSED
     # Only the environment may widen the allow list: a repo's cw.json must not.
-    try:
-        prefixes = config.load(os.environ, None, None).kill_allow
-    except config.ConfigError as e:
-        err(f"cwkill: {e}")
-        return USAGE
+    prefixes = config.load({"CW_KILL_ALLOW": os.environ.get("CW_KILL_ALLOW", "")}, None, None).kill_allow
     own = {me, *chain}
     rc = OK
     for raw in argv:
