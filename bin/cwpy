@@ -1,0 +1,15 @@
+#!/bin/sh
+# Launcher for the Python port: python -m cwcrew "$@" with Python >= 3.11, else uv, else one error line.
+root=$(cd "$(dirname "$0")/.." && pwd)
+PYTHONPATH="${root}${PYTHONPATH:+:${PYTHONPATH}}"
+export PYTHONPATH
+for py in python3 python; do
+	if command -v "${py}" >/dev/null 2>&1 && "${py}" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+		exec "${py}" -m cwcrew "$@"
+	fi
+done
+if command -v uv >/dev/null 2>&1; then
+	exec uv run -q --no-project --python 3.11 python -m cwcrew "$@"
+fi
+echo "cw-crew needs Python 3.11+ (or uv): https://docs.astral.sh/uv/getting-started/installation/" >&2
+exit 127
