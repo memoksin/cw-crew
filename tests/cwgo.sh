@@ -81,12 +81,39 @@ echo "$out" | grep '^==='
 check "rollback fail: nonzero, reports failure instead of REVERTED" '[ "$rc" -ne 0 ] && echo "$out" | grep -Fq "=== ROLLBACK FAILED w:" && echo "$out" | grep -Fq "$t/fleet/w.patch" && echo "$out" | grep -q boom && ! echo "$out" | grep -q "^=== APPLY REVERTED"'
 check "rollback fail: patch and worktree kept, lock released" '[ -s "$t/fleet/w.patch" ] && [ -d "$t/wt/w" ] && [ ! -d "$t/fleet/.apply.lock" ]'
 
+# open request: actionable hint with the real role and sid; closing via cwopen -x
+reset; rm -rf "$t/logs"
+out=$(REPORT="QUESTION: which file?" "$here/bin/cwgo" q coder -P claude -- "$t/task.md" 2>&1)
+check "open request hint: exact resume + close commands" 'echo "$out" | grep -Fq "cwgo q.fix coder -r sid-1 <<<" && echo "$out" | grep -Fq "cwopen -x q" && ! echo "$out" | grep -q "ROLE"'
+out=$("$here/bin/cwopen" 2>&1)
+check "cwopen OPEN line: resume + close commands" 'echo "$out" | grep -q "^OPEN q:" && echo "$out" | grep -Fq "cwgo q.fix coder -r sid-1" && echo "$out" | grep -Fq "cwopen -x q"'
+ask=$(ls "$t"/logs/*.ask | head -1)
+mkdir -p "$t/logs-archive"; mv "$ask" "$t/logs-archive/"
+check "cwopen: archived .ask still open" '"$here/bin/cwopen" >/dev/null'
+rm -f "$t/logs-archive"/*.ask
+check "cwopen: .ask in neither place is closed" '! "$here/bin/cwopen" >/dev/null'
+rm -rf "$t/logs-archive"
+
+# cwwait / cwls texts
+mkdir -p "$t/empty"
+out=$(CW_FLEET=$t/empty "$here/bin/cwwait" 2>&1 | cat)
+check "cwwait idle mentions cwls" 'echo "$out" | grep -Fq "(cwls lists reported runs)"'
+check "cwwait refusal mentions run_in_background" 'CW_FLEET=$t/empty "$here/bin/cwwait" >/dev/null 2>"$t/e" </dev/null; grep -q "run_in_background, no redirect" "$t/e"'
+check "cwls shows ·reported" '"$here/bin/cwls" | grep -q "·reported"'
+
+# a death: no apply, rc and err path shown
+reset
+out=$(CW_CODER_MODEL= CW_PRIORITY=nonesuch "$here/bin/cwgo" -A d coder -W d -T true -- "$t/task.md" 2>&1)
+echo "$out" | grep -E "DIED|NOT APPLIED"
+check "DIED: rc and err path shown, no apply attempted" 'echo "$out" | grep -Eq "^=== DIED without a result: d \(rc=[0-9]+, log: $t/fleet/d.err\)" && ! echo "$out" | grep -q "NOT APPLIED"'
+
 reset
 # heavy diff: reviewer clean -> applied
 export CW_APPLY_LINES=1
 out=$(RV="DONE review: clean" "$here/bin/cwgo" -A w coder -W w -T true -- "$t/task.md" 2>&1); echo "$out" | grep '^==='
 check "heavy clean: reviewer ran, APPLIED review=clean" '[ -e "$t/rv.called" ] && echo "$out" | grep -q "^=== APPLIED w:.*review=clean" && grep -q three a.txt'
 check "reviewer: live pid while running" '[ "$(cat "$t/rv.live")" = live ]'
+check "review log is not a fleet .err (no phantom worker in cwls)" '[ ! -e "$t/fleet/w.rv.err" ] && ! "$here/bin/cwls" | grep -q "\.rv"'
 reset
 out=$(RV="DONE review: 1 blocker" "$here/bin/cwgo" -A w coder -W w -T true -- "$t/task.md" 2>&1); echo "$out" | grep '^==='
 check "heavy blocker: NOT APPLIED, worktree kept" 'echo "$out" | grep -q "^=== NOT APPLIED w: review found blockers" && [ "$(cat a.txt)" = "$(printf "one\ntwo")" ] && [ -d "$t/wt/w" ]'

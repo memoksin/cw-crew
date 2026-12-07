@@ -7,19 +7,22 @@
 # cwopen -q SID [ERR_FILE]   exit 0 if SID was resumed after ERR_FILE was written, or closed (used by cwls).
 logdir=${CW_LOG_DIR:-$HOME/.claude/cw-runs}
 # $1 sid, $2 file written when the question was asked: only a resume started after it counts
+# One pass over the metas (cached): lines "meta-path:"resume":"sid"".
+rmap=""; rmap_ok=0
 answered() {
   [ -n "${1:-}" ] || return 1
+  if [ $rmap_ok = 0 ]; then
+    rmap=$(find "$logdir" -maxdepth 1 -name '*.meta' -exec grep -H -o '"resume":"[^"]*"' {} + 2>/dev/null); rmap_ok=1
+  fi
   local m
-  for m in "$logdir"/*.meta; do
-    [ -e "$m" ] || continue
-    grep -qF "\"resume\":\"$1\"" "$m" 2>/dev/null || continue
+  while IFS= read -r m; do
     [ -z "${2:-}" ] || [ "$m" -nt "$2" ] && return 0
-  done
+  done < <(printf '%s\n' "$rmap" | grep -F ":\"resume\":\"$1\"" | sed 's/:"resume":.*//')
   return 1
 }
 # $1 fleet .err file -> the run's .ask file (from the meta line's log=)
 ask_of() { local l; l=$(grep -E '^\[cw (scout|coder|reviewer) ' "$1" | tail -1 | sed -nE 's/.* log=(.+)\.json\]$/\1/p'); [ -n "$l" ] && echo "$l.ask"; }
-closed() { local a; a=$(ask_of "$1"); [ -n "$a" ] && [ ! -e "$a" ]; }
+closed() { local a; a=$(ask_of "$1"); [ -n "$a" ] && [ ! -e "$a" ] && [ ! -e "$logdir-archive/$(basename "$a")" ]; }
 if [ "${1:-}" = -q ]; then answered "$2" "${3:-}" || { [ -n "${3:-}" ] && closed "$3"; }; exit; fi
 fleet=${CW_FLEET:-$HOME/.claude/cw-runs/fleet/$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")}
 if [ "${1:-}" = -x ]; then
@@ -29,6 +32,7 @@ if [ "${1:-}" = -x ]; then
     a=$(ask_of "$fleet/$n.err" 2>/dev/null)
     if [ -z "$a" ]; then echo "cwopen: no finished worker $n" >&2; rc=1
     elif [ -e "$a" ]; then mv "$a" "${a%.ask}.closed" && echo "cwopen: closed $n"
+    elif [ -e "$logdir-archive/$(basename "$a")" ]; then a=$logdir-archive/$(basename "$a"); mv "$a" "${a%.ask}.closed" && echo "cwopen: closed $n"
     else echo "cwopen: $n has no open request"; fi
   done
   exit $rc
@@ -42,7 +46,8 @@ for f in "$fleet"/*.err; do
   sid=$(sed -nE 's/.* sid=([^ ]+) .*/\1/p' <<< "$line")
   [ -n "$sid" ] && answered "$sid" "$f" && continue
   closed "$f" && continue
-  echo "OPEN $(basename "$f" .err): ${line:0:400}"
+  orole=$(sed -nE 's/^\[cw (scout|coder|reviewer) .*/\1/p' "$f" | tail -1)
+  echo "OPEN $(basename "$f" .err): ${line:0:400} -> resume: cwgo $(basename "$f" .err).fix ${orole:-coder} -r ${sid:-<sid>} <<< \"...\" | close: cwopen -x $(basename "$f" .err)"
   open=0
 done
 exit $open

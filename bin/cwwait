@@ -7,7 +7,7 @@
 # One { } block: parsed whole before running, so edits to this file cannot break a running waiter.
 {
 # A waiter whose output is thrown away would mark reports seen that nobody read.
-[ -c /dev/stdout ] && ! [ -t 1 ] && { echo "cwwait: stdout is /dev/null; refusing (reports would be lost)" >&2; exit 2; }
+[ -c /dev/stdout ] && ! [ -t 1 ] && { echo "cwwait: stdout is /dev/null; refusing (reports would be lost); run it with run_in_background, no redirect" >&2; exit 2; }
 show() {   # $1 = .err file
   local f=$1 base=${1%.err}
   echo "=== FINISHED: $(basename "$base")"
@@ -46,7 +46,7 @@ while true; do
     q=$("$(dirname "$0")/cwopen") && printf '\n=== OPEN QUESTIONS / PERMISSIONS — answer before anything else:\n%s\n' "$q"
     exit 0
   fi
-  [ $running = 0 ] && { echo "fleet idle: nothing running, nothing unreported ($fleet)"; exit 1; }
+  [ $running = 0 ] && { echo "fleet idle: nothing running, nothing unreported (cwls lists reported runs) ($fleet)"; exit 1; }
   sleep 10
 done
 }

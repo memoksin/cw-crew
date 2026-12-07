@@ -21,6 +21,6 @@ for f in "$fleet"/*.err; do
   else
     state=DIED; info=$(tail -1 "$f" | cut -c1-80)
   fi
-  seen=""; [ -e "$base.seen" ] && seen=" ·reviewed"
+  seen=""; [ -e "$base.seen" ] && seen=" ·reported"
   printf '%-14s %-22s %s%s\n' "$name" "$state" "$info" "$seen"
 done

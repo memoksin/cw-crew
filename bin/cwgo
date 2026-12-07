@@ -88,7 +88,7 @@ apply_worker() {
   printf '%s\n' "$nums" | cut -f3- | grep -qE "${CW_APPLY_RISKY:-auth|secret|token|passw|credential|permission|migrat|deny|security|\.env}" && heavy=1
   if [ $heavy = 1 ]; then
     echo $$ > "$fleet/$n.rv.pid"
-    { echo "Review against this task spec:"; cat "$fleet/$n.task"; } | (cd "$root" && CW_NAME=$n.rv "$here/cw" reviewer -W "$awt") > "$fleet/$n.rv.out" 2> "$fleet/$n.rv.err"
+    { echo "Review against this task spec:"; cat "$fleet/$n.task"; } | (cd "$root" && CW_NAME=$n.rv "$here/cw" reviewer -W "$awt") > "$fleet/$n.rv.out" 2> "$fleet/$n.rv.log"
     rv=$(grep -m1 '[^[:space:]]' "$fleet/$n.rv.out")
     # exact verdicts: "10 blocker" or "BLOCKED: ... cleanly" must not pass
     case $rv in *"review: 0 blocker"*|*"review: clean"*) rvtag=clean ;; *) noapp "review found blockers"; cat "$fleet/$n.rv.out"; return ;; esac
@@ -123,9 +123,14 @@ apply_worker() {
 # Wait for this one worker, so a lead that ran cwgo in the background gets one notification per
 # worker, questions included. A single shared cwwait had to be restarted after every notification.
 wait "$pid"; rc=$?
+died=0
 if grep -q '^\[cw ' "$fleet/$n.err"; then "$here/cwwait" "$fleet/$n.err"
-else echo "=== DIED without a result: $n"; tail -5 "$fleet/$n.err"; fi
+else died=1; echo "=== DIED without a result: $n (rc=$rc, log: $fleet/$n.err)"; tail -5 "$fleet/$n.err"; fi
 touch "$fleet/$n.seen"
-case $rc in 3|4) echo; echo "=== OPEN REQUEST from $n: answer it now (resume: cwgo $n.fix ROLE -r <sid> <<< \"...\") or close it (cwopen -x $n)" ;; esac
-[ "$auto" = 1 ] && apply_worker
+case $rc in 3|4)
+  orole=$(sed -nE 's/^\[cw (scout|coder|reviewer) .*/\1/p' "$fleet/$n.err" | tail -1)
+  osid=$(grep -E '^\[cw (ASK|PERM) ' "$fleet/$n.err" | tail -1 | sed -nE 's/.* sid=([^ ]+).*/\1/p')
+  echo; echo "=== OPEN REQUEST from $n: answer it now (resume: cwgo $n.fix ${orole:-coder} -r ${osid:-<sid>} <<< \"...\") or close it (cwopen -x $n)" ;;
+esac
+[ "$auto" = 1 ] && [ $died = 0 ] && apply_worker
 exit 0
