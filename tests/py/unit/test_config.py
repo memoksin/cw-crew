@@ -1,0 +1,214 @@
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from cwcrew.config import PROVIDERS, Config, ConfigError, load
+from cwcrew.docs import env_names
+
+ENV_TURNS = 30
+JSON_TURNS = 5
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def test_defaults_equal_bash() -> None:
+    c = load({}, None, None)
+    assert c == Config()
+    assert c.priority == ("claude",)
+    assert (c.max_turns, c.accept_tmo, c.auto_continue, c.exit_grace) == (80, 1800, 1, 20)
+    assert (c.scout_model, c.coder_model, c.reviewer_model) == ("haiku", "sonnet", "sonnet")
+    assert (c.timeout, c.codex_max) == (None, None)
+    assert (c.codex_ttl, c.codex_models_ttl, c.agy_ttl, c.agy_min) == (60, 86400, 60, 2)
+    assert (c.apply_lines, c.apply_files, c.review_max, c.rules_max, c.wait_report) == (150, 4, 60000, 16000, 6000)
+    assert c.agy_model == "gemini-4-hydrogen"
+    assert c.jev_model == "typesafe/jev-1.13"
+    assert c.jev_url == "https://openrouter.ai/api/alpha/decisions"
+    assert (c.jev_sure, c.api_retry) == (70, 3600)
+    assert c.rules is True
+    assert (c.codex, c.jev, c.escalate) == (False, False, False)
+    assert c.sandbox_exclude == ("swift build", "swift build *", "swift test", "swift test *")
+    assert c.accept_fail_re.startswith(r"^\s*(FAIL")
+    assert c.apply_risky.startswith("auth|secret|")
+
+
+def test_env_beats_project_beats_user() -> None:
+    user = json.dumps({"max_turns": 10, "coder_model": "u", "scout_model": "u"})
+    project = json.dumps({"max_turns": 20, "coder_model": "p"})
+    c = load({"CW_MAX_TURNS": str(ENV_TURNS)}, user, project)
+    assert c.max_turns == ENV_TURNS
+    assert c.coder_model == "p"
+    assert c.scout_model == "u"
+    assert c.reviewer_model == "sonnet"
+
+
+def test_empty_env_counts_as_unset() -> None:
+    assert load({"CW_MAX_TURNS": ""}, None, json.dumps({"max_turns": JSON_TURNS})).max_turns == JSON_TURNS
+
+
+def test_empty_env_kept_where_bash_uses_dash() -> None:
+    c = load({"CW_ACCEPT_FAIL_RE": "", "CW_SANDBOX_EXCLUDE": ""}, None, None)
+    assert c.accept_fail_re == ""
+    assert c.sandbox_exclude == ()
+
+
+def test_colon_lists_in_env_and_lists_in_json() -> None:
+    assert load({"CW_DENY": "/a:/b"}, None, None).deny == ("/a", "/b")
+    assert load({}, None, json.dumps({"deny": ["/a", "/b"]})).deny == ("/a", "/b")
+    assert load({"CW_DENY": "/a::/b:"}, None, None).deny == ("/a", "/b")
+
+
+def test_bools() -> None:
+    assert load({"CW_JEV": "1"}, None, None).jev is True
+    assert load({"CW_RULES": "0"}, None, None).rules is False
+    assert load({}, None, json.dumps({"jev": True})).jev is True
+
+
+@pytest.mark.parametrize("val", ["yes", "2", "true"])
+def test_env_bool_must_be_zero_or_one(val: str) -> None:
+    with pytest.raises(ConfigError, match=r"env.*CW_JEV"):
+        _ = load({"CW_JEV": val}, None, None)
+
+
+def test_priority_modes() -> None:
+    assert load({"CW_PRIORITY": "agy:codex:api:claude"}, None, None).priority == ("agy", "codex", "api", "claude")
+    assert load({"CW_CODEX": "1"}, None, None).priority == ("codex", "claude")
+    assert load({"CW_CODEX": "1", "CW_PRIORITY": "api"}, None, None).priority == ("api",)
+    assert load({}, None, json.dumps({"priority": ["api", "claude"]})).priority == ("api", "claude")
+    assert load({}, None, json.dumps({"codex": True})).priority == ("codex", "claude")
+    assert load({"CW_CODEX": "0"}, None, json.dumps({"codex": True})).priority == ("claude",)
+
+
+@pytest.mark.parametrize("val", ["gpt", "claude:", "claude::api", ":claude"])
+def test_bad_priority(val: str) -> None:
+    with pytest.raises(ConfigError, match="CW_PRIORITY"):
+        _ = load({"CW_PRIORITY": val}, None, None)
+
+
+def test_bad_priority_in_json() -> None:
+    with pytest.raises(ConfigError, match=r"project cw.json.*priority"):
+        _ = load({}, None, json.dumps({"priority": ["nope"]}))
+    with pytest.raises(ConfigError, match=r"user cw.json.*priority"):
+        _ = load({}, json.dumps({"priority": []}), None)
+
+
+def test_errors_name_source_and_key() -> None:
+    with pytest.raises(ConfigError, match=r"project cw.json.*max_turns"):
+        _ = load({}, None, json.dumps({"max_turns": "x"}))
+    with pytest.raises(ConfigError, match=r"user cw.json.*bogus"):
+        _ = load({}, json.dumps({"bogus": 1}), None)
+    with pytest.raises(ConfigError, match=r"env.*CW_MAX_TURNS"):
+        _ = load({"CW_MAX_TURNS": "x"}, None, None)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"max_turns": True},
+        {"max_turns": -1},
+        {"max_turns": 1.5},
+        {"jev": 1},
+        {"coder_model": 3},
+        {"deny": "a"},
+        {"deny": [1]},
+    ],
+)
+def test_wrong_json_types(bad: dict[str, object]) -> None:
+    with pytest.raises(ConfigError, match=r"cw\.json"):
+        _ = load({}, None, json.dumps(bad))
+
+
+@pytest.mark.parametrize(
+    "env", [{"CW_JEV_SURE": "101"}, {"CW_AGY_MIN": "-1"}, {"CW_CODEX_MAX": "101"}, {"CW_TIMEOUT": "0"}]
+)
+def test_out_of_range(env: dict[str, str]) -> None:
+    with pytest.raises(ConfigError, match="CW_"):
+        _ = load(env, None, None)
+
+
+@pytest.mark.parametrize("text", ["{", "[]", "3", "null"])
+def test_bad_json_document(text: str) -> None:
+    with pytest.raises(ConfigError, match=r"project cw\.json"):
+        _ = load({}, None, text)
+
+
+def test_empty_json_text_is_an_empty_object() -> None:
+    assert load({}, "{}", "{}") == Config()
+
+
+def test_secret_not_in_repr() -> None:
+    c = load({"CW_API_KEY": "sk-secret-123"}, None, None)
+    assert c.api_key == "sk-secret-123"
+    assert "sk-secret-123" not in repr(c)
+    assert "sk-secret-123" not in str(c)
+    c2 = load({}, None, json.dumps({"api_key": "sk-json-9"}))
+    assert "sk-json-9" not in repr(c2)
+
+
+def test_secret_not_in_error() -> None:
+    with pytest.raises(ConfigError) as ei:
+        _ = load({"CW_API_KEY": "sk-secret-123", "CW_MAX_TURNS": "x"}, None, None)
+    assert "sk-secret-123" not in str(ei.value)
+
+
+def test_frozen() -> None:
+    c = Config()
+    with pytest.raises(AttributeError):
+        c.max_turns = 1  # type: ignore[misc]
+
+
+def test_env_names_listing() -> None:
+    names = env_names()
+    assert "CW_MAX_TURNS" in names
+    assert "CW_API_KEY" in names
+    assert not {"CW_CONT", "CW_ESCALATED", "CW_NAME", "CW_SKIP", "CW_REDACT"} & names
+    assert all(re.fullmatch(r"CW_[A-Z0-9_]+", n) for n in names)
+
+
+def test_readme_table_lists_exactly_the_config_names() -> None:
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    section = text.split("## Settings (env)", 1)[1]
+    rows = [ln for ln in section.splitlines() if ln.startswith("| ")]
+    first_cells = [ln.split("|")[1] for ln in rows[1:]]
+    found = {m for cell in first_cells for m in re.findall(r"CW_[A-Z0-9_]+", cell)}
+    assert found == set(env_names())
+
+
+@given(st.integers(min_value=0, max_value=10**9))
+def test_int_round_trip_env_and_json(n: int) -> None:
+    assert load({"CW_MAX_TURNS": str(n)}, None, None).max_turns == n
+    assert load({}, None, json.dumps({"max_turns": n})).max_turns == n
+
+
+@given(st.lists(st.sampled_from(PROVIDERS), min_size=1, max_size=6))
+def test_priority_round_trip(provs: list[str]) -> None:
+    assert load({"CW_PRIORITY": ":".join(provs)}, None, None).priority == tuple(provs)
+    assert load({}, None, json.dumps({"priority": provs})).priority == tuple(provs)
+
+
+@given(
+    st.dictionaries(
+        st.sampled_from(["CW_MAX_TURNS", "CW_JEV", "CW_PRIORITY", "CW_DENY", "CW_TIMEOUT", "CW_CODEX_MAX"]),
+        st.text(max_size=12),
+    ),
+    st.one_of(st.none(), st.text(max_size=30)),
+)
+def test_load_is_total(env: dict[str, str], doc: str | None) -> None:
+    try:
+        c = load(env, doc, None)
+    except ConfigError:
+        return
+    assert isinstance(c, Config)
+    assert c.priority
+
+
+@given(st.integers(0, 3), st.integers(0, 3), st.integers(0, 3))
+def test_first_source_wins(e: int, p: int, u: int) -> None:
+    env = {"CW_MAX_TURNS": str(e)} if e else {}
+    proj = json.dumps({"max_turns": p}) if p else None
+    user = json.dumps({"max_turns": u}) if u else None
+    assert load(env, user, proj).max_turns == (e or p or u or 80)

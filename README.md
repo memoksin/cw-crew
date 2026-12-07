@@ -97,6 +97,7 @@ cw reviewer -B main <<< "Focus: auth."          # review this branch since main
 | `CW_MAX_TURNS` | 80 | coder turn limit |
 | `CW_TIMEOUT` | 3600 coder / 1200 scout, reviewer | seconds |
 | `CW_ACCEPT_TMO` | 1800 | seconds acceptance command may run |
+| `CW_ESCALATE` | 0 | `1` = a coder whose acceptance fails is resumed once with effort raised one level (same as `-X`) |
 | `CW_AUTO_CONTINUE` | 1 | number of automatic turn-limit continuations |
 | `CW_EXIT_GRACE` | 20 | seconds Claude gets to exit after its result |
 | `CW_JEV_MODEL` | `typesafe/jev-1.13` | OpenRouter model used for Jev effort selection |
@@ -109,6 +110,11 @@ cw reviewer -B main <<< "Focus: auth."          # review this branch since main
 | `CW_FLEET` | `$CW_LOG_DIR/fleet/<repo>` | fleet dir |
 | `CW_WT_ROOT` | `<repo>/.crew` | worktree root; default adds `/.crew/` to the repo's `.gitignore` |
 | `CW_JEV` | 0 | `1` = Jev (OpenRouter) picks worker effort per task. **Sends the first 20k characters of each task to OpenRouter.** Off: role default (scout low, coder medium) |
+| `CW_JEV_URL` | `https://openrouter.ai/api/alpha/decisions` | endpoint Jev effort selection posts to |
+| `CW_RULES` | 1 | `0` = do not inject the repo's `AGENTS.md`/`CLAUDE.md` rules into the worker prompt |
+| `CW_RULES_MAX` | 16000 | bytes of repo rules injected into the worker prompt |
+| `CW_SANDBOX_WRITE` | none | colon list of extra paths Claude workers' sandbox may write, on top of temp dirs and tool caches |
+| `CW_SANDBOX_EXCLUDE` | `swift build:swift build *:swift test:swift test *` | colon list of Bash commands that run outside the sandbox (SwiftPM nests its own sandbox); set empty for none |
 | `CW_JEV_SURE` | 70 | Jev probability (%) needed to pick `high`; a less sure `high` runs at `medium` |
 | `OPENROUTER_API_KEY` / `CW_JEV_KEYCHAIN` | — | key for `CW_JEV=1`; on macOS a keychain service name works instead of the env key |
 | `CW_ENTRYPOINT` | — | client label for Claude workers, e.g. `cw-crew`. Unset, `claude -p` reports `sdk-cli`. Undocumented by Anthropic and may change (claude-code#97074) |
