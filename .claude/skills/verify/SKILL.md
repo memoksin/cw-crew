@@ -7,13 +7,10 @@ description: Prove a cw-crew change works end to end (bin/cw, bin/cw* helpers, h
 
 Run from the repo root. Read `AGENTS.md` first. Evidence dir: `E=$TMPDIR/cw-verify; mkdir -p $E`. Never launch `claude --plugin-dir .` or any window on the user's displays.
 
-## Static + test gates (all run here, 2026-11-17)
-- `for f in bin/*; do bash -n "$f" || echo FAIL $f; done` -> silent = pass. (VERIFIED)
-- `bash tests/cw.sh 2>&1 | tee $E/cw.log | tail -3` -> last line `all passed (0 failures)`. Fake claude/codex, no network. (VERIFIED)
-- `bash tests/cwgo.sh`, `bash tests/cwstats.sh`, `bash tests/cwwt.sh` -> `all ok` / `all passed` / `all ok: ...`. Run the ones matching the touched script. (VERIFIED)
-- `tsc -p . --noEmit; echo rc=$?` -> rc=0. Never plain `tsc -p .` (emits .js into the tree). (VERIFIED)
-- `claude plugin validate .` -> `✔ Validation passed`. (VERIFIED)
-- `claude plugin test .` -> runs the bun pane tests (`tests/scene.test.ts`, `tests/pane.test.tsx`; 37 pass on 2026-11-17) and ends `0 fail`. Inside a cw worker (`--safe-mode`) it prints "hooks modules are turned off here" with rc=1: NOT CHECKED there, not a code failure; the lead reruns it.
+## Static + test gates
+- `uv run tools/check.py 2>&1 | tee $E/check.log; echo rc=${PIPESTATUS[0]}` -> every step PASS (or SKIP with a reason), rc=0. Ruff, pyright, pytest + coverage (fake claude/codex/agy, no network), ESLint, tsc, Prettier, shellcheck/shfmt (bin shims), actionlint, markdownlint, `claude plugin validate`, `claude plugin test`.
+- Narrow it to the touched area: `--only py|ts|sh|md|yaml|plugin`; one pytest file: `uv run pytest -q tests/py/test_cw_roles.py`.
+- `claude plugin test .` inside a cw worker (`--safe-mode`) prints "hooks modules are turned off here" with rc=1: NOT CHECKED there, not a code failure; the lead reruns it. Worker sandboxes also block `ps`, local sockets and detach: tests failing only for that are rerun by the lead.
 
 ## End-to-end smoke (real model, cheap)
 - Run the SOURCE, not the installed copy (the plugin install comes from GitHub and can lag): use `bin/cw`, or `PATH="$PWD/bin:$PATH"` for helpers.
@@ -24,12 +21,12 @@ Run from the repo root. Read `AGENTS.md` first. Evidence dir: `E=$TMPDIR/cw-veri
 
 ## Known false passes
 - `cw` exit 0 is not enough: read the meta line (`rc=`, `denied=`, `accept`). A worker can print DONE while denied>0.
-- `bash tests/cw.sh | tail` hides the exit code: use `${PIPESTATUS[0]}` or read the `all passed` line.
-- Fake-claude tests prove bin/cw logic only, not the real CLI: the smoke run is the real proof.
+- `check.py | tail` hides the exit code: use `${PIPESTATUS[0]}`.
+- Fake-provider tests prove the cw logic only, not the real CLI: the smoke run is the real proof.
 - `claude plugin test .` rc=1 inside a worker (hooks off) is NOT CHECKED, not a pass.
-- Changed the `[cw ...]` meta format or `.events/.done` files without updating cwls/cwwait/cwopen/cwkill, `scene.ts` and tests: gates may still pass.
+- Changed the `[cw ...]` meta format or `.events/.done` files without updating `cwcrew/contract.py`, the fleet modules, `scene.ts` and tests: gates may still pass.
 
 ## On failure
-- Keep `$E/*.log`, `err.txt` and the run's `.err`/`.events` from `$CW_LOG_DIR`; quote the failing `not ok`/meta line.
+- Keep `$E/*.log`, `err.txt` and the run's `.err`/`.events` from `$CW_LOG_DIR`; quote the failing test or meta line.
 - Fix the cause in source, rerun the failing gate, then the full list. Never weaken a test or loosen a deny tier.
-- If the smoke fails but tests/cw.sh passes, suspect provider/auth/limits (`cw: provider=` line) before the code; report PARTIAL with the evidence path.
+- If the smoke fails but pytest passes, suspect provider/auth/limits (`cw: provider=` line) before the code; report PARTIAL with the evidence path.

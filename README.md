@@ -28,13 +28,13 @@ Answer `y` to add the marketplace, then pick a scope.
 
    ```powershell
    winget install -e --id Git.Git
-   winget install -e --id jqlang.jq
+   winget install -e --id astral-sh.uv              # or Python 3.11+
    winget install -e --id Anthropic.ClaudeCode
    winget install -e --id BurntSushi.ripgrep.MSVC   # optional, faster scout searches
    winget install -e --id sharkdp.fd                # optional
    ```
 
-   Git for Windows brings Git Bash (Claude Code's Bash tool), `perl` and `git`.
+   Git for Windows brings Git Bash (Claude Code's Bash tool) and `git`.
 2. Open a new terminal so the new PATH applies, then run `claude` and the `/plugin install` line above.
 3. If Claude Code does not find Git Bash, add to `%USERPROFILE%\.claude\settings.json`:
 
@@ -48,8 +48,8 @@ Update later with `winget upgrade --all` and `claude plugin update cw-crew@cw-cr
 
 ## Requirements
 
-- macOS, Linux or Windows, bash. On Windows: Git for Windows and `jq`, see [Windows](#windows).
-- `claude`, `jq`, `perl`, `git` on PATH. `rg` and `fd` help scouts but are optional.
+- macOS, Linux or Windows. On Windows: Git for Windows, see [Windows](#windows).
+- `claude`, `git` and Python 3.11+ (or [uv](https://docs.astral.sh/uv/), which fetches Python) on PATH. No `jq` or `perl`. `rg` and `fd` help scouts but are optional.
 - Right-side pane: fullscreen layout (`CLAUDE_CODE_NO_FLICKER=1`, outside tmux) and ≥110 columns. Otherwise it sits above the prompt. Sprites need a terminal with an image protocol; others get half-blocks.
 - Pane legend: `↻` resumed or continued · `✦`/`jev` effort chosen by Jev · the sparkline is recent activity · header `5h ~N%` is the share of the 5-hour limit used.
 - Claude desktop app (Code tab): the same pane and PNG sprites, drawn as one SVG; a `details ›` button per worker sits under it. Install the plugin from a terminal at user scope; the desktop session loads it.
@@ -123,7 +123,11 @@ cw reviewer -B main <<< "Focus: auth."          # review this branch since main
 
 Claude workers: the deny rules cover the Read/Edit/Write tools, and Bash runs in Claude Code's OS sandbox: the deny list (and files matching the secret globs under the work dir) cannot be read, the network is off, and writes outside the work dir fail, as for Codex. A worker that needs one blocked command ends with `PERMISSION: Bash(<cmd>)`; `-a 'Bash(<cmd>)'` runs that exact command outside the sandbox. Temp dirs and build caches (`/tmp`, `$TMPDIR`, `~/Library/Caches`, `~/.cache`, `~/Library/Developer`, Godot's app data) stay writable; `CW_SANDBOX_WRITE` adds paths. `swift build` and `swift test` run outside the sandbox by default, since SwiftPM nests its own sandbox and signs entitlements (`CW_SANDBOX_EXCLUDE`, colon list of command patterns; empty turns it off).
 
-Set them in `~/.claude/settings.json` under `env`.
+Set them in `~/.claude/settings.json` under `env`, or in `cw.json`: project `.claude/cw.json`, user `~/.claude/cw.json`. Env wins, then the project file, then the user file. Unknown keys are an error.
+
+```json
+{ "priority": ["codex", "api", "claude"], "timeout": 1800 }
+```
 
 ### Spend order
 
@@ -145,8 +149,8 @@ Use `-P provider` only when a technical need requires a specific provider.
 claude --plugin-dir .          # run from this folder
 claude plugin validate .
 claude plugin test .
-tests/cw.sh                    # bin/cw against a fake claude (no model call)
-bash tests/cwwt.sh              # worktree lifecycle in a disposable repo
+uv run tools/check.py          # all gates: ruff, pyright, pytest (fake claude, no model call), ts, md, plugin
+uv run tools/check.py --only py   # one group: py|ts|sh|md|yaml|plugin; --fix applies fixers
 tools/gen_frames.sh            # rebuild frames/ after changing hooks/creatures.ts (needs bun + Pillow)
 ```
 

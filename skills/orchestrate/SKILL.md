@@ -17,9 +17,9 @@ Opus = lead. Plans, writes task specs, runs workers, verifies, asks for fixes, i
 
 Override Claude models: `CW_SCOUT_MODEL`, `CW_CODER_MODEL`, `CW_REVIEWER_MODEL`. Defaults use CLI aliases (`haiku`, `sonnet`) that resolve to the latest models. The reviewer stays on its own model unless `-M` names a tier.
 
-## Provider priority (`CW_PRIORITY`)
+## Provider priority (`CW_PRIORITY` or `priority` in cw.json)
 
-Check once per session: `[ -n "${CW_PRIORITY:-}" ] && echo set`. When set, cw picks the provider; the lead picks only the level with `-M`:
+Check once per session: `[ -n "${CW_PRIORITY:-}" ] && echo set`, and `.claude/cw.json` / `~/.claude/cw.json` for `priority`. When set, cw picks the provider; the lead picks only the level with `-M`:
 
 | Level | Names |
 |---|---|
@@ -43,8 +43,8 @@ Check once per session: `echo ${CW_CODEX:-0}`. On: scouts default to `luna`, cod
 
 Models and effective windows come from `codex debug models` (no tokens), cached for `CW_CODEX_MODELS_TTL` seconds (default 86400). `CW_CODEX_LUNA`, `CW_CODEX_SOL`, `CW_CODEX_ASTRA` pin individual models.
 
-- Limits: `cwcodex` prints percent used (5h, week) with no model call. A run falls back to Claude at `CW_CODEX_MAX` (default 90).
-- With `CW_PRIORITY` set, its list replaces `CW_CODEX` and the 90% rule.
+- Limits: `cwcodex` prints percent used (5h, week) with no model call. Codex is skipped for the next provider at `CW_CODEX_MAX` percent used (default 100: spend it all).
+- `CW_CODEX=1` with no priority set is shorthand for the order `codex:claude`; a set priority wins.
 - Limit, full context, or a Codex/agy model the plan cannot use, with no file changes: cw reruns on the next provider. A coder with file changes stops with `usage_limit`, `context_limit` or `model_unavailable`: give that tree to a fresh Sonnet worker. Check every `-T` result yourself.
 - Needs more than the window (huge logs, a whole-repo read): use a Claude tier (1M).
 - Sandbox: coders write only in the work dir. Network, `.git` and other processes are blocked, and a blocked call cannot be approved, so a coder that needs the network or `-a` goes to `sonnet`. `rm -rf` inside the work dir is not blocked: use `-W` on an important repo.
@@ -87,7 +87,7 @@ Everything else stays Sonnet: verifiable features, test-backed fixes, UI/2D work
 
 ## Run
 
-The plugin puts `cw`, `cwgo`, `cwwait`, `cwls`, `cwopen`, `cwwt` and `cwkill` on the Bash PATH. If `command -v cw` finds nothing, call them as `${CLAUDE_SKILL_DIR}/../../bin/<name>`. Needs `claude`, `jq`, `perl`, `git` (install notes: README).
+The plugin puts `cw`, `cwgo`, `cwwait`, `cwls`, `cwopen`, `cwwt` and `cwkill` on the Bash PATH. If `command -v cw` finds nothing, call them as `${CLAUDE_SKILL_DIR}/../../bin/<name>`. Needs `claude`, `git`, Python 3.11+ or uv (install notes: README).
 
 ```sh
 cw scout|coder|reviewer [-M tier] [-C dir] [-W name] [-B ref] [-r sid] [-t sec] [-e ...] [-w] [-f file]... [-T 'test cmd'] [-S schema.json] < task.md

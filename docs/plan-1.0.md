@@ -88,6 +88,8 @@ Each step is one worker task with its own spec; steps in one phase run in parall
 
 ### Phase 0: standards and harness (no behavior change)
 
+Done 2026-12-07: pyproject/uv, check.py, hooks, lint config, CI on 3 OSes.
+
 - 0a `pyproject.toml`, `uv.lock`, empty `cwcrew/`, `tools/check.py`, pre-commit hook.
 - 0b `package.json`, ESLint/Prettier, stricter tsconfig; fix the TS findings in `hooks/`.
 - 0c CI workflow on 3 OSes running `tools/check.py`.
@@ -95,16 +97,22 @@ Each step is one worker task with its own spec; steps in one phase run in parall
 
 ### Phase 1: contract freeze
 
+Done 2026-12-07: contract doc, fixtures, `contract.py`, shared TS tests.
+
 - `docs/contract.md` + `contract/fixtures/*.json` from real runs.
 - `contract.py` written test-first against the fixtures; `tests/scene.test.ts` reads the same fixtures.
 
 ### Phase 2: characterization (the failing suite)
+
+Done 2026-12-07: shell suites ported to pytest black-box tests with Python fakes.
 
 - Port `tests/*.sh` to pytest black-box tests. Fake `claude`/`codex`/`agy`/`app-server` become Python scripts with sh + `.cmd` launchers.
 - A `impl` fixture runs each test against `bash` or `py`. On macOS, bash = green (proves the port is faithful). Py = red. Windows CI marks bash as expected-fail.
 - Parallel: one worker per suite (cw split by topic: routing, codex, agy, api, accept/escalate, reviewer, worktree; then cwgo, cwwt, cwstats, cwkill).
 
 ### Phase 3: migrate (red -> green)
+
+Done 2026-12-07: every command runs from `cwcrew/` behind sh/.cmd shims.
 
 - Pure modules first, parallel, unit + property tests: `config`, `contract`, `routing`, `classify`, `streams/*`.
 - `platform.py` with per-OS tests.
@@ -114,6 +122,8 @@ Each step is one worker task with its own spec; steps in one phase run in parall
 - A command's shim flips to Python when its black-box suite is green on all 3 OSes.
 
 ### Phase 4: cut over
+
+Done 2026-12-07: bash bodies and `tests/*.sh` gone; docs updated (version bump left to release).
 
 - Delete bash bodies, `cwaccept.sh`, `tests/*.sh`; drop `jq`/`perl` from README and checks.
 - Update AGENTS.md (checks, rules), the orchestrate skill, the verify skill.
