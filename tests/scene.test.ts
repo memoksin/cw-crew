@@ -21,6 +21,7 @@ import {
   modelLabel,
   msysToWin,
   buildWorkers,
+  cellGlyph,
   DETAIL_ROWS,
   drawDetail,
   drawScene,
@@ -712,4 +713,25 @@ test('a failed card says why; quota never drives the worst gauge; the worst gaug
   const txt = text(drawScene([live], 120, t + 2000).words)
   expect(txt).not.toContain('gpt')
   expect(txt).toMatch(/(ctx|turns|time) /)
+})
+
+test('worker text that is not one width-1 BMP cell (combining mark, emoji, CJK) draws as ?, so the Raster is not refused', () => {
+  const odd = 'kutuphు é 😀 中文 ✅ ​'
+  const runs: Run[] = [
+    {
+      id: 'x',
+      meta: meta({ start: T0, task: odd, name: `n${odd}` }),
+      events: [{ e: 'tool', tool: 'Bash', arg: odd, t: T0 * 1000 + 50 }],
+      rc: 0,
+      doneAt: T0 * 1000 + 100,
+    },
+  ]
+  for (const now of [T0 * 1000 + 4000, T0 * 1000 + KEEP_MS + 60_000]) {
+    const { words } = drawScene(buildWorkers(runs, now), 60, now)
+    const glyphs = words.filter((_, i) => i % 3 === 0)
+    expect(glyphs.filter((cp) => cellGlyph(cp) !== cp)).toEqual(new Uint32Array())
+    expect([0x0c41, 0x301, 0x1f600, 0x4e2d, 0x2705, 0x200b].filter((cp) => glyphs.includes(cp))).toEqual([])
+  }
+  expect(cellGlyph(0x2713)).toBe(0x2713)
+  expect(cellGlyph(0x2580)).toBe(0x2580)
 })
