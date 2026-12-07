@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field, replace
-from enum import IntEnum, StrEnum
+from enum import StrEnum
 
 from cwcrew.failure import Failure
 
@@ -29,12 +29,6 @@ class SessionKind(StrEnum):
     CLAUDE = "claude"
     CODEX = "codex"
     AGY = "agy"
-
-
-class Level(IntEnum):
-    LOW = 1
-    MID = 2
-    HIGH = 3
 
 
 _CODEX_FAMILY = {1: "luna", 2: "sol", 3: "astra"}
