@@ -33,6 +33,9 @@ jobs:
       - run: npm ci
       - run: uv sync --frozen
       - run: uv run --frozen python tools/check.py --only py
+      - name: failed tests in full (-vv)
+        if: failure()
+        run: uv run --frozen python -m pytest --lf --lfnf=none -vv -p no:randomly --tb=long
 
   static:
     name: typescript, markdown, workflows

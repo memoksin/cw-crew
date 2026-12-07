@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import os
-import stat
 import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from cwcrew import config, contract
+from cwcrew import config, contract, platform
 from cwcrew.fleet.ls import worker_alive
 from cwcrew.fleet.open import open_requests, read_text
 from cwcrew.out import err, out
@@ -25,8 +24,7 @@ REFUSAL = "cwwait: stdout is /dev/null; refusing (reports would be lost); run it
 def stdout_is_discarded() -> bool:
     """A character device that is not a terminal (/dev/null): reports written there would be marked seen and lost."""
     try:
-        fd = sys.stdout.fileno()
-        return stat.S_ISCHR(os.fstat(fd).st_mode) and not os.isatty(fd)
+        return platform.is_null_device(sys.stdout.fileno())
     except (OSError, ValueError):  # no real stdout (captured): nothing is discarded
         return False
 

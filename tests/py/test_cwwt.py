@@ -212,7 +212,7 @@ def test_create_adds_the_ignore_line_when_there_is_no_gitignore(env: Env) -> Non
 def test_create_reports_the_location_branch_and_zero_ignored_paths(env: Env, plain: Path) -> None:
     r = env.run("cwwt", "create", "empty", cwd=plain)
     assert r.rc == OK
-    assert r.err.strip() == f"cwwt: {plain}/.crew/empty (branch wt/empty, 0 ignored paths cloned)"
+    assert r.err.strip() == f"cwwt: {plain / '.crew' / 'empty'} (branch wt/empty, 0 ignored paths cloned)"
 
 
 def test_failed_carry_keeps_an_existing_branch_and_cleans_the_worktree(env: Env, plain: Path) -> None:

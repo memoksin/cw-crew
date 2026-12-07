@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import cast
 
@@ -63,17 +64,18 @@ def test_sandbox_settings_shape() -> None:
 
 def test_default_lists_from_config() -> None:
     cfg = config.load({"CW_DENY": "/s", "CW_DENY_GLOBS": "**/x", "CW_SANDBOX_WRITE": "/w"}, None, None)
-    assert deny_paths(cfg, Path("/h"))[0] == "/h/.ssh"
+    h = str(Path("/h"))  # "\\h" on Windows
+    assert deny_paths(cfg, Path("/h"))[0] == f"{h}/.ssh"
     assert deny_paths(cfg, Path("/h"))[-1] == "/s"
     assert deny_globs(cfg)[-1] == "**/x"
     assert sandbox_write(cfg, Path("/h"), "") == (
         TMP,
         "/private/tmp",
         TMP,
-        "/h/Library/Caches",
-        "/h/.cache",
-        "/h/Library/Developer",
-        "/h/Library/Application Support/Godot",
+        f"{h}/Library/Caches",
+        f"{h}/.cache",
+        f"{h}/Library/Developer",
+        f"{h}/Library/Application Support/Godot",
         "/w",
     )
 
@@ -114,6 +116,7 @@ def test_cksum_matches_posix() -> None:
         assert agy.cksum(data) == want
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="sandbox-exec profiles are macOS-only")
 def test_agy_sandbox_profile(tmp_path: Path) -> None:
     wd = str(tmp_path.resolve())
     prof = agy.sandbox_profile([wd, "", f"{wd}/"], ["/no/such/x/"], ["**/.env", "**/*.pem", "src/*.key"], wd)
@@ -156,7 +159,7 @@ def test_agy_env_unsets_git_identity() -> None:
     env = agy.env({"GIT_AUTHOR_NAME": "a", "EMAIL": "e", "KEEP": "1"}, ah=Path("/ah"), bash="/bin/bash")
     assert "GIT_AUTHOR_NAME" not in env
     assert "EMAIL" not in env
-    assert (env["KEEP"], env["HOME"], env["GIT_CONFIG_COUNT"]) == ("1", "/ah", "3")
+    assert (env["KEEP"], env["HOME"], env["GIT_CONFIG_COUNT"]) == ("1", str(Path("/ah")), "3")
 
 
 def test_api_reading_spent_window(tmp_path: Path) -> None:

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.py.harness import ROOT, write
+from tests.py.harness import write
 
 if TYPE_CHECKING:
     from tests.py.harness import Env
@@ -44,11 +44,9 @@ MODES: dict[str, tuple[str, str | None, bool]] = {
 
 
 def make_worktree(env: Env, name: str) -> Path:
-    """Create the worktree through the bash cwwt: setup is not what these tests characterize."""
-    bash = shutil.which("bash")
-    assert bash is not None
-    done = subprocess.run(  # noqa: S603 - fixed bash, repo-owned script
-        [bash, str(ROOT / "bin" / "cwwt"), "create", name],
+    """Create the worktree with cwwt: setup is not what these tests characterize."""
+    done = subprocess.run(  # noqa: S603 - argv from the harness
+        env.argv("cwwt", ("create", name)),
         cwd=env.repo,
         env=env.vars,
         capture_output=True,

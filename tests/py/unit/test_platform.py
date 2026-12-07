@@ -271,3 +271,9 @@ def test_kill_stops_one_process_and_reports_a_missing_one() -> None:
     finally:
         if proc.poll() is None:
             proc.kill()
+
+
+def test_is_null_device(tmp_path: Path) -> None:
+    with open(os.devnull, "w") as null, (tmp_path / "f").open("w") as regular:  # noqa: PTH123
+        assert plat.is_null_device(null.fileno())
+        assert not plat.is_null_device(regular.fileno())

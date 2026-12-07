@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import io
+import sys
 from typing import TYPE_CHECKING
 
 from cwcrew import config
@@ -26,6 +28,9 @@ COMMANDS: dict[str, Callable[[Sequence[str]], int]] = {
 
 
 def main(argv: Sequence[str]) -> int:
+    for stream in (sys.stdout, sys.stderr):  # Windows pipes default to the ANSI code page; the contract is UTF-8
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8")
     if not argv:
         err(f"usage: python -m cwcrew <command> [args...]; commands: {', '.join(sorted(COMMANDS))}")
         return 2

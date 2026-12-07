@@ -6,12 +6,16 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
 from typing import IO
+
+if sys.platform == "win32":  # pragma: no cover - Windows-only stdlib module
+    import msvcrt
 
 Stream = int | IO[bytes] | IO[str] | None
 
@@ -217,6 +221,17 @@ def _win_is_alive(pid: int) -> bool:  # pragma: no cover - exercised on Windows 
         return bool(kernel32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == still_active
     finally:
         _ = kernel32.CloseHandle(handle)
+
+
+def is_null_device(fd: int) -> bool:
+    """fd writes into /dev/null (NUL on Windows): a character device that is not a terminal."""
+    if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
+        char_device, handle = 2, msvcrt.get_osfhandle(fd)
+        kernel32 = ctypes.windll.kernel32
+        mode = ctypes.c_ulong()
+        # isatty() is True for NUL on Windows; a console answers GetConsoleMode, NUL does not.
+        return kernel32.GetFileType(handle) == char_device and not kernel32.GetConsoleMode(handle, ctypes.byref(mode))
+    return stat.S_ISCHR(os.fstat(fd).st_mode) and not os.isatty(fd)
 
 
 def age_seconds(path: Path) -> float | None:
