@@ -50,6 +50,10 @@ let dirMtime: number | undefined
 // Nothing live or unfinished: poll() skips until this time (IDLE_MS), then looks again.
 let quietUntil = 0
 let beatAt = 0
+// Sessions this pane led before (/clear, /resume): their running workers stay ours.
+let owned = new Set<string>()
+// Live workers of another lead that still beats: looked at again after this time, in case that lead stops.
+let foreign = new Map<string, number>()
 const IDLE_MS = 5000
 // Surfaces with no Raster (desktop, editor, mobile) get the scene as an Svg, redrawn by poll() while shown.
 let svgAt = 0
@@ -75,7 +79,9 @@ async function poll($: EngineInterface) {
   try {
     const sid = await $.session.id()
     if (sid !== session) {
+      owned = new Set(owned).add(session)
       session = sid
+      foreign = new Map()
       metas = new Map(); runs = new Map(); seen = new Map(); scanned = false; dirMtime = undefined
     }
     const now = await $.clock.now()
@@ -96,7 +102,7 @@ async function poll($: EngineInterface) {
       if (!en.name.endsWith('.meta')) continue
       const id = en.name.slice(0, -'.meta'.length)
       let meta = metas.get(id)
-      if (meta === null) continue
+      if (meta === null || (foreign.get(id) ?? 0) > now) continue
       if (!meta) {
         if (now - en.mtimeMs > DAY) { metas.set(id, null); continue }
         const text = await readText($, en.name)
@@ -115,13 +121,14 @@ async function poll($: EngineInterface) {
       const rc = code && /^\d+$/.test(code) && Number(code) <= 255 ? Number(code) : undefined
       const hb = byName.get(`${id}.hb`)
       if (!metas.has(id)) {
-        if (meta.session !== session) {
+        if (meta.session !== session && !owned.has(meta.session)) {
           // A resumed/restarted lead may get a new session id: adopt workers still running from a lead that
           // stopped beating. A lead that still beats is another open session: its workers are not ours.
           const live = rc === undefined && (hb ? now - hb.mtimeMs < STALE_MS
             : now / 1000 - meta.start < (meta.tmo ?? 3600) + 2400)   // no .hb (older cw): + cw's acceptance run
           const lead = live ? await $.fs.stat(`${dir}/dirs/lead-${meta.session}`).catch(() => undefined) : undefined
-          if (!live || (lead && now - lead.mtimeMs < LEAD_STALE_MS)) { metas.set(id, null); continue }
+          if (!live) { metas.set(id, null); continue }
+          if (lead && now - lead.mtimeMs < LEAD_STALE_MS) { foreign = new Map(foreign).set(id, now + LEAD_BEAT_MS); continue }
         }
         metas.set(id, meta)
       }
