@@ -1,0 +1,1 @@
+PERMISSION: Bash(npm test) -- the task needs the test run, the sandbox has no network

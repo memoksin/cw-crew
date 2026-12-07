@@ -1,0 +1,2 @@
+accept output line
+ok 12 tests

@@ -1,0 +1,1 @@
+{"type":"result","is_error":true,"subtype":"usage_limit","result":"You have hit your usage limit. Try again later.","session_id":"01900000-0000-7000-8000-000000000001","num_turns":1,"usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0},"modelUsage":{"codex/gpt-6.2-sol":{}},"permission_denials":[]}

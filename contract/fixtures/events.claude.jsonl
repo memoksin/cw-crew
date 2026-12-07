@@ -1,0 +1,13 @@
+{"e":"init","sid":"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee","t":1790000001000}
+{"e":"think","ctx":12000,"mid":"Ab12Cd34","t":1790000002000}
+{"e":"tool","tool":"Read","arg":"/work/repo/src/main.py","ctx":12000,"mid":"Ab12Cd34","t":1790000002100}
+{"e":"ok","t":1790000002500}
+{"e":"text","ctx":14000,"mid":"Ef56Gh78","t":1790000003000}
+{"e":"tool","tool":"Bash","arg":"ls /work/repo","note":"List files","ctx":14000,"mid":"Ef56Gh78","t":1790000003100}
+{"e":"denied","t":1790000003500}
+{"e":"tool","tool":"Edit","arg":"/work/repo/src/main.py","ctx":15000,"mid":"Ij90Kl12","t":1790000004000}
+{"e":"error","t":1790000004200}
+{"e":"result","ok":true,"sub":"success","sid":"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee","turns":3,"denied":1,"out":850,"cost":0.0421,"cin":30000,"nin":4200,"win":1000000,"t":1790000010000}
+{"e":"diff","add":12,"del":3,"files":2,"t":1790000010000}
+{"e":"accept","t":1790000011000}
+{"e":"accept_end","ok":true,"rc":0,"t":1790000020000}

@@ -1,0 +1,10 @@
+{"e":"init","sid":"01900000-0000-7000-8000-000000000001","win":258000,"t":1790000101000}
+{"e":"think","note":"Planning the change","t":1790000102000}
+{"e":"tool","tool":"Bash","arg":"/bin/bash -lc 'rg -n foo src'","note":"'rg -n foo src'","t":1790000103000}
+{"e":"ok","t":1790000103400}
+{"e":"tool","tool":"Edit","arg":"src/main.py","t":1790000104000}
+{"e":"error","t":1790000104500}
+{"e":"tool","tool":"WebSearch","arg":"example query","t":1790000105000}
+{"e":"ok","t":1790000105500}
+{"e":"text","t":1790000106000}
+{"e":"result","ok":true,"sub":"success","cin":20000,"nin":3000,"out":400,"t":1790000107000}

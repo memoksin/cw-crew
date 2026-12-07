@@ -1,0 +1,5 @@
+cw: provider=codex
+cw: turn limit hit after 900s, auto-continuing sid=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee (1 left)
+cw: codex stopped (usage_limit), no file changes; trying next provider
+[cw WT alpha dir=/work/repo-wt/alpha  merge: cwwt diff|apply|rm alpha]
+[cw coder claude-sonnet-5-5 effort=medium(default) rc=0 success sid=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee turns=3 new_in=4200 cache_r=30000 out=850 denied=0 20s accept=pass log=/home/u/.claude/cw-runs/20260921-120000-coder-4242.json]

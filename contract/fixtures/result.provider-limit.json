@@ -1,0 +1,1 @@
+{"type":"result","result":"Provider limit reached","session_id":"","num_turns":0,"usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0},"modelUsage":{"codex/gpt-6.2-sol":{}},"permission_denials":[],"is_error":true,"subtype":"usage_limit"}
