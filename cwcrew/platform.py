@@ -1,0 +1,229 @@
+from __future__ import annotations
+
+import contextlib
+import ctypes
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import IO
+
+Stream = int | IO[bytes] | IO[str] | None
+
+_MSYS_DRIVE = re.compile(r"^/([A-Za-z])(?:/(.*))?$")
+_POLL = 0.02
+
+
+class PlatformError(RuntimeError):
+    """An OS tool (ps, taskkill, PowerShell) failed in a way that is not 'no such process'."""
+
+
+def spawn(  # noqa: PLR0913
+    argv: list[str],
+    *,
+    cwd: Path | None = None,
+    env: dict[str, str] | None = None,
+    stdin: Stream = None,
+    stdout: Stream = None,
+    stderr: Stream = None,
+) -> subprocess.Popen[str]:
+    """Start argv as the leader of its own process group (POSIX session / Windows process group)."""
+    if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
+        return subprocess.Popen(  # noqa: S603
+            argv,
+            cwd=cwd,
+            env=env,
+            stdin=stdin,
+            stdout=stdout,
+            stderr=stderr,
+            text=True,
+            encoding="utf-8",
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+        )
+    return subprocess.Popen(  # noqa: S603
+        argv,
+        cwd=cwd,
+        env=env,
+        stdin=stdin,
+        stdout=stdout,
+        stderr=stderr,
+        text=True,
+        encoding="utf-8",
+        start_new_session=True,
+    )
+
+
+def _group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:  # macOS: a group holding only zombies answers EPERM
+        return False
+    return True
+
+
+def _reap(pid: int) -> None:
+    """Collect pid if it is our own exited child, so a zombie leader does not keep its group 'alive'."""
+    with contextlib.suppress(ChildProcessError):
+        _ = os.waitpid(pid, os.WNOHANG)
+
+
+def kill_tree(pid: int, *, grace: float = 5.0) -> bool:
+    """Stop pid and everything it started. POSIX: TERM to the group, KILL after grace. False if nothing was there."""
+    if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
+        done = subprocess.run(  # noqa: S603
+            ["taskkill", "/T", "/F", "/PID", str(pid)],  # noqa: S607
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if done.returncode == 128:  # noqa: PLR2004 - taskkill: process not found
+            return False
+        if done.returncode != 0:
+            msg = f"taskkill {pid} failed: {done.stderr.strip()}"
+            raise PlatformError(msg)
+        return True
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return False
+    deadline = time.monotonic() + grace
+    while time.monotonic() < deadline:
+        _reap(pid)
+        if not _group_alive(pid):
+            return True
+        time.sleep(_POLL)
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(pid, signal.SIGKILL)
+    _reap(pid)
+    return True
+
+
+def _ps_row(pid: int) -> tuple[int, str] | None:
+    """(parent pid, command line) of pid, or None when no such process."""
+    if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
+        script = (
+            f"$p = Get-CimInstance Win32_Process -Filter 'ProcessId={pid}'; "
+            'if ($p) { "$($p.ParentProcessId) $($p.CommandLine)" }'
+        )
+        done = subprocess.run(  # noqa: S603
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],  # noqa: S607
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    else:
+        done = subprocess.run(  # noqa: S603
+            ["ps", "-o", "ppid=,command=", "-p", str(pid)],  # noqa: S607
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    line = done.stdout.strip()
+    if not line:
+        if done.returncode > 1:
+            msg = f"process lookup for {pid} failed: {done.stderr.strip()}"
+            raise PlatformError(msg)
+        return None
+    head, _, command = line.partition(" ")
+    return int(head), command.strip()
+
+
+def parent_pid(pid: int) -> int | None:
+    row = _ps_row(pid)
+    return None if row is None else row[0]
+
+
+def command_of(pid: int) -> str | None:
+    row = _ps_row(pid)
+    return None if row is None else row[1]
+
+
+def ancestors(pid: int) -> list[int]:
+    """Parent, grandparent, ... of pid, stopping before pid 1 (or 0) and at any repeat."""
+    chain: list[int] = []
+    seen = {pid}
+    current = parent_pid(pid)
+    while current is not None and current > 1 and current not in seen:
+        chain.append(current)
+        seen.add(current)
+        current = parent_pid(current)
+    return chain
+
+
+def is_alive(pid: int) -> bool:
+    if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
+        return _win_is_alive(pid)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _win_is_alive(pid: int) -> bool:  # pragma: no cover - exercised on Windows CI
+    if sys.platform != "win32":
+        return False
+
+    query_limited, still_active = 0x1000, 259
+    kernel32 = ctypes.windll.kernel32
+    handle = kernel32.OpenProcess(query_limited, False, pid)  # noqa: FBT003
+    if not handle:
+        return False
+    try:
+        code = ctypes.c_ulong()
+        return bool(kernel32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == still_active
+    finally:
+        _ = kernel32.CloseHandle(handle)
+
+
+def age_seconds(path: Path) -> float | None:
+    """Seconds since path was last modified; None if it does not exist."""
+    try:
+        return max(0.0, time.time() - path.stat().st_mtime)
+    except FileNotFoundError:
+        return None
+
+
+def is_fresh(path: Path, seconds: float) -> bool:
+    """bin/cw `fresh`: path exists and is younger than seconds."""
+    age = age_seconds(path)
+    return age is not None and age < seconds
+
+
+def atomic_write(path: Path, text: str) -> None:
+    """Write text (UTF-8, no newline translation) so readers see the old or the new file, never half."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            _ = f.write(text.encode("utf-8"))
+        _ = Path(tmp).replace(path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def msys_to_windows(p: str) -> str:
+    """`/c/x/y` -> `C:\\x\\y`. Anything that is not an MSYS drive path is returned unchanged."""
+    m = _MSYS_DRIVE.match(p)
+    if m is None:
+        return p
+    rest = (m.group(2) or "").replace("/", "\\")
+    return f"{m.group(1).upper()}:\\{rest}"
+
+
+def to_native_path(p: str) -> str:
+    return msys_to_windows(p) if sys.platform == "win32" else p
+
+
+def has_sandbox_exec() -> bool:
+    """agy runs only inside macOS sandbox-exec."""
+    return sys.platform == "darwin" and shutil.which("sandbox-exec") is not None
