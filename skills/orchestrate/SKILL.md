@@ -41,16 +41,13 @@ Check once per session: `echo ${CW_CODEX:-0}`. On: scouts default to `luna`, cod
 | `sol` | latest GPT Sol | catalog | coders, reviewers | Sonnet |
 | `astra` | latest GPT Astra | catalog | rare; about 5x Sol. Only for a task Sol failed twice | Opus for coders |
 
-Models and effective windows come from `codex debug models` (no tokens), cached for `CW_CODEX_MODELS_TTL` seconds (default 86400). `CW_CODEX_LUNA`, `CW_CODEX_SOL`, `CW_CODEX_ASTRA` pin individual models.
+Models, windows and env knobs (`CW_CODEX_MAX`, model pins, catalog TTL): README. `cwcodex` prints percent used (5h, week) with no model call.
 
-- Limits: `cwcodex` prints percent used (5h, week) with no model call. Codex is skipped for the next provider at `CW_CODEX_MAX` percent used (default 100: spend it all).
-- `CW_CODEX=1` with no priority set is shorthand for the order `codex:claude`; a set priority wins.
-- Limit, full context, or a Codex/agy model the plan cannot use, with no file changes: cw reruns on the next provider. A coder with file changes stops with `usage_limit`, `context_limit` or `model_unavailable`: give that tree to a fresh Sonnet worker. Check every `-T` result yourself.
-- Needs more than the window (huge logs, a whole-repo read): use a Claude tier (1M).
-- Sandbox: coders write only in the work dir. Network, `.git` and other processes are blocked, and a blocked call cannot be approved, so a coder that needs the network or `-a` goes to `sonnet`. `rm -rf` inside the work dir is not blocked: use `-W` on an important repo.
-- Reads: both providers share one deny list (credential dirs, secret globs, `CW_DENY`, `CW_DENY_GLOBS`). `CW_CODEX_ONLY_DENY` keeps paths (personal data) away from Codex only. Tasks and the files workers read go to OpenAI.
-- Claude workers run Bash in the OS sandbox too: no network, writes only in the work dir. A blocked command comes back as `PERMISSION: Bash(cmd)`; grant it with `-a 'Bash(cmd)'` (Claude only) and it runs outside the sandbox. Codex cannot be granted: send that task to a Claude tier.
-- No turn limit on Codex: only `-t` stops a loop. No image reading: visual review stays on Claude.
+- A limit, full context or unusable model with no file changes: cw reruns on the next provider. A coder with file changes stops with `usage_limit`, `context_limit` or `model_unavailable`: give that tree to a fresh Sonnet worker.
+- Send these to a Claude tier: more than the Codex window (huge logs, whole-repo reads), network or `-a` (its sandbox blocks network, `.git` and other processes, and a blocked call cannot be approved), images.
+- `rm -rf` inside the work dir is not blocked: use `-W` on an important repo. No turn limit: only `-t` stops a loop.
+- Reads: one shared deny list for all providers; `CW_CODEX_ONLY_DENY` keeps paths away from Codex only. Tasks and the files workers read go to OpenAI.
+- Claude workers run Bash in the OS sandbox too (no network, writes only in the work dir). A blocked command comes back as `PERMISSION: Bash(cmd)`; grant it with `-a 'Bash(cmd)'` and it runs outside the sandbox.
 
 ## Claude tiers (`-M`)
 
@@ -78,8 +75,8 @@ Everything else stays Sonnet: verifiable features, test-backed fixes, UI/2D work
 
 ## The loop
 
-1. Scout (default `haiku`) investigates **before** the work: finds files and call sites, reads code and docs, researches, reports facts.
-2. Lead writes the spec from that report.
+1. Not enough facts for the spec? A scout (default `haiku`) investigates first: files, call sites, docs, research. Skip it when the lead would read under ~3 files: reading them yourself is cheaper than reading a report and then the files anyway.
+2. Lead writes the spec from what it knows.
 3. Coder (tier by task size, see Tiers) does the work.
 4. Reviewer (Sonnet, read-only) reads the diff with a clean context, only when "Reviewer" below says so.
 5. Lead verifies the result **itself**: diff, reruns tests, looks at screenshots. Never hand verification or screenshot review to a scout; a review is input to it, not a substitute.
@@ -172,7 +169,7 @@ cw reviewer <<< "Focus: the migration."                         # uncommitted ch
 
 ## Task spec
 
-1. Goal: one sentence.
+1. Goal: one sentence, plus why it matters (the reason lets the worker pick between valid options).
 2. Context: stack in one line + verified facts (names, paths, API quirks) so it does not rediscover them.
 3. Scope: exact files (`-f`) or paths/URLs.
 4. Task: behavior, interfaces it must keep or expose, what must not change. Give tasks, not code.
@@ -231,7 +228,7 @@ The lead's own work (shared helpers, specs, merges) goes on between notification
 
 ## Verify (never trust "done")
 
-- `git diff --stat`, then skim the risky hunks. Rerun the acceptance commands yourself.
+- `git diff --stat`, then skim the risky hunks. `accept=pass` already ran the acceptance commands in the worker's tree: do not rerun them there. Rerun them in the main tree after `cwwt apply`, or when the run had no `-T`.
 - `denied>0` → it was blocked. Check why in the log, then widen the spec or do that step yourself.
 - Fails → `-r <sid>` with the exact failure. Second failure → do it yourself or rewrite the spec.
 - Scout reports can be wrong. Spot-check facts a decision depends on.
