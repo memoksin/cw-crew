@@ -1,6 +1,6 @@
 ---
 name: orchestrate
-description: Opus orchestrates lean headless workers to save Claude limits. Scouts read, gather context, research and report; coders write code; a fresh reviewer checks risky diffs. With CW_CODEX=1, tiers spend the ChatGPT plan first and Claude Sonnet/Opus last. Use for any multi-file reading, research or implementation work. Trigger on /orchestrate, "delegate", "use workers", "let Haiku/Sonnet do it".
+description: Opus orchestrates lean headless workers. Default strict mode is a quality harness: one acceptance gate per repo (format, lint, types, tests), tests written before code and locked while coders make them pass, fresh reviews for untested or risky diffs. Lean mode is plain cheap delegation. Scouts read, research and report; coders write code. With CW_CODEX=1, tiers spend the ChatGPT plan first and Claude Sonnet/Opus last. Use for any multi-file reading, research or implementation work. Trigger on /orchestrate, "delegate", "use workers", "let Haiku/Sonnet do it".
 ---
 
 # Orchestrate headless workers
@@ -16,6 +16,29 @@ Opus = lead. Plans, writes task specs, runs workers, verifies, asks for fixes, i
 | `reviewer` | Read, read-only Bash; no web, no edits. cw inlines the diff | second pair of eyes on a finished diff, fresh context |
 
 Override Claude models: `CW_SCOUT_MODEL`, `CW_CODER_MODEL`, `CW_REVIEWER_MODEL`. Defaults use CLI aliases (`haiku`, `sonnet`) that resolve to the latest models. The reviewer stays on its own model unless `-M` names a tier.
+
+## Mode (`CW_MODE` or `mode` in cw.json): strict by default
+
+Check once per session: `echo ${CW_MODE:-}`, else `mode` in `.claude/cw.json` / `~/.claude/cw.json`; unset = `strict`.
+
+- `strict`: the gate, test-first and review rules below apply. Code that nobody has to reread is the goal.
+- `lean`: the plain loop; `-T` when the spec has checks, reviewer only for risky diffs. Cheapest.
+
+The rules below are gates the work must pass, not steps to dictate to workers. Do not add check lists to worker prompts.
+
+### Gate setup (strict, once per repo)
+
+1. `accept` set in `.claude/cw.json`? Done: cw uses it as every coder's default `-T`.
+2. Otherwise find the repo's own commands (AGENTS.md, package.json scripts, pyproject, Makefile, CI config) for format check, lint, type check and tests. Chain them into one command.
+3. A missing piece (no formatter, no type checker, no tests) → propose the usual tool for that stack to the user (AskUserQuestion: it adds a dependency). Never install one silently.
+4. Write the command to `.claude/cw.json` as `accept` and tell the user. All workers then pass the same gate, in every language.
+
+### Test first (strict, behavior changes)
+
+1. The lead writes a case table in the spec: input, expected output, case class (normal, edge, error). Format and edge-case list: `references/testing.md`. Every bug fix starts with a case that reproduces it.
+2. A coder writes the tests from the table. The lead reads them against the table and runs them: they must fail, for the right reason.
+3. A fresh coder implements with the tests locked: `-L <test paths>`. Changing or deleting a locked file ends the run with `accept=FAIL(locked)`. Never the same session as step 2. Do not commit red tests: `-W` carries uncommitted and untracked files into the worktree, and the lock compares file hashes, not git.
+4. Skip steps 1-2 for docs, config, renames and refactors that existing tests cover: lock those tests with `-L` instead. Look-and-feel work needs a measurable check (see Task spec).
 
 ## Provider priority (`CW_PRIORITY` or `priority` in cw.json)
 
@@ -77,7 +100,7 @@ Everything else stays Sonnet: verifiable features, test-backed fixes, UI/2D work
 
 1. Not enough facts for the spec? A scout (default `haiku`) investigates first: files, call sites, docs, research. Skip it when the lead would read under ~3 files: reading them yourself is cheaper than reading a report and then the files anyway.
 2. Lead writes the spec from what it knows.
-3. Coder (tier by task size, see Tiers) does the work.
+3. Coder (tier by task size, see Tiers) does the work. Strict: tests first and locked, see Mode.
 4. Reviewer (read-only) reads the diff with a clean context, only when "Reviewer" below says so.
 5. Lead verifies the result **itself**: diff, reruns tests, looks at screenshots. Never hand verification or screenshot review to a scout; a review is input to it, not a substitute.
 6. Issues with this task → resume the coder with the exact fixes, back to 5. A new task → a fresh worker, back to 1 (never resume for new work, see "Resume cost").
@@ -87,12 +110,13 @@ Everything else stays Sonnet: verifiable features, test-backed fixes, UI/2D work
 The plugin puts `cw`, `cwgo`, `cwwait`, `cwls`, `cwopen`, `cwwt`, `cwkill`, `cwmark`, `cwcodex` and `cwstats` on the Bash PATH. If `command -v cw` finds nothing, call them as `${CLAUDE_SKILL_DIR}/../../bin/<name>`. Needs `claude`, `git`, Python 3.11+ or uv (install notes: README).
 
 ```sh
-cw scout|coder|reviewer [-M tier] [-C dir] [-W name] [-B ref] [-r sid] [-t sec] [-e ...] [-w] [-f file]... [-T 'test cmd'] [-S schema.json] < task.md
+cw scout|coder|reviewer [-M tier] [-C dir] [-W name] [-B ref] [-r sid] [-t sec] [-e ...] [-w] [-f file]... [-T 'test cmd'] [-L path]... [-S schema.json] < task.md
 ```
 
 - Report → stdout. Meta → stderr: `[cw role model rc subtype sid turns new_in cache_r out denied secs accept=… log=…]`.
 - `-f file` (repeatable) inlines the file into the prompt. Use it whenever you already know which files matter.
-- `-T 'cmd'`: cw runs the acceptance command itself in the worker's dir after a clean finish. The meta line shows `accept=pass`, `accept=FAIL(rc=N)` or `accept=FAIL(output)` (exit 0 but a `FAIL`/`SCRIPT ERROR` line; Godot exits 0 on a failed test; `CW_ACCEPT_FAIL_RE` overrides the pattern, empty turns it off), and on failure the report ends with the last 20 lines. Always pass it when the spec has acceptance commands, so you do not rerun them by hand just to learn pass/fail.
+- `-T 'cmd'`: cw runs the acceptance command itself in the worker's dir after a clean finish. The meta line shows `accept=pass`, `accept=FAIL(rc=N)` or `accept=FAIL(output)` (exit 0 but a `FAIL`/`SCRIPT ERROR` line; Godot exits 0 on a failed test; `CW_ACCEPT_FAIL_RE` overrides the pattern, empty turns it off), and on failure the report ends with the last 20 lines. Always pass it when the spec has acceptance commands, so you do not rerun them by hand just to learn pass/fail. A coder without `-T` uses `accept` from cw.json (`CW_ACCEPT`).
+- `-L path` (coder, repeatable; a dir locks every file in it): tests the worker must make pass and must not edit. A changed or deleted locked file → `accept=FAIL(locked)`, `-T` is skipped. The lock survives `-r`.
 - `-S schema.json` (scout, coder): the report is checked against a JSON Schema (`claude --json-schema`). Meta line shows `schema=pass` and the compact `structured_output` JSON is the last stdout line; `schema=FAIL` turns an rc-0 run into rc 1. A missing or invalid file exits 2 before any model call. Claude and Codex tiers. Not persisted: pass it again on `-r`.
 - Turn limit (`CW_MAX_TURNS`, coder default 80; use 150 for big tasks): cw resumes the same session once with a "continue" message (`CW_AUTO_CONTINUE`, default 1), but only if that run changed files and under half of its tool calls failed. A worker that loops stops with `error_max_turns`: read why before resuming it, never resume blindly.
 - `-D dir` (repeatable): extra dir the worker may read, e.g. screenshots under `/tmp` for a scout review. Without it, reads outside the work dir are denied.
@@ -139,14 +163,15 @@ cw reviewer <<< "Focus: the migration."                         # uncommitted ch
 ```
 
 - cw puts the diff in the prompt (cut at `CW_REVIEW_MAX`, 60k chars). An empty diff exits 2 before any model call. `-W` never creates a worktree.
-- Call it after a coder ends `DONE` with `accept=pass`, and only when the diff is risky: auth, permissions, secrets or input validation; money; deleting or migrating data; concurrency or caching; a public API or file format others parse; 3+ files or ~150+ changed lines; or a spec with a rules file (security list, project standards).
+- Strict: also call it for any behavior change that was not built against locked tests (`-L`). Tests check what they cover; the reviewer checks the rest.
+- Call it after a coder ends `DONE` with `accept=pass`, and when the diff is risky: auth, permissions, secrets or input validation; money; deleting or migrating data; concurrency or caching; a public API or file format others parse; 3+ files or ~150+ changed lines; or a spec with a rules file (security list, project standards).
 - Skip it: one-line fixes, docs, renames, tests-only changes, a diff you read fully in under a minute, and any run whose tests still fail (fix first; review last).
 - Pass the same spec files the coder got, and the rule lists that matter (`specs/security.md`). Expertise goes in spec files, not new roles.
 - Every finding is labeled `[Important]`, `[Nit]` (max 3) or `[Pre-existing]`. Act on Important; take Nits if cheap; Pre-existing goes to the user, not the coder.
 - A second round: pass the first round's findings with `-p file` so the reviewer checks them and does not re-raise them. Stop after 3 rounds and decide yourself.
 - `BLOCKER` → resume the coder with those lines (`-r <sid>`), then verify yourself. Do not re-review a small fix; a second review only when the fix rewrote the change.
 - `SUGGEST` → take what is cheap and right, drop the rest. `UNSURE` → check it yourself before acting.
-- Cost: one reviewer per diff, ~3k cold start plus the diff, usually under 5 turns (limit 20). Never resume a reviewer for a new diff: a fresh one is cheaper and keeps its context clean. Default effort `low`; `-e medium` for security or data-loss risk.
+- Cost: one reviewer per diff, ~3k cold start plus the diff, usually under 5 turns (limit 20). Never resume a reviewer for a new diff: a fresh one is cheaper and keeps its context clean. Default effort `low`; `-e medium` for a risky diff in strict mode, and always for security or data-loss risk.
 - Haiku (`CW_REVIEWER_MODEL=haiku`) only for mechanical checks against an explicit list.
 
 ## Cost model (measured)
