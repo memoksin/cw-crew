@@ -837,9 +837,9 @@ def lock_baseline(o: Opts, workdir: str, logdir: Path) -> tuple[tuple[str, str],
 
 
 def show_paths(workdir: str, names: Sequence[str]) -> str:
-    """Locked paths as the lead gave them: relative to the worker's dir when they are under it."""
+    """Locked paths relative to the worker's dir when under it, with `/` on every OS (as the lead writes them)."""
     base = Path(workdir)
-    return ", ".join(os.path.relpath(n, base) if Path(n).is_relative_to(base) else n for n in names)
+    return ", ".join(Path(os.path.relpath(n, base) if Path(n).is_relative_to(base) else n).as_posix() for n in names)
 
 
 def lock_setup(o: Opts, cfg: config.Config, task: str, logdir: Path) -> tuple[Opts, str, tuple[tuple[str, str], ...]]:
