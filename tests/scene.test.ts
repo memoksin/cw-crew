@@ -284,6 +284,12 @@ test('a turn-limited run that cw auto-continues is never shown as failed', async
 })
 
 // ~1600 looks: plain CPU work that the plugin test runner (2.1.339) runs ~30x slower than bun.
+const inked = (px: Uint32Array) => {
+  let n = 0
+  for (const c of px) if (c !== CLEAR) n++
+  return n
+}
+
 test('every role, model and state has a drawn sprite at both sizes in every frame', { timeoutMs: 20_000 }, () => {
   for (const [role, opus] of [
     ['scout', false],
@@ -297,8 +303,8 @@ test('every role, model and state has a drawn sprite at both sizes in every fram
         const big = bigSprite(look),
           small = smallSprite(look)
         expect([big.w, big.h, small.w, small.h]).toEqual([BIG_W, BIG_H, SMALL_W, SMALL_H])
-        expect(big.px.filter((c) => c !== CLEAR).length > 300).toBe(true)
-        expect(small.px.filter((c) => c !== CLEAR).length > 20).toBe(true)
+        expect(inked(big.px) > 300).toBe(true)
+        expect(inked(small.px) > 20).toBe(true)
       }
     }
   }

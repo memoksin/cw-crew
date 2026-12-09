@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.py.harness import OK, wait_for, write
+from tests.py.harness import OK, run_orphaned, wait_for, write
 
 if TYPE_CHECKING:
     from tests.py.harness import Env
@@ -65,7 +65,7 @@ def test_kills_its_own_child_and_refuses_an_unrelated_process(env: Env) -> None:
 def test_outside_a_worker_refuses(env: Env) -> None:
     other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"])
     try:
-        r = env.run("cwkill", str(other.pid))
+        r = run_orphaned(env, env.argv("cwkill", (str(other.pid),)))
         assert r.rc == REFUSED
         assert "not running under a cw worker" in r.err
         wait_for(lambda: other.poll() is None, what="the unrelated process still running")

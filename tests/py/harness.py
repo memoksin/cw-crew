@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -45,6 +46,43 @@ class Result:
     rc: int
     out: str
     err: str
+
+
+# Runs argv once the go-file exists, from a process whose parent has already exited (reparented to init).
+_ORPHAN = """\
+import json, os, subprocess, sys, time
+d = sys.argv[1]
+while not os.path.exists(os.path.join(d, "go")):
+    time.sleep(0.05)
+done = subprocess.run(json.loads(sys.argv[2]), capture_output=True, text=True, encoding="utf-8")
+with open(os.path.join(d, "res.json"), "w", encoding="utf-8") as f:
+    json.dump([done.returncode, done.stdout, done.stderr], f)
+"""
+
+
+def run_orphaned(env: Env, argv: list[str], timeout: float = 60) -> Result:
+    """Run argv with no cw process among its ancestors, even when pytest itself runs under cw.
+
+    A launcher starts the runner and exits first, so the runner's chain no longer reaches this process.
+    """
+    d = env.root / "orphan"
+    d.mkdir(exist_ok=True)
+    script = d / "runner.py"
+    write(script, _ORPHAN)
+    launcher = f"import subprocess, sys; subprocess.Popen([sys.executable, {str(script)!r}, {str(d)!r}, sys.argv[1]])"
+    done = subprocess.run(  # noqa: S603 - python plus a script this harness wrote
+        [sys.executable, "-c", launcher, json.dumps(argv)],
+        cwd=env.repo,
+        env=env.vars,
+        timeout=timeout,
+        check=False,
+    )
+    assert done.returncode == 0
+    write(d / "go", "")
+    res = d / "res.json"
+    wait_for(res.exists, timeout, "the orphaned command to finish")
+    rc, out, err = json.loads(res.read_text(encoding="utf-8"))
+    return Result(rc, out, err)
 
 
 def write_launcher(bin_dir: Path, name: str, script: Path) -> None:

@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.py.harness import OK, wait_for, write
+from tests.py.harness import OK, run_orphaned, wait_for, write
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -154,7 +154,7 @@ def test_refuses_its_own_shell(env: Env) -> None:
 
 def test_refuses_outside_a_cw_worker(env: Env, sleepers: Callable[[int], subprocess.Popen[bytes]]) -> None:
     other = sleepers(313)
-    r = env.run("cwkill", str(other.pid))
+    r = run_orphaned(env, env.argv("cwkill", (str(other.pid),)))
     assert r.rc == REFUSED
     assert "not running under a cw worker" in r.err
     assert alive(other)

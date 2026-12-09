@@ -114,17 +114,29 @@ export class Canvas {
     const src = this.px.slice(),
       W = this.pw,
       H = this.ph
-    const at = (x: number, y: number) => (x < 0 || y < 0 || x >= W || y >= H ? CLEAR : src[y * W + x])
-    for (let y = 0; y < H; y++)
+    // Index arithmetic only (no per-pixel closure): this runs over every pixel of every frame.
+    for (let y = 0; y < H; y++) {
+      const row = y * W
       for (let x = 0; x < W; x++) {
-        if (src[y * W + x] !== CLEAR) continue
-        if (at(x - 1, y) !== CLEAR || at(x + 1, y) !== CLEAR || at(x, y - 1) !== CLEAR || at(x, y + 1) !== CLEAR) {
-          this.px[y * W + x] = c
-        }
+        const i = row + x
+        if (src[i] !== CLEAR) continue
+        if (
+          (x > 0 && src[i - 1] !== CLEAR) ||
+          (x < W - 1 && src[i + 1] !== CLEAR) ||
+          (y > 0 && src[i - W] !== CLEAR) ||
+          (y < H - 1 && src[i + W] !== CLEAR)
+        )
+          this.px[i] = c
       }
+    }
   }
   over(o: Canvas) {
-    for (let i = 0; i < this.px.length; i++) if ((o.px[i] ?? CLEAR) !== CLEAR) this.px[i] = o.px[i] ?? CLEAR
+    const a = this.px,
+      b = o.px
+    for (let i = 0; i < a.length; i++) {
+      const v = b[i]
+      if (v !== undefined && v !== CLEAR) a[i] = v
+    }
   }
 }
 
