@@ -14,8 +14,8 @@ Run from the repo root. Read `AGENTS.md` first. Evidence dir: `E=$TMPDIR/cw-veri
 
 ## End-to-end smoke (real model, cheap)
 - Run the SOURCE, not the installed copy (the plugin install comes from GitHub and can lag): use `bin/cw`, or `PATH="$PWD/bin:$PATH"` for helpers.
-- `CW_LOG_DIR=$E/runs bin/cw scout -M haiku <<< "Which file defines the Role type in hooks/? One line." >$E/out.txt 2>$E/err.txt; echo rc=$?` (VERIFIED: rc=0, ~5s)
-- Read the last line of `$E/err.txt`: `[cw scout <model> ... rc=0 success ... turns=N ... denied=0 Ns log=...]`. Pass = `rc=0`, `success`, `denied=0`, answer in `out.txt` is right (it said `hooks/scene.ts:6`). With a coder run also check the `accept` field; a failed acceptance is a fail.
+- `CW_LOG_DIR=$E/runs bin/cw scout -M haiku <<< "Which file defines the Role type in hooks/? One line." >$E/out.txt 2>$E/err.txt; echo rc=$?` (~5s)
+- Read the last line of `$E/err.txt`: `[cw scout <model> ... rc=0 success ... turns=N ... denied=0 Ns log=...]`. Pass = `rc=0`, `success`, `denied=0`, answer in `out.txt` is right (`Role` lives in `hooks/scene.ts`). With a coder run also check the `accept` field; a failed acceptance is a fail.
 - Also read the line above it: `cw: provider=...` shows which provider answered (codex skipped at limit -> api). Say which one in the report.
 - Logs land in `$CW_LOG_DIR` (default `~/.claude/cw-runs`): `.meta .events .json .jsonl .err .done` per run. Setting it to `$E/runs` keeps evidence and leaves user logs alone; `live/` empties when the worker ends.
 
