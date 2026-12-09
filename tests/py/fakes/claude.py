@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -36,6 +37,12 @@ def inline_files(args: list[str]) -> list[str]:
     return out
 
 
+def run_hook() -> None:
+    """FAKE_SH: a shell command the worker "ran" (edits files in the cwd)."""
+    if ENV.get("FAKE_SH"):
+        _ = subprocess.run(ENV["FAKE_SH"], shell=True, check=False)  # noqa: S602 - test-controlled command
+
+
 def main() -> int:
     args = inline_files(sys.argv[1:])
     _ = (FAKE / "args").write_text("".join(a + "\n" for a in args), encoding="utf-8")
@@ -46,6 +53,7 @@ def main() -> int:
     with (FAKE / "calls").open("a", encoding="utf-8") as calls:
         _ = calls.write(f"{'api' if is_api() else ''} {resumed_sid(args)}\n")
 
+    run_hook()
     emit({"type": "system", "subtype": "init", "session_id": "sid-1"})
     if ENV.get("FAKE_STDERR"):
         _ = sys.stderr.write(ENV["FAKE_STDERR"] + "\n")

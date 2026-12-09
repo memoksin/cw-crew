@@ -6,6 +6,9 @@ cw scout|coder|reviewer [-M tier] [-P provider] [-C dir] [-W name [-K path]...] 
     again on -r.
 -T cmd: acceptance command, run by cw in the worker's dir after a clean finish; result in the meta line
   (accept=pass|FAIL).
+-L path (repeatable, coder only): tests the lead wrote. cw hashes them (a dir = every file under it) before the
+  worker starts; after a clean finish an edited or deleted one is accept=FAIL(locked) and -T is skipped. Paths are
+  relative to the worker's dir. A -r resume keeps the first baseline. CW_ACCEPT: default -T for coders.
 -X (or CW_ESCALATE=1): a coder whose acceptance fails is resumed once with effort raised one level
   (low>medium>high),
   then acceptance reruns; the final meta line shows the effort it ended with. Not done when effort is already
@@ -63,9 +66,9 @@ if TYPE_CHECKING:
 USAGE: Final = (
     "usage: cw scout|coder|reviewer [-M tier] [-P provider] [-C dir] [-W name [-K path]...] [-r sid] [-t sec] "
     "[-e auto|low|medium|high] [-w] [-f file]... [-a rule]... [-D dir]... [-B ref] [-p findings]... "
-    "[-S schema.json] [-T cmd] [-X] < task"
+    "[-S schema.json] [-T cmd] [-L path]... [-X] < task"
 )
-OPTSTRING: Final = "C:r:t:wf:p:e:a:W:K:T:D:B:M:S:P:X"
+OPTSTRING: Final = "C:r:t:wf:p:e:a:W:K:T:D:B:M:S:P:L:X"
 ROLES: Final = ("scout", "coder", "reviewer")
 TIERS: Final = ("", "1", "2", "3", "haiku", "sonnet", "opus", "luna", "sol", "astra")
 EFFORTS: Final = ("auto", "low", "medium", "high", "xhigh", "max")
@@ -114,6 +117,7 @@ class Opts:
     schema: str = ""
     forced: str = ""
     escalate: bool = False
+    lock: tuple[str, ...] = ()
 
 
 def getopts(args: Sequence[str], spec: str = OPTSTRING) -> list[tuple[str, str]]:
@@ -155,7 +159,7 @@ def parse_args(argv: Sequence[str]) -> Opts:
     if role not in ROLES:
         raise usage()
     o = Opts(role=role, dir=os.getcwd())  # noqa: PTH109 - bash $PWD
-    lists: dict[str, list[str]] = {"K": [], "f": [], "p": [], "a": [], "D": []}
+    lists: dict[str, list[str]] = {"K": [], "f": [], "p": [], "a": [], "D": [], "L": []}
     scalar = {"B": "base", "T": "accept", "W": "wtname", "r": "resume", "t": "tmo", "e": "effort", "M": "tier"}
     scalar |= {"S": "schema", "P": "forced"}
     for c, v in getopts(argv[1:]):
@@ -176,6 +180,7 @@ def parse_args(argv: Sequence[str]) -> Opts:
         prior=tuple(lists["p"]),
         granted=tuple(lists["a"]),
         adddirs=tuple(lists["D"]),
+        lock=tuple(lists["L"]),
     )
 
 
@@ -187,8 +192,6 @@ def validate(o: Opts, env: dict[str, str]) -> None:
         raise Stop(USAGE_RC, f"cw: -M takes haiku|sonnet|opus (Claude) or luna|sol|astra (Codex), got '{o.tier}'")
     if o.effort not in EFFORTS:
         raise Stop(USAGE_RC, f"cw: -e takes auto|low|medium|high, got '{o.effort}'")
-    if o.escalate and (o.role != "coder" or not o.accept):
-        err("cw: -X is ignored without -T on a coder")
     raw = env.get("CW_PRIORITY", "")
     if raw or o.forced:
         try:
@@ -588,6 +591,7 @@ class Plan:
     effort: Effort
     args: tuple[str, ...]
     ask: tuple[str, ...]
+    lock: tuple[tuple[str, str], ...] = ()  # (absolute path, sha256) of every locked file, taken before the run
 
 
 @dataclass
@@ -817,6 +821,43 @@ def init_sid(live: Live) -> str:
     return sid
 
 
+def lock_baseline(o: Opts, workdir: str, logdir: Path) -> tuple[tuple[str, str], ...]:
+    """Hashes of the -L files: a resumed session loads its saved baseline, else the files are hashed now."""
+    if not o.lock:
+        return ()
+    paths = [resolve(workdir, f) for f in o.lock]
+    for f, path in zip(o.lock, paths, strict=True):
+        if not path.exists():
+            raise Stop(USAGE_RC, f"cw: no such path to lock: {f}")
+    saved = logdir / "dirs" / f"{o.resume}.lock"
+    if o.resume and saved.is_file():
+        pairs = [ln.split("  ", 1) for ln in read_text(saved).splitlines() if "  " in ln]
+        return tuple((path, digest) for digest, path in pairs)
+    return tuple(accept.hash_files(paths).items())
+
+
+def show_paths(workdir: str, names: Sequence[str]) -> str:
+    """Locked paths as the lead gave them: relative to the worker's dir when they are under it."""
+    base = Path(workdir)
+    return ", ".join(os.path.relpath(n, base) if Path(n).is_relative_to(base) else n for n in names)
+
+
+def lock_setup(o: Opts, cfg: config.Config, task: str, logdir: Path) -> tuple[Opts, str, tuple[tuple[str, str], ...]]:
+    """-L (coder only), the CW_ACCEPT default for -T, and the -X warning: (options, task, lock baseline)."""
+    lock: tuple[tuple[str, str], ...] = ()
+    if o.lock and o.role != "coder":
+        err("cw: -L is ignored: only a coder has locked tests")
+        o = replace(o, lock=())
+    if o.role == "coder" and not o.accept and cfg.accept:
+        o = replace(o, accept=cfg.accept)
+    if o.escalate and (o.role != "coder" or not o.accept):
+        err("cw: -X is ignored without -T on a coder")
+    if o.lock:
+        lock = lock_baseline(o, o.dir, logdir)
+        task += f"\n\nLocked: {', '.join(o.lock)}: tests the lead wrote; make them pass, do not edit them."
+    return o, task, lock
+
+
 def record_session(p: Plan, live: Live, sid: str) -> None:
     if not sid:
         return
@@ -826,6 +867,9 @@ def record_session(p: Plan, live: Live, sid: str) -> None:
         _ = (dirs / f"{sid}.codex").write_text(
             f"{p.route.slug}\n", encoding="utf-8", newline="\n"
         )  # a resume stays on Codex
+    if p.lock:
+        body = "".join(f"{digest}  {path}\n" for path, digest in p.lock)
+        _ = (dirs / f"{sid}.lock").write_text(body, encoding="utf-8", newline="\n")
     if p.route.provider is routing.Provider.AGY and live.ah is not None:
         _ = (dirs / f"{sid}.agy").write_text(f"{live.ah}\n", encoding="utf-8", newline="\n")
 
@@ -848,10 +892,9 @@ def forward_flags(p: Plan) -> list[str]:
         again += ["-M", p.route.tier]
     if o.escalate:
         again.append("-X")
-    for g in o.granted:
-        again += ["-a", g]
-    for d in o.adddirs:
-        again += ["-D", d]
+    again += [x for g in o.granted for x in ("-a", g)]
+    again += [x for d in o.adddirs for x in ("-D", d)]
+    again += [x for f in o.lock for x in ("-L", f)]
     return again
 
 
@@ -952,8 +995,15 @@ def no_json(p: Plan, live: Live) -> int:
 
 
 def acceptance(p: Plan, live: Live) -> tuple[str, int | None]:
-    """Run -T; on failure maybe escalate (one level up, once). (meta field, rerun rc or None)."""
+    """Check the -L files, then run -T; on failure maybe escalate once. (meta field, rerun rc or None)."""
     o = p.o
+    bad = accept.changed_files(dict(p.lock))
+    if bad:
+        out(f"\n--- acceptance FAILED (locked): {show_paths(p.workdir, bad)}\n")
+        runner.append_event(live.log, contract.Event(kind="accept_end", t=int(time.time()) * 1000, ok=False, rc=1))
+        return " accept=FAIL(locked)", None
+    if not o.accept:
+        return " accept=pass", None
     runner.append_event(live.log, contract.Event(kind="accept", t=int(time.time()) * 1000))
     out_file = run_file(live.log, "accept")
     v = accept.run(o.accept, Path(p.workdir), out_file, timeout=p.cfg.accept_tmo, fail_re=p.cfg.accept_fail_re)
@@ -977,6 +1027,8 @@ def acceptance(p: Plan, live: Live) -> tuple[str, int | None]:
                 drop_live(p, live)
                 args = ["coder", "-r", esid, "-t", str(p.tmo), "-e", new, *forward_flags(p)]
                 text = f"{prompts.ESCALATE}\n{accept.tail(out_file)}"
+                if p.lock:
+                    text += f"\nLocked, do not edit: {show_paths(p.workdir, [n for n, _ in p.lock])}"
                 return v.meta, rerun.again(args, text, {"CW_ESCALATED": "1", "CW_CONT": "1"})
     end = contract.Event(kind="accept_end", t=int(time.time()) * 1000, ok=v.passed, rc=v.rc)
     runner.append_event(live.log, end)
@@ -998,7 +1050,7 @@ def meta_line(p: Plan, live: Live, run: contract.RunResult, extra: tuple[str, st
     accepted = None
     if acc:
         m = re.fullmatch(r" accept=FAIL\(rc=(\d+)\)", acc)
-        accepted = contract.Accept(passed=acc == " accept=pass", rc=int(m[1]) if m else None)
+        accepted = contract.Accept(passed=acc == " accept=pass", rc=int(m[1]) if m else None, locked="(locked)" in acc)
     line = contract.MetaLine(
         role=contract.Role(p.o.role),
         model=models,
@@ -1061,7 +1113,7 @@ def finish(p: Plan, live: Live, prober: Prober, argv: Sequence[str]) -> int:  # 
             if live.rc == 0 and ask is None:
                 live.rc = 1  # an open question stays an ask
     acc = ""
-    if p.o.accept and not run.is_error and (ask is None):
+    if (p.o.accept or p.lock) and not run.is_error and (ask is None):
         acc, again = acceptance(p, live)
         if again is not None:
             return again
@@ -1146,6 +1198,7 @@ def build_plan(argv: Sequence[str]) -> tuple[Plan, Prober]:
     task = inline(task, workdir, o.prior, "prior-findings")
     if o.role == "reviewer" and not o.resume:
         task += review_diff(o, workdir, cfg)
+    o, task, lock = lock_setup(o, cfg, task, logdir)
     rs = role_setup(o, cfg)
     args = rs.args + (("--resume", o.resume) if o.resume else ()) + (("--json-schema", schema) if schema else ())
     ask = rs.ask
@@ -1169,7 +1222,7 @@ def build_plan(argv: Sequence[str]) -> tuple[Plan, Prober]:
         route = replace(route, model=f"{route.model}-{'xhigh' if effort.value == 'max' else effort.value}")
     plan = Plan(o, cfg, logdir, workdir, task, spec, tmo, schema, rs, route,
                 finish_prompt(sp, level) + budget_line(route.provider, rs.maxt, tmo),
-                level, effort, args, ask)  # fmt: skip
+                level, effort, args, ask, lock)  # fmt: skip
     return plan, prober
 
 

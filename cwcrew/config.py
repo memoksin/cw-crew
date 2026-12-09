@@ -27,6 +27,7 @@ class _Spec:
     lo: int = 0
     hi: int | None = None
     keep_empty: bool = False
+    choices: tuple[str, ...] = ()
 
 
 def _int(default: int, lo: int = 0, hi: int | None = None) -> int:
@@ -43,6 +44,10 @@ def _bool(*, default: bool) -> bool:
 
 def _str(default: str = "", *, keep_empty: bool = False, secret: bool = False) -> str:
     return field(default=default, repr=not secret, metadata={"spec": _Spec("str", keep_empty=keep_empty)})
+
+
+def _choice(default: str, *choices: str) -> str:
+    return field(default=default, metadata={"spec": _Spec("choice", choices=choices)})
 
 
 def _list(default: tuple[str, ...] = (), *, keep_empty: bool = False) -> tuple[str, ...]:
@@ -74,6 +79,8 @@ class Config:
     api_key: str = _str(secret=True)
     api_keychain: str = _str()
     entrypoint: str = _str()
+    accept: str = _str()
+    mode: str = _choice("strict", "strict", "lean")
     log_dir: str = _str()
     fleet: str = _str()
     wt_root: str = _str()
@@ -150,6 +157,8 @@ def _from_env(spec: _Spec, raw: str, where: str) -> object:
         if not (raw.isascii() and raw.isdigit()):
             raise _err(where, f"expected a non-negative integer, got {raw!r}")
         return _check_range(int(raw), spec, where)
+    if spec.kind == "choice" and raw not in spec.choices:
+        raise _err(where, f"expected {' or '.join(spec.choices)}, got {raw!r}")
     return raw
 
 
@@ -168,6 +177,8 @@ def _from_json(spec: _Spec, val: object, where: str) -> object:
         return _check_range(val, spec, where)
     if not isinstance(val, str):
         raise _err(where, "expected a string")
+    if spec.kind == "choice" and val not in spec.choices:
+        raise _err(where, f"expected {' or '.join(spec.choices)}, got {val!r}")
     return val
 
 

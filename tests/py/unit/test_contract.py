@@ -125,14 +125,17 @@ def test_fixture_values() -> None:
     assert isinstance(fourth, c.MetaLine)
     assert fourth.accept == c.Accept(passed=False, rc=None)
     assert fourth.rc == 142
-    short = lines[5]
+    locked = lines[4]
+    assert isinstance(locked, c.MetaLine)
+    assert locked.accept == c.Accept(passed=False, locked=True)
+    short = lines[6]
     assert isinstance(short, c.MetaLineShort)
     assert short.sid == "01900000-0000-7000-8000-000000000001"
     assert short.log.endswith(".err")
-    assert lines[6] == c.WorktreeLine(name="alpha", dir="/work/repo-wt/alpha")
-    assert lines[7] == c.AskLine(sid=SID, q="Should the default be 3 or 5?")
-    assert lines[8] == c.PermLine(sid=SID, req="Bash(npm test) -- needs the network")
-    assert lines[9] == c.DeniedLine(tool="Bash", tool_input='{"command":"npm test"}')
+    assert lines[7] == c.WorktreeLine(name="alpha", dir="/work/repo-wt/alpha")
+    assert lines[8] == c.AskLine(sid=SID, q="Should the default be 3 or 5?")
+    assert lines[9] == c.PermLine(sid=SID, req="Bash(npm test) -- needs the network")
+    assert lines[10] == c.DeniedLine(tool="Bash", tool_input='{"command":"npm test"}')
     note = c.parse_err(fx("err.fleet.txt"))[1]
     assert note == c.TurnLimitNote(seconds=900, sid=SID, left=1)
     assert c.parse_err(fx("err.fleet.txt"))[0] == c.Note(text="cw: provider=codex")

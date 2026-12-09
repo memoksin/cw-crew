@@ -1092,7 +1092,7 @@ _ROLES: Final = "scout|coder|reviewer"
 _FULL: Final = re.compile(
     rf"\[cw ({_ROLES}) (\S+) effort=(\w+)\((default|flag|resume|jev)\) rc=(\d+) (\S+) sid=(\S*) turns=(\S+) "
     r"new_in=(\d+) cache_r=(\d+) out=(\d+) denied=(\d+) (\d+)s"
-    r"(?: accept=(pass|FAIL\(rc=\d+\)|FAIL\(output\)))?(?: schema=(pass|FAIL))? log=(.+\.json)\]"
+    r"(?: accept=(pass|FAIL\(rc=\d+\)|FAIL\(output\)|FAIL\(locked\)))?(?: schema=(pass|FAIL))? log=(.+\.json)\]"
 )
 _SHORT: Final = re.compile(rf"\[cw ({_ROLES}) (\S+) rc=(\d+)(?: sid=(\S+))? (\d+)s log=(.+\.err)\]")
 _WT: Final = re.compile(r"\[cw WT (\S+) dir=(.+)  merge: cwwt diff\|apply\|rm (\S+)\]")
@@ -1104,10 +1104,11 @@ _TURN_LIMIT: Final = re.compile(r"cw: turn limit hit after (\d+)s, auto-continui
 
 @dataclass(frozen=True, slots=True)
 class Accept:
-    """`accept=pass`, `accept=FAIL(rc=N)` (rc set) or `accept=FAIL(output)` (rc None)."""
+    """`accept=pass`, `accept=FAIL(rc=N)` (rc set), `accept=FAIL(output)` or `accept=FAIL(locked)` (locked set)."""
 
     passed: bool
     rc: int | None = None
+    locked: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1188,6 +1189,8 @@ ErrLine: TypeAlias = MetaLine | MetaLineShort | WorktreeLine | AskLine | PermLin
 def _parse_accept(s: str) -> Accept:
     if s == "pass":
         return Accept(passed=True)
+    if s == "FAIL(locked)":
+        return Accept(passed=False, locked=True)
     m = re.fullmatch(r"FAIL\(rc=(\d+)\)", s)
     return Accept(passed=False, rc=int(m[1]) if m else None)
 
@@ -1237,6 +1240,8 @@ def _parse_cw_line(line: str) -> ErrLine:
 def _accept_text(a: Accept) -> str:
     if a.passed:
         return "pass"
+    if a.locked:
+        return "FAIL(locked)"
     return "FAIL(output)" if a.rc is None else f"FAIL(rc={a.rc})"
 
 

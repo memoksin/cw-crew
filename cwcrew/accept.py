@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import shutil
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from cwcrew import contract, platform
@@ -13,7 +15,6 @@ from cwcrew.out import err
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from pathlib import Path
 
 NEXT_EFFORT: Final = {"low": "medium", "medium": "high"}
 TAIL: Final = 20
@@ -56,6 +57,29 @@ def run(command: str, workdir: Path, out_file: Path, *, timeout: int, fail_re: s
     if rc == 0 and not output_ok(out_file.read_text(encoding="utf-8", errors="replace"), fail_re):
         return Verdict(1, "output")
     return Verdict(rc, f"rc={rc}")
+
+
+def hash_files(paths: Sequence[Path]) -> dict[str, str]:
+    """sha256 of every file under the paths (a dir locks all files below it): {absolute path: hex digest}."""
+    found: dict[str, str] = {}
+    for root in paths:
+        files = sorted(f for f in root.rglob("*") if f.is_file()) if root.is_dir() else [root]
+        for f in files:
+            found[str(f)] = hashlib.sha256(f.read_bytes()).hexdigest()
+    return found
+
+
+def changed_files(baseline: dict[str, str]) -> list[str]:
+    """Baseline files that are now edited or gone; files added since are not looked at."""
+    bad: list[str] = []
+    for name, digest in baseline.items():
+        try:
+            now = hashlib.sha256(Path(name).read_bytes()).hexdigest()
+        except OSError:
+            now = ""
+        if now != digest:
+            bad.append(name)
+    return bad
 
 
 def tail(path: Path, n: int = TAIL) -> str:

@@ -101,6 +101,8 @@ List values are separated like `PATH`: `:`, or `;` on Windows.
 | `CW_MAX_TURNS` | 80 | coder turn limit |
 | `CW_TIMEOUT` | 3600 coder / 1200 scout, reviewer | seconds |
 | `CW_ACCEPT_TMO` | 1800 | seconds acceptance command may run |
+| `CW_ACCEPT` | unset | default `-T` command for coders that get none (cw.json `accept`) |
+| `CW_MODE` | `strict` | `strict` or `lean`; cw only validates it, the orchestrate skill reads it (cw.json `mode`) |
 | `CW_ESCALATE` | 0 | `1` = a coder whose acceptance fails is resumed once with effort raised one level (same as `-X`) |
 | `CW_AUTO_CONTINUE` | 1 | number of automatic turn-limit continuations |
 | `CW_EXIT_GRACE` | 20 | seconds Claude gets to exit after its result |
