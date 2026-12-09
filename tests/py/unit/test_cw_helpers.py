@@ -125,6 +125,14 @@ def test_finish_prompt_fills_report_and_tail() -> None:
     assert cw.finish_prompt(prompts.CODER, 3).endswith("values, ")
 
 
+def test_budget_line_names_turns_only_where_enforced() -> None:
+    assert cw.budget_line(routing.Provider.CLAUDE, 80, 3600) == (
+        " Budget: 80 turns, 60 min. Plan the work so you finish and report within it."
+    )
+    assert "turns" not in cw.budget_line(routing.Provider.CODEX, 80, 30)
+    assert "1 min" in cw.budget_line(routing.Provider.CODEX, 80, 30)
+
+
 def test_jev_answer() -> None:
     def ans(choice: str, high: float) -> str:
         return json.dumps(

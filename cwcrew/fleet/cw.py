@@ -468,6 +468,11 @@ def report_for(level: int) -> str:
     return f"{text} {prompts.PROTO}"
 
 
+def budget_line(provider: routing.Provider, maxt: int, tmo: int) -> str:
+    turns = f"{maxt} turns, " if provider in (routing.Provider.CLAUDE, routing.Provider.API) else ""
+    return f" Budget: {turns}{max(1, tmo // 60)} min. Plan the work so you finish and report within it."
+
+
 def finish_prompt(sp: str, level: int) -> str:
     tail = {1: prompts.TAIL_1, 2: prompts.TAIL_2}.get(level, "")
     return sp.replace("@@TAIL@@", tail).replace("@@REPORT@@", report_for(level))
@@ -1162,7 +1167,8 @@ def build_plan(argv: Sequence[str]) -> tuple[Plan, Prober]:
     args += ("--effort", effort.value, *(x for d in o.adddirs for x in ("--add-dir", d)))
     if route.provider is routing.Provider.AGY:
         route = replace(route, model=f"{route.model}-{'xhigh' if effort.value == 'max' else effort.value}")
-    plan = Plan(o, cfg, logdir, workdir, task, spec, tmo, schema, rs, route, finish_prompt(sp, level),
+    plan = Plan(o, cfg, logdir, workdir, task, spec, tmo, schema, rs, route,
+                finish_prompt(sp, level) + budget_line(route.provider, rs.maxt, tmo),
                 level, effort, args, ask)  # fmt: skip
     return plan, prober
 

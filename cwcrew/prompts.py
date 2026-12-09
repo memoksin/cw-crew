@@ -16,8 +16,7 @@ PROTO: Final = (
 )
 REPORT_1: Final = (
     "Final message is your report: English, terse, max 15 lines unless the task asks for a longer or "
-    "exhaustive report (then as long as it needs). No code dumps unless asked. Before you start, restate "
-    "the task's done-when to yourself and list the exact checks it names; run every one. Line 1 is the "
+    "exhaustive report (then as long as it needs). No code dumps unless asked. Line 1 is the "
     "status: DONE, PARTIAL or BLOCKED, plus any missed target or failing check. DONE only if every check "
     "the task asks for ran and passed; a FAIL line, a skipped or missing check or a missed target means "
     "PARTIAL. Then two sections: VERIFIED (each claim with the command you ran and its result) and "
