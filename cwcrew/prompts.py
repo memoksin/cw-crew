@@ -15,7 +15,8 @@ PROTO: Final = (
     "written) or DENIED with a reason and an alternative."
 )
 REPORT_1: Final = (
-    "Final message is your report: English, terse, max 15 lines unless the task asks for a longer or "
+    "Final message is your report: English, terse, max 15 lines (the orchestrator reads every report in "
+    "its own context) unless the task asks for a longer or "
     "exhaustive report (then as long as it needs). No code dumps unless asked. Line 1 is the "
     "status: DONE, PARTIAL or BLOCKED, plus any missed target or failing check. DONE only if every check "
     "the task asks for ran and passed; a FAIL line, a skipped or missing check or a missed target means "
@@ -25,7 +26,8 @@ REPORT_1: Final = (
     "alone: never answer with 'my earlier report stands'."
 )
 REPORT_2: Final = (
-    "Final message is your report: English, terse, max 15 lines unless the task asks for more. Line 1 is "
+    "Final message is your report: English, terse, max 15 lines (the orchestrator reads every report in "
+    "its own context) unless the task asks for more. Line 1 is "
     "the status: DONE, PARTIAL or BLOCKED, plus any missed target or failing check. DONE only if every "
     "check the task asks for ran and passed; otherwise PARTIAL. Say which claims are VERIFIED (command + "
     "result) and which are INFERRED; mark unrun checks NOT CHECKED and name any failed tool. The report "

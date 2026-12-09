@@ -55,9 +55,9 @@ Pick the lowest tier likely to get it right on the first try.
 
 | Tier | `-M` | Scout | Coder |
 |---|---|---|---|
-| 1 | `haiku` (Haiku 5.5) | default: lookups, call sites, file:line answers, web research (`-w`) | — |
-| 2 | `sonnet` (Sonnet 5.5) | reading that needs judgement, a retry after a weak haiku report | default: features, bugs, refactors, tasks needing `-a` |
-| 3 | `opus` (Opus 5.5) | — | rare: see Opus coder below |
+| 1 | `haiku` | default: lookups, call sites, file:line answers, web research (`-w`) | — |
+| 2 | `sonnet` | reading that needs judgement, a retry after a weak haiku report | default: features, bugs, refactors, tasks needing `-a` |
+| 3 | `opus` | — | rare: see Opus coder below |
 
 - Defaults: scout `haiku` (`luna` with `CW_CODEX=1`), coder `sonnet`. Always pass `-M` for coders.
 - Do not hold back tiers 2-3 when the task needs them: a failed cheap run plus a retry costs more than one right run.
@@ -78,13 +78,13 @@ Everything else stays Sonnet: verifiable features, test-backed fixes, UI/2D work
 1. Not enough facts for the spec? A scout (default `haiku`) investigates first: files, call sites, docs, research. Skip it when the lead would read under ~3 files: reading them yourself is cheaper than reading a report and then the files anyway.
 2. Lead writes the spec from what it knows.
 3. Coder (tier by task size, see Tiers) does the work.
-4. Reviewer (Sonnet, read-only) reads the diff with a clean context, only when "Reviewer" below says so.
+4. Reviewer (read-only) reads the diff with a clean context, only when "Reviewer" below says so.
 5. Lead verifies the result **itself**: diff, reruns tests, looks at screenshots. Never hand verification or screenshot review to a scout; a review is input to it, not a substitute.
 6. Issues with this task → resume the coder with the exact fixes, back to 5. A new task → a fresh worker, back to 1 (never resume for new work, see "Resume cost").
 
 ## Run
 
-The plugin puts `cw`, `cwgo`, `cwwait`, `cwls`, `cwopen`, `cwwt` and `cwkill` on the Bash PATH. If `command -v cw` finds nothing, call them as `${CLAUDE_SKILL_DIR}/../../bin/<name>`. Needs `claude`, `git`, Python 3.11+ or uv (install notes: README).
+The plugin puts `cw`, `cwgo`, `cwwait`, `cwls`, `cwopen`, `cwwt`, `cwkill`, `cwmark`, `cwcodex` and `cwstats` on the Bash PATH. If `command -v cw` finds nothing, call them as `${CLAUDE_SKILL_DIR}/../../bin/<name>`. Needs `claude`, `git`, Python 3.11+ or uv (install notes: README).
 
 ```sh
 cw scout|coder|reviewer [-M tier] [-C dir] [-W name] [-B ref] [-r sid] [-t sec] [-e ...] [-w] [-f file]... [-T 'test cmd'] [-S schema.json] < task.md
@@ -244,5 +244,5 @@ The lead's own work (shared helpers, specs, merges) goes on between notification
   - Merge: `cwwt diff <name> [--stat]` shows the worker's changes only. `cwwt apply <name>` applies them to the main tree. On a conflict it changes nothing and keeps the patch. `cwwt rm <name>` cleans up. Run from the repo.
   - Shared helpers the writers need: the lead writes them in the main tree before `-W` (they are carried). The lead owns shared files and applies worktrees one by one, rerunning tests after each.
 - Workers never commit. Commits follow the user's git rules.
-- Large output → a coder writes a scratchpad file and returns its path + a 5-line summary. Scouts cannot write files: ask them for an inline report and do not set a line cap.
+- Large output → a coder writes a scratchpad file and returns its path + a 5-line summary. Scouts cannot write files: ask them for an inline report and say how long it may be (the default is 15 lines).
 - Report to the user per step: what landed, tests you reran, what you did not check.
