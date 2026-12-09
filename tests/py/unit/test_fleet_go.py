@@ -132,3 +132,14 @@ def test_fleet_dir_env_wins_else_repo_name(tmp_path: Path) -> None:
     plain.mkdir()
     got = fleet_dir(config.load({}, None, None), cwd=plain, home=tmp_path / "h")
     assert got == tmp_path / "h" / ".claude" / "cw-runs" / "fleet" / "proj"
+
+
+def test_show_reads_the_report_of_a_dotted_name(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _ = (tmp_path / "api.out").write_text("coder report\n", encoding="utf-8")
+    _ = (tmp_path / "api.rv.out").write_text("review report\n", encoding="utf-8")
+    _ = (tmp_path / "api.rv.err").write_text("[cw reviewer x]\n", encoding="utf-8")
+    go.show(tmp_path / "api.rv.err", 6000)
+    shown = capsys.readouterr().out
+    assert "=== FINISHED: api.rv" in shown
+    assert "review report" in shown
+    assert "coder report" not in shown

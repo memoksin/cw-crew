@@ -352,7 +352,7 @@ def show(errfile: Path, report: int) -> None:
     for ln in text:
         if ln.startswith("cw: turn limit"):
             out(ln + "\n")
-    body = base.with_suffix(".out")
+    body = errfile.with_suffix(".out")
     if body.is_file():
         data = body.read_bytes()[-report:] if report > 0 else b""
         out("--- report\n" + data.decode("utf-8", errors="replace") + "\n")
