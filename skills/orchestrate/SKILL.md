@@ -107,7 +107,7 @@ Everything else stays Sonnet: verifiable features, test-backed fixes, UI/2D work
 
 ## Run
 
-The plugin puts `cw`, `cwgo`, `cwwait`, `cwls`, `cwopen`, `cwwt`, `cwkill`, `cwmark`, `cwcodex` and `cwstats` on the Bash PATH. If `command -v cw` finds nothing, call them as `${CLAUDE_SKILL_DIR}/../../bin/<name>`. Needs `claude`, `git`, Python 3.11+ or uv (install notes: README).
+The plugin puts `cw`, `cwgo`, `cwwait`, `cwls`, `cwopen`, `cwwt`, `cwkill`, `cwmark`, `cwcodex` and `cwstats` on the Bash PATH. If `command -v cw` finds nothing, call them as `${CLAUDE_SKILL_DIR}/../../bin/<name>`. Needs `claude`, `git`, Python 3.11+ or uv (install notes: README). A run fails on setup → `cw doctor`. Any flag, knob, file format or exit code → `cw help <topic>` (every command takes `-h`).
 
 ```sh
 cw scout|coder|reviewer [-M tier] [-C dir] [-W name] [-B ref] [-r sid] [-t sec] [-e ...] [-w] [-f file]... [-T 'test cmd'] [-L path]... [-S schema.json] < task.md

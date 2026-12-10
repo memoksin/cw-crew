@@ -62,6 +62,7 @@ Ask Claude to delegate ("use workers", `/orchestrate`). By hand:
 
 ```sh
 cw doctor           # check this setup: one OK/WARN/FAIL line per check, exit 1 on FAIL (`--json` for agents)
+cw help [topic]     # the whole CLI: roles, options, providers, config, files, exit codes, safety, fleet; every command takes -h
 cw scout -f src/app.ts <<< "List every caller of parseConfig with file:line."
 cw coder -n -M luna <<< "task"   # dry run (also --json): print provider, model, effort, timeout, prompt size; start nothing
 cw coder -P api <<< "Use the API provider for this run."
