@@ -35,6 +35,7 @@ reviewer: read-only, no web. cw inlines the diff to review: -W name = that workt
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
@@ -624,12 +625,13 @@ def sweep(logdir: Path) -> None:
     for f in logdir.iterdir():
         a = platform.age_seconds(f)
         if f.is_file() and not f.is_symlink() and a is not None and a >= 2 * DAY:
-            _ = shutil.move(f, archive / f.name)
+            with contextlib.suppress(FileNotFoundError):  # a parallel cw start moved it first
+                _ = shutil.move(f, archive / f.name)
     live = logdir / "live"
     for f in live.iterdir() if live.is_dir() else ():
         a = platform.age_seconds(f)
         if f.is_file() and a is not None and a >= 2 * DAY:
-            f.unlink()  # markers of workers killed before .done
+            f.unlink(missing_ok=True)  # markers of workers killed before .done
 
 
 def new_log(logdir: Path, role: str) -> Path:
