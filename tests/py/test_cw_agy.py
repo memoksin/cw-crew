@@ -29,7 +29,7 @@ def agents_dir(env: Env) -> Path:
 
 
 def run_cw(env: Env, *args: str, extra: dict[str, str] | None = None, cwd: Path | None = None) -> Result:
-    opts = {"CW_AGY_HOME": str(env.root / "ahome"), "CW_AGY_TTL": "0", **AGY_FIRST, **(extra or {})}
+    opts = {"CW_AGY_HOME": str(env.root / "ahome"), **AGY_FIRST, **(extra or {})}
     return env.run("cw", *args, stdin="x", env=opts, cwd=cwd)
 
 

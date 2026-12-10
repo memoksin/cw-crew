@@ -64,12 +64,12 @@ Check once per session: `echo ${CW_CODEX:-0}`. On: scouts default to `luna`, cod
 | `sol` | latest GPT Sol | catalog | coders, reviewers | Sonnet |
 | `astra` | latest GPT Astra | catalog | rare; about 5x Sol. Only for a task Sol failed twice | Opus for coders |
 
-Models, windows and env knobs (`CW_CODEX_MAX`, model pins, catalog TTL): README. `cwcodex` prints percent used (5h, week) with no model call.
+Models, windows and env knobs (`CW_CODEX_MAX`, model pins): README. `cwcodex` prints percent used (5h, week) with no model call.
 
 - A limit, full context or unusable model with no file changes: cw reruns on the next provider. A coder with file changes stops with `usage_limit`, `context_limit` or `model_unavailable`: give that tree to a fresh Sonnet worker.
 - Send these to a Claude tier: more than the Codex window (huge logs, whole-repo reads), network or `-a` (its sandbox blocks network, `.git` and other processes, and a blocked call cannot be approved), images.
 - `rm -rf` inside the work dir is not blocked: use `-W` on an important repo. No turn limit: only `-t` stops a loop.
-- Reads: one shared deny list for all providers; `CW_CODEX_ONLY_DENY` keeps paths away from Codex only. Tasks and the files workers read go to OpenAI.
+- Reads: one shared deny list for all providers (`CW_DENY`: paths and globs); `CW_CODEX_ONLY_DENY` keeps paths away from Codex only. Tasks and the files workers read go to OpenAI.
 - Claude workers run Bash in the OS sandbox too (no network, writes only in the work dir). A blocked command comes back as `PERMISSION: Bash(cmd)`; grant it with `-a 'Bash(cmd)'` and it runs outside the sandbox.
 
 ## Claude tiers (`-M`)

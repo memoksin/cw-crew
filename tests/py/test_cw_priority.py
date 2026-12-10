@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from cwcrew.providers import api, codex
 from tests.py.harness import FAIL, OK, USAGE, Result
 
 if TYPE_CHECKING:
@@ -19,8 +20,8 @@ SOL = "gpt-6.10-sol"
 
 
 def setup(env: Env, priority: str = "api:claude", *, key: bool = True) -> None:
-    """Priority runs: independent of model level, the cache TTL off, an API key unless `key` is false."""
-    env.vars.update(CW_PRIORITY=priority, CW_CODEX_TTL="0")
+    """Priority runs: independent of model level, an API key unless `key` is false."""
+    env.vars.update(CW_PRIORITY=priority)
     if key:
         env.vars["CW_API_KEY"] = SECRET
 
@@ -199,6 +200,7 @@ def test_plan_change_refreshes_catalog_and_no_sol_skips_codex(env: Env) -> None:
     assert SOL in env.read("cxargs")
     (env.fake / "cxargs").unlink()
     (env.fake / "args").unlink(missing_ok=True)
+    env.age(env.logs / "dirs" / ".codex-limits", codex.LIMITS_TTL + 1)
     r = cw(env, "coder", FAKE_PLAN="free", FAKE_CATALOG="luna")
     assert r.rc == OK
     assert not started(env, "cxargs")
@@ -249,7 +251,8 @@ def test_api_retries_after_the_spent_interval(env: Env) -> None:
     _ = cw(env, "coder", FAKE_DRY="api")
     assert cw(env, "coder").rc == OK
     assert key(env) == ""
-    r = cw(env, "coder", CW_API_RETRY="0")
+    env.age(env.logs / "dirs" / ".api-spent", api.RETRY_SECONDS + 1)
+    r = cw(env, "coder")
     assert r.rc == OK
     assert key(env) == "set"
     assert "provider=api" in r.err
@@ -257,7 +260,7 @@ def test_api_retries_after_the_spent_interval(env: Env) -> None:
 
 def test_api_to_claude_resumes_even_after_file_changes(env: Env) -> None:
     setup(env)
-    r = cw(env, "coder", CW_API_RETRY="0", FAKE_DRY="api", FAKE_DRY_EDIT="1")
+    r = cw(env, "coder", FAKE_DRY="api", FAKE_DRY_EDIT="1")
     assert r.rc == OK
     args = env.args()
     assert "--resume" in args
@@ -268,7 +271,7 @@ def test_api_to_claude_resumes_even_after_file_changes(env: Env) -> None:
 
 def test_api_billing_stderr_without_a_result_resumes_the_init_session(env: Env) -> None:
     setup(env)
-    r = cw(env, "coder", CW_API_RETRY="0", FAKE_DRY="api-stderr")
+    r = cw(env, "coder", FAKE_DRY="api-stderr")
     assert r.rc == OK
     assert key(env) == ""
     args = env.args()
@@ -279,7 +282,7 @@ def test_api_billing_stderr_without_a_result_resumes_the_init_session(env: Env) 
 
 def test_dry_claude_resumes_the_same_session_on_api(env: Env) -> None:
     setup(env, "claude:api")
-    r = cw(env, "coder", CW_API_RETRY="0", FAKE_DRY="claude")
+    r = cw(env, "coder", FAKE_DRY="claude")
     assert r.rc == OK
     assert env.calls() == [" ", "api sid-1"]
     assert "--resume" in env.args()
@@ -288,7 +291,7 @@ def test_dry_claude_resumes_the_same_session_on_api(env: Env) -> None:
 
 def test_no_claude_provider_left_stops_with_subtype_not_a_codex_resume(env: Env) -> None:
     setup(env, "api:codex")
-    r = cw(env, "coder", CW_API_RETRY="0", FAKE_DRY="api")
+    r = cw(env, "coder", FAKE_DRY="api")
     assert r.rc != OK
     assert not started(env, "cxargs")
     assert re.search(r"^\[cw coder .*usage_limit", r.err, re.MULTILINE)
@@ -296,7 +299,7 @@ def test_no_claude_provider_left_stops_with_subtype_not_a_codex_resume(env: Env)
 
 def test_repeated_dry_providers_do_not_hide_the_next_provider(env: Env) -> None:
     setup(env, "api:claude:api")
-    r = cw(env, "coder", CW_API_RETRY="0", FAKE_DRY="api")
+    r = cw(env, "coder", FAKE_DRY="api")
     assert r.rc == OK
     assert key(env) == ""
     assert "--resume" in env.args()
@@ -304,7 +307,7 @@ def test_repeated_dry_providers_do_not_hide_the_next_provider(env: Env) -> None:
 
 def test_codex_dry_without_edits_starts_fresh_on_api(env: Env) -> None:
     setup(env, "codex:api:claude")
-    r = cw(env, "coder", CW_API_RETRY="0", FAKE_CX="limit")
+    r = cw(env, "coder", FAKE_CX="limit")
     assert r.rc == OK
     assert key(env) == "set"
     assert "--resume" not in env.args()

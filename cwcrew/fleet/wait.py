@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 POLL_SECONDS = 1.0
 DIED_TAIL = 5
+WAIT_REPORT = 6000  # report bytes shown
 REFUSAL = "cwwait: stdout is /dev/null; refusing (reports would be lost); run it with run_in_background, no redirect"
 
 
@@ -91,16 +92,16 @@ def main(argv: Sequence[str]) -> int:
     if stdout_is_discarded():
         err(REFUSAL)
         return 2
-    cfg = config.current_for("CW_FLEET", "CW_LOG_DIR", "CW_WAIT_REPORT")
+    cfg = config.current_for("CW_FLEET", "CW_LOG_DIR")
     if argv:
-        return wait_files(argv, cfg.wait_report)
+        return wait_files(argv, WAIT_REPORT)
     fleet = config.fleet_dir(cfg)
     if not fleet.is_dir():
         err(f"cwwait: no fleet at {fleet}")
         return 2
     log_dir = config.log_dir(cfg)
     while True:
-        reported, running = sweep(fleet, cfg.wait_report)
+        reported, running = sweep(fleet, WAIT_REPORT)
         if reported:
             out(f"(still running: {running})\n")
             pending = open_requests(fleet, log_dir)

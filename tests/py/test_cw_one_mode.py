@@ -26,7 +26,7 @@ def project_priority(env: Env, order: list[str]) -> None:
 
 def test_cw_json_priority_switches_routing_on_like_the_env_var(env: Env) -> None:
     project_priority(env, ["codex", "claude"])
-    r = env.run("cw", "coder", stdin="x", env={"CW_CODEX_TTL": "0"})
+    r = env.run("cw", "coder", stdin="x")
     assert r.rc == OK
     assert SOL in env.read("cxargs")
     assert env.args() == []
@@ -65,36 +65,34 @@ def test_codex_tiers_off_dash_m_sol_runs_level_2_on_claude(env: Env) -> None:
 
 
 def test_codex_shorthand_defaults_scout_to_luna_and_coder_to_sol(env: Env) -> None:
-    _ = env.run("cw", "scout", stdin="x", env={"CW_CODEX": "1", "CW_CODEX_TTL": "0"})
+    _ = env.run("cw", "scout", stdin="x", env={"CW_CODEX": "1"})
     assert LUNA in env.read("cxargs")
-    _ = env.run("cw", "coder", stdin="x", env={"CW_CODEX": "1", "CW_CODEX_TTL": "0"})
+    _ = env.run("cw", "coder", stdin="x", env={"CW_CODEX": "1"})
     assert SOL in env.read("cxargs")
 
 
 def test_codex_stays_in_use_below_100_percent(env: Env) -> None:
-    r = env.run("cw", "scout", stdin="x", env={"CW_CODEX": "1", "CW_CODEX_TTL": "0", "FAKE_USED": "95"})
+    r = env.run("cw", "scout", stdin="x", env={"CW_CODEX": "1", "FAKE_USED": "95"})
     assert r.rc == OK
     assert LUNA in env.read("cxargs")
     assert env.args() == []
 
 
 def test_codex_max_setting_moves_the_threshold(env: Env) -> None:
-    r = env.run(
-        "cw", "scout", stdin="x", env={"CW_CODEX": "1", "CW_CODEX_TTL": "0", "CW_CODEX_MAX": "90", "FAKE_USED": "95"}
-    )
+    r = env.run("cw", "scout", stdin="x", env={"CW_CODEX": "1", "CW_CODEX_MAX": "90", "FAKE_USED": "95"})
     assert r.rc == OK
     assert "haiku" in env.args()
     assert env.read("cxargs") == ""
 
 
 def test_codex_at_100_percent_falls_to_claude(env: Env) -> None:
-    _ = env.run("cw", "scout", stdin="x", env={"CW_CODEX": "1", "CW_CODEX_TTL": "0", "FAKE_USED": "100"})
+    _ = env.run("cw", "scout", stdin="x", env={"CW_CODEX": "1", "FAKE_USED": "100"})
     assert "haiku" in env.args()
 
 
 @pytest.mark.parametrize("mode", ["limit", "nomodel"])
 def test_codex_dry_mid_run_without_changes_hops_to_claude(env: Env, mode: str) -> None:
-    r = env.run("cw", "coder", "-M", "sol", stdin="x", env={"CW_CODEX": "1", "CW_CODEX_TTL": "0", "FAKE_CX": mode})
+    r = env.run("cw", "coder", "-M", "sol", stdin="x", env={"CW_CODEX": "1", "FAKE_CX": mode})
     assert r.rc == OK
     assert "sonnet" in env.args()
     assert "no file changes; trying next provider" in r.err

@@ -1,7 +1,7 @@
 """One worker run: spawn the provider, feed its stream, write `.jsonl`/`.events`/`.err`, time it out, keep it alive.
 
 Rules from bin/cw: a run that hits its time limit exits TIMEOUT_RC (142); the API key never reaches the run files;
-`claude -p` that does not exit CW_EXIT_GRACE seconds after its result has its leftover tree stopped.
+`claude -p` that does not exit EXIT_GRACE seconds after its result has its leftover tree stopped.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from cwcrew.streams import Stream
 
 HEARTBEAT: Final = 30.0
+EXIT_GRACE: Final = 20  # seconds claude -p gets to exit after its result
 SPAWN_FAILED: Final = 2
 REDACTED: Final = "[api-key]"
 # Nested launches inherit the parent session's vars and can hang or refuse to start.

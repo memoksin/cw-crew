@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from cwcrew import accept, config, contract, selfcall
 from cwcrew import platform as plat
+from cwcrew.fleet.wait import WAIT_REPORT
 from cwcrew.out import err, out
 
 if TYPE_CHECKING:
@@ -22,8 +23,10 @@ if TYPE_CHECKING:
 
 USAGE = "usage: cwgo [-d] [-A] NAME scout|coder|reviewer [cw options...] [-- spec.md...]"
 NAME_OK = re.compile(r"[A-Za-z0-9._-]+")
-SETTINGS = ("CW_FLEET", "CW_WAIT_REPORT", "CW_APPLY_", "CW_ACCEPT_", "CW_LOG_DIR")
+SETTINGS = ("CW_FLEET", "CW_APPLY_", "CW_ACCEPT_", "CW_LOG_DIR")
 LOCK_WAIT = 7200
+APPLY_LINES = 150  # changed lines above which an automatic apply needs a clean review
+APPLY_FILES = 4  # same, for changed files
 TAIL = 20
 
 
@@ -281,7 +284,7 @@ def apply_worker(ctx: Ctx, cfg: config.Config) -> int:  # noqa: C901, PLR0911, P
         return 0
     stat = parse_numstat(nums)
     rvtag = "skipped (light)"
-    if is_heavy(stat, cfg.apply_lines, cfg.apply_files, cfg.apply_risky):
+    if is_heavy(stat, APPLY_LINES, APPLY_FILES, cfg.apply_risky):
         verdict = _review(ctx)
         if verdict is None:
             return 0
@@ -324,7 +327,7 @@ def _apply_locked(ctx: Ctx, cfg: config.Config, rvtag: str) -> int:
         err(text.rstrip("\n"))
         _noapp(ctx, "git apply failed")
         return 0
-    rc, output = _run_accept(ctx.accept, root, cfg.accept_tmo)
+    rc, output = _run_accept(ctx.accept, root, accept.ACCEPT_TMO)
     output = output.rstrip("\n")
     if rc == 0 and accept_output_ok(output + "\n" if output else "", cfg.accept_fail_re):
         _ = _run(selfcall.argv("cwwt", "rm", ctx.worktree), root)
@@ -446,7 +449,7 @@ def run(argv: Sequence[str]) -> int:
         out(f"=== DIED without a result: {n} (rc={rc}, log: {errfile})\n")
         out(tail_lines(_read(errfile), 5) + "\n" if _read(errfile) else "")
     else:
-        show(errfile, cfg.wait_report)
+        show(errfile, WAIT_REPORT)
     (fleet / f"{n}.seen").touch()
     if rc in (3, 4):
         out(open_request_hint(n, errfile))

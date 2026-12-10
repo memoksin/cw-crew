@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from cwcrew.fleet.cw import RULES_MAX
 from tests.py.harness import OK, write, write_launcher
 
 if TYPE_CHECKING:
@@ -132,11 +133,11 @@ def test_rules_off_adds_nothing(env: Env) -> None:
 
 def test_rules_oversize_file_is_cut_with_a_notice(env: Env) -> None:
     repo = rules_repo(env)
-    write(repo / "AGENTS.md", "a" * 300)
-    _ = env.run("cw", "scout", stdin="x", cwd=repo, env={"CW_RULES_MAX": "100"})
+    write(repo / "AGENTS.md", "a" * (RULES_MAX + 200))
+    _ = env.run("cw", "scout", stdin="x", cwd=repo)
     sp = system_prompt(env)
-    assert re.search(r"cut at 100 bytes: Read .*AGENTS.md for the rest", sp)
-    assert "a" * 101 not in sp
+    assert re.search(rf"cut at {RULES_MAX} bytes: Read .*AGENTS.md for the rest", sp)
+    assert "a" * (RULES_MAX + 1) not in sp
 
 
 def test_rules_files_outside_the_git_root_are_never_used(env: Env) -> None:

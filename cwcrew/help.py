@@ -39,28 +39,15 @@ MEANING: Final[dict[str, str]] = {
     "wt_root": "worktree root (unset: <repo>/.crew, added to the repo's .gitignore)",
     "max_turns": "coder turn limit",
     "timeout": "seconds per worker (unset: 3600 coder, 1200 scout and reviewer)",
-    "accept_tmo": "seconds the acceptance command may run",
     "auto_continue": "automatic continuations after the turn limit",
-    "exit_grace": "seconds Claude gets to exit after its result",
     "review_max": "characters of diff a reviewer gets inline; it reads the rest itself",
-    "rules_max": "bytes of repo rules injected into the worker prompt",
-    "wait_report": "report bytes cwwait / cwgo show",
-    "apply_lines": "changed lines above which cwgo -A needs a clean review before applying",
-    "apply_files": "changed files above which cwgo -A needs a clean review before applying",
-    "api_retry": "seconds before an API provider marked spent is tried again",
     "log_keep": "days archived runs are kept; 0 keeps them forever",
     "codex_max": "percent used (5h or week) at which Codex is skipped (unset: 100 = until spent)",
-    "codex_ttl": "seconds one Codex limit reading is reused",
-    "codex_models_ttl": "seconds the Codex model catalog is cached; 0 refreshes every run",
-    "agy_ttl": "seconds one agy /usage reading is reused",
     "agy_min": "Gemini quota percent left below which agy is skipped",
     "apply_risky": "path regex: a diff touching it needs a clean review before cwgo -A applies",
     "accept_fail_re": "regex: a -T run that exits 0 but prints a matching line is accept=FAIL(output); empty = off",
-    "deny": "extra absolute paths denied to every worker (on top of credential dirs)",
-    "deny_globs": "extra denied globs for every worker (on top of secret globs)",
-    "codex_deny": "extra absolute paths Codex workers may not read (defaults always apply)",
-    "codex_deny_globs": "extra denied globs for Codex workers under the work dir",
-    "codex_only_deny": "absolute paths denied only to Codex workers (data kept Claude-only)",
+    "deny": "extra absolute paths and globs (with *) denied to every worker, on top of the defaults",
+    "codex_only_deny": "absolute paths and globs denied only to Codex workers (data kept Claude-only)",
     "kill_allow": "command prefixes cwkill may also stop (env only; cw.json cannot widen it)",
     "sandbox_write": "extra paths Claude workers' sandbox may write",
     "sandbox_exclude": "Bash command patterns that run outside the sandbox; empty = none",
@@ -219,7 +206,7 @@ help / -h            0
 SAFETY: Final = """\
 Worker tiers (cwcrew decides, a lead cannot widen deny):
   deny   never runs: reading credential dirs (~/.ssh, ~/.aws, ...) and secret
-         globs (.env, *.pem, *.key, ...); extra via CW_DENY / CW_DENY_GLOBS.
+         globs (.env, *.pem, *.key, ...); extra paths and globs (entries with *) via CW_DENY.
          Writes outside the work dir fail; the network is off in the sandbox.
   ask    a blocked call ends the run with `PERMISSION: Tool(exact call) -- why`.
   allow  the role's tools inside the work dir (scout/reviewer read-only).
@@ -245,7 +232,7 @@ cwgo [-d] [-A] NAME ROLE [cw options] [-- spec.md...]
     Start cw as fleet worker NAME (task on stdin, spec files prepended), wait,
     print the report. -d: detach, return at once. -A: for a coder with -W and
     -T, apply its worktree diff to the repo when accept=pass and small (else
-    needs a clean review: CW_APPLY_LINES/FILES/RISKY). Run each as its own
+    needs a clean review: CW_APPLY_RISKY, over 150 lines or 4 files). Run each as its own
     background call.
 cwwait [FILE.err...]
     Block until one unreported fleet worker finishes; print its meta lines and

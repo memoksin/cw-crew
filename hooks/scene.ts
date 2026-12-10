@@ -49,7 +49,7 @@ export interface Meta {
   provider?: string // claude (subscription), api, codex, ...
   cont?: boolean // an auto-continue after the turn limit
   accept?: boolean | undefined
-  acc_tmo?: number // CW_ACCEPT_TMO the run started with (s)
+  acc_tmo?: number // acceptance timeout the run started with (s)
   quota?: QuotaMeta // the quota read before the run
 }
 // Percent remaining; null when the usage line was missing.
@@ -167,7 +167,7 @@ type RunView = Pick<
   | 'sub'
 > & { trail: Kind[]; times: number[] }
 
-const ACCEPT_MS = 1_830_000 // cw's CW_ACCEPT_TMO default (1800 s) plus slack
+const ACCEPT_MS = 1_830_000 // cw's acceptance timeout default (1800 s) plus slack
 const acceptMs = (m: Meta) => (m.acc_tmo ? m.acc_tmo * 1000 + 30_000 : ACCEPT_MS)
 
 export function runState(run: Run, now: number): RunView {

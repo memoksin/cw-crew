@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
+from cwcrew.providers import codex
 from cwcrew.providers.claude import deny_rules
 from tests.py.harness import OK, USAGE, Result, write, write_launcher
 
@@ -41,7 +42,11 @@ TMP = "/tmp"  # noqa: S108 - a path string the sandbox grants, never opened
 
 
 def codex_env(**extra: str) -> dict[str, str]:
-    return {"CW_CODEX": "1", "CW_CODEX_TTL": "0", **extra}
+    return {"CW_CODEX": "1", **extra}
+
+
+def expire_catalog(env: Env) -> None:
+    env.age(env.logs / "dirs" / ".codex-models", codex.MODELS_TTL + 1)
 
 
 def sol(env: Env, *args: str, stdin: str = "go", **extra: str) -> Result:
@@ -152,7 +157,8 @@ def test_catalog_cache_is_reused_by_default(env: Env) -> None:
 def test_expired_catalog_failure_uses_sol_fallback_not_stale_catalog(env: Env) -> None:
     _ = sol(env)
     assert "gpt-6.10-sol" in cxargs(env)
-    _ = sol(env, CW_CODEX_MODELS_TTL="0", FAKE_CATALOG="fail")
+    expire_catalog(env)
+    _ = sol(env, FAKE_CATALOG="fail")
     assert "gpt-6.2-sol" in cxargs(env)
     assert "gpt-6.10-sol" not in cxargs(env)
 
@@ -164,29 +170,31 @@ def test_invalid_catalog_uses_astra_fallback(env: Env) -> None:
         "-M",
         "astra",
         stdin="go",
-        env=codex_env(CW_CODEX_MODELS_TTL="0", FAKE_CATALOG="invalid"),
+        env=codex_env(FAKE_CATALOG="invalid"),
     )
     assert "gpt-6.2-astra" in cxargs(env)
     assert catalog_calls(env) == 1
 
 
 def test_catalog_failure_uses_luna_fallback(env: Env) -> None:
-    _ = env.run("cw", "scout", "-M", "luna", stdin="go", env=codex_env(CW_CODEX_MODELS_TTL="0", FAKE_CATALOG="fail"))
+    _ = env.run("cw", "scout", "-M", "luna", stdin="go", env=codex_env(FAKE_CATALOG="fail"))
     assert "gpt-6-luna" in cxargs(env)
     assert catalog_calls(env) == 1
 
 
 def test_model_pins_override_catalog_selection(env: Env) -> None:
-    _ = sol(env, CW_CODEX_MODELS_TTL="0", CW_CODEX_SOL="pinned-sol")
+    _ = sol(env, CW_CODEX_SOL="pinned-sol")
     assert "pinned-sol" in cxargs(env)
     assert "gpt-6.10-sol" not in cxargs(env)
 
 
-def test_ttl_zero_refreshes_the_catalog_after_a_failure(env: Env) -> None:
-    _ = sol(env, CW_CODEX_MODELS_TTL="0")
-    _ = sol(env, CW_CODEX_MODELS_TTL="0", FAKE_CATALOG="fail")
+def test_expired_catalog_refreshes_after_a_failure(env: Env) -> None:
+    _ = sol(env)
+    expire_catalog(env)
+    _ = sol(env, FAKE_CATALOG="fail")
     assert "gpt-6.2-sol" in cxargs(env)
-    _ = sol(env, CW_CODEX_MODELS_TTL="0")
+    expire_catalog(env)
+    _ = sol(env)
     assert "gpt-6.10-sol" in cxargs(env)
     assert catalog_calls(env) == CATALOG_RUNS
 
@@ -196,7 +204,7 @@ def test_bare_array_catalog_resolves_versions_and_windows(env: Env) -> None:
     cache = env.logs / "dirs" / ".codex-models"
     models = cast("Json", json.loads(cache.read_text(encoding="utf-8")))["models"]
     write(cache, json.dumps(models))
-    _ = sol(env, FAKE_CATALOG="fail", CW_CODEX_TTL="60")
+    _ = sol(env, FAKE_CATALOG="fail")
     assert "gpt-6.10-sol" in cxargs(env)
     assert events(env)[0].get("win") == WINDOW
     assert catalog_calls(env) == 1
@@ -245,8 +253,7 @@ def test_cwcodex_error_reply_exits_non_zero(env: Env) -> None:
 
 def test_codex_scout_defaults_to_luna_read_only_and_web_flag_turns_web_on(env: Env) -> None:
     deny = {
-        "CW_CODEX_DENY": f"{env.root}/private{os.pathsep}{HOME}/.ssh",
-        "CW_CODEX_DENY_GLOBS": f"**/secret.json{os.pathsep}**/.env",
+        "CW_DENY": os.pathsep.join([f"{env.root}/private", f"{HOME}/.ssh", "**/secret.json", "**/.env"]),
     }
     _ = env.run("cw", "scout", "-w", stdin="x", env=codex_env(**deny))
     text = cxargs(env)
@@ -257,8 +264,7 @@ def test_codex_scout_defaults_to_luna_read_only_and_web_flag_turns_web_on(env: E
 
 def test_codex_env_denies_add_to_defaults_without_duplicate_keys(env: Env) -> None:
     deny = {
-        "CW_CODEX_DENY": f"{env.root}/private{os.pathsep}{HOME}/.ssh",
-        "CW_CODEX_DENY_GLOBS": f"**/secret.json{os.pathsep}**/.env",
+        "CW_DENY": os.pathsep.join([f"{env.root}/private", f"{HOME}/.ssh", "**/secret.json", "**/.env"]),
     }
     _ = env.run("cw", "scout", "-w", stdin="x", env=codex_env(**deny))
     assert_default_denies(env)
@@ -271,9 +277,8 @@ def test_codex_env_denies_add_to_defaults_without_duplicate_keys(env: Env) -> No
 
 def test_cw_deny_and_codex_only_deny_reach_the_codex_config(env: Env) -> None:
     extra = {
-        "CW_DENY": f"{env.root}/shared",
-        "CW_DENY_GLOBS": "**/shared.json",
-        "CW_CODEX_ONLY_DENY": f"{env.root}/cxonly",
+        "CW_DENY": os.pathsep.join([f"{env.root}/shared", "**/shared.json"]),
+        "CW_CODEX_ONLY_DENY": os.pathsep.join([f"{env.root}/cxonly", "**/cxonly.json"]),
     }
     _ = env.run("cw", "scout", stdin="x", env=codex_env(**extra))
     assert_default_denies(env)
@@ -281,14 +286,13 @@ def test_cw_deny_and_codex_only_deny_reach_the_codex_config(env: Env) -> None:
     assert f'"{env.root}/shared"="deny"' in text
     assert '"**/shared.json"="deny"' in text
     assert f'"{env.root}/cxonly"="deny"' in text
+    assert '"**/cxonly.json"="deny"' in text
 
 
 def test_claude_settings_deny_ssh_and_cw_deny_paths_even_with_a(env: Env) -> None:
     extra = {
-        "CW_DENY": f"{env.root}/shared",
-        "CW_DENY_GLOBS": "**/shared.json",
-        "CW_CODEX_DENY": f"{env.root}/cxold",
-        "CW_CODEX_ONLY_DENY": f"{env.root}/cxonly",
+        "CW_DENY": os.pathsep.join([f"{env.root}/shared", "**/shared.json"]),
+        "CW_CODEX_ONLY_DENY": os.pathsep.join([f"{env.root}/cxonly", "**/cxonly.json"]),
     }
     _ = env.run("cw", "coder", "-a", "Read(~/.ssh/config)", stdin="x", env=extra)
     deny = string_list(get(settings(env), "permissions", "deny"))
@@ -303,7 +307,6 @@ def test_claude_settings_deny_ssh_and_cw_deny_paths_even_with_a(env: Env) -> Non
         assert want in deny
     joined = "\n".join(env.args())
     assert "cxonly" not in joined
-    assert "cxold" not in joined
 
 
 def test_claude_sandbox_denies_reads_and_grants_excluded_commands(env: Env) -> None:
@@ -312,8 +315,7 @@ def test_claude_sandbox_denies_reads_and_grants_excluded_commands(env: Env) -> N
     for f in ("fake.secret", "a/fake.secret", "a/node_modules/fake.secret", "ok.txt"):
         write(sbx / f, "")
     extra = {
-        "CW_DENY": f"{env.root}/shared",
-        "CW_DENY_GLOBS": "**/fake.secret",
+        "CW_DENY": os.pathsep.join([f"{env.root}/shared", "**/fake.secret"]),
         "CW_CODEX_ONLY_DENY": f"{env.root}/cxonly",
     }
     _ = env.run("cw", "coder", "-C", str(sbx), "-a", "Bash(curl -s https://x.test)", stdin="x", env=extra)

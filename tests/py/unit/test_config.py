@@ -21,13 +21,12 @@ def test_defaults_equal_bash() -> None:
     c = load({}, None, None)
     assert c == Config()
     assert c.priority == ("claude",)
-    assert (c.max_turns, c.accept_tmo, c.auto_continue, c.exit_grace) == (80, 1800, 1, 20)
+    assert (c.max_turns, c.auto_continue) == (80, 1)
     assert (c.scout_model, c.coder_model, c.reviewer_model) == ("haiku", "sonnet", "sonnet")
     assert (c.timeout, c.codex_max) == (None, None)
-    assert (c.codex_ttl, c.codex_models_ttl, c.agy_ttl, c.agy_min) == (60, 86400, 60, 2)
-    assert (c.apply_lines, c.apply_files, c.review_max, c.rules_max, c.wait_report) == (150, 4, 60000, 16000, 6000)
+    assert (c.agy_min, c.review_max) == (2, 60000)
     assert c.agy_model == "gemini-4-hydrogen"
-    assert (c.api_retry, c.rules) == (3600, True)
+    assert c.rules is True
     assert (c.codex, c.escalate) == (False, False)
     assert c.sandbox_exclude == ("swift build", "swift build *", "swift test", "swift test *")
     assert c.accept_fail_re.startswith(r"^\s*(FAIL")
@@ -222,10 +221,10 @@ def test_current_reads_both_cw_json_files_env_first(tmp_path: Path) -> None:
     (repo / ".git").mkdir(parents=True)
     (repo / "sub").mkdir()
     (repo / ".claude").mkdir()
-    _ = (home / ".claude" / "cw.json").write_text('{"max_turns": 7, "rules_max": 9}', encoding="utf-8")
+    _ = (home / ".claude" / "cw.json").write_text('{"max_turns": 7, "review_max": 9}', encoding="utf-8")
     _ = (repo / ".claude" / "cw.json").write_text('{"max_turns": 8}', encoding="utf-8")
-    c = current({"CW_RULES_MAX": "10"}, cwd=repo / "sub", home=home)
-    assert (c.max_turns, c.rules_max) == (8, 10)
+    c = current({"CW_REVIEW_MAX": "10"}, cwd=repo / "sub", home=home)
+    assert (c.max_turns, c.review_max) == (8, 10)
     assert current({}, cwd=tmp_path, home=tmp_path / "none").max_turns == load({}, None, None).max_turns
 
 
@@ -246,3 +245,18 @@ def test_priority_set_marks_an_explicit_order() -> None:
 def test_priority_set_is_not_a_setting() -> None:
     with pytest.raises(ConfigError, match="unknown key"):
         _ = load({}, None, json.dumps({"priority_set": True}))
+
+
+def test_removed_deny_names_still_deny() -> None:
+    cfg = load(
+        {
+            "CW_DENY": "/a",
+            "CW_DENY_GLOBS": "**/*.sec",
+            "CW_CODEX_DENY": "/b",
+            "CW_CODEX_DENY_GLOBS": "**/*.x:secret.json",
+        },
+        None,
+        None,
+    )
+    assert set(cfg.deny) == {"/a", "**/*.sec"}
+    assert set(cfg.codex_only_deny) == {"/b", "**/*.x", "**/secret.json"}

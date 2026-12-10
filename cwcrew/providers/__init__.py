@@ -156,13 +156,18 @@ HOME_WRITE: Final = ("Library/Caches", ".cache", "Library/Developer", "Library/A
 TMP: Final = ("/tmp", "/private/tmp")  # noqa: S108 - sandbox grants, never opened
 
 
-def deny_paths(cfg: Config, home: Path) -> tuple[str, ...]:
-    """One deny list for every provider: the defaults + CW_DENY (Codex adds its own lists on top)."""
-    return (*(f"{home}/{p}" for p in HOME_DENY), *cfg.deny)
+def is_glob(entry: str) -> bool:
+    return any(c in entry for c in "*?[")
 
 
-def deny_globs(cfg: Config) -> tuple[str, ...]:
-    return (*GLOB_DENY, *cfg.deny_globs)
+def deny_paths(cfg: Config, home: Path, extra: tuple[str, ...] = ()) -> tuple[str, ...]:
+    """One deny list for every provider: the defaults + the paths in CW_DENY (+ `extra`, e.g. Codex-only)."""
+    return (*(f"{home}/{p}" for p in HOME_DENY), *(e for e in (*cfg.deny, *extra) if not is_glob(e)))
+
+
+def deny_globs(cfg: Config, extra: tuple[str, ...] = ()) -> tuple[str, ...]:
+    """The default secret globs + the entries of CW_DENY (+ `extra`) that contain `*`."""
+    return (*GLOB_DENY, *(e for e in (*cfg.deny, *extra) if is_glob(e)))
 
 
 def sandbox_write(cfg: Config, home: Path, tmpdir: str) -> tuple[str, ...]:

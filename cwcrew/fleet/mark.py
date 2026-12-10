@@ -89,7 +89,7 @@ def main(argv: Sequence[str]) -> int:
     if verdict not in ("ok", "bad"):
         err("cwmark: verdict must be 'ok' or 'bad'")
         return 2
-    cfg = config.current_for("CW_FLEET", "CW_LOG_DIR", "CW_WAIT_REPORT")
+    cfg = config.current_for("CW_FLEET", "CW_LOG_DIR")
     logdir = str(config.log_dir(cfg))
     fleet = config.fleet_dir(cfg)
     base = find_base(fleet, logdir, target)

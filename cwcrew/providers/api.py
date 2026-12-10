@@ -13,16 +13,17 @@ if TYPE_CHECKING:
     from cwcrew.config import Config
 
 SPENT = ".api-spent"
+RETRY_SECONDS = 3600  # a provider marked spent is tried again after this long
 
 
 def key(cfg: Config) -> str:
     return cfg.api_key or platform.keychain_secret(cfg.api_keychain)
 
 
-def reading(cfg: Config, logdir: Path, api_key: str, now: float) -> ApiReading:
-    """routing compares `now < spent_until`: the credit counts as spent for CW_API_RETRY seconds after the mark."""
+def reading(logdir: Path, api_key: str, now: float) -> ApiReading:
+    """routing compares `now < spent_until`: the credit counts as spent for RETRY_SECONDS after the mark."""
     age = platform.age_seconds(logdir / "dirs" / SPENT)
-    spent_until = None if age is None else now - age + cfg.api_retry
+    spent_until = None if age is None else now - age + RETRY_SECONDS
     return ApiReading(key_present=bool(api_key), spent_until=spent_until)
 
 

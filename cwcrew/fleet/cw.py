@@ -80,6 +80,7 @@ RULE_FILES: Final = ("AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md")
 TITLE_RE: Final = re.compile(r"^\s*(#+\s*)?(goal|task)\s*:?\s*", re.IGNORECASE)
 TITLE_MAX: Final = 160
 DAY: Final = 86400
+RULES_MAX: Final = 16000  # bytes of repo rules injected into the worker prompt
 OK, FAIL, USAGE_RC, QUESTION, PERMISSION = 0, 1, 2, 3, 4
 
 
@@ -335,9 +336,9 @@ def project_rules(workdir: str, cfg: config.Config) -> str:
     if found is None:
         return ""
     data = found.read_bytes()
-    text = cmdsub(data[: cfg.rules_max].decode("utf-8", errors="replace"))
-    if len(data) > cfg.rules_max:
-        text += f"\n[cut at {cfg.rules_max} bytes: Read {found} for the rest]"
+    text = cmdsub(data[:RULES_MAX].decode("utf-8", errors="replace"))
+    if len(data) > RULES_MAX:
+        text += f"\n[cut at {RULES_MAX} bytes: Read {found} for the rest]"
     return f'\n\n<project-rules path="{found}">\n{text}\n</project-rules>'
 
 
@@ -673,7 +674,7 @@ def write_meta(p: Plan, live: Live) -> None:
         contract=p.contract,
         quota=r.quota,
         accept=bool(o.accept),
-        acc_tmo=p.cfg.accept_tmo if o.accept else None,
+        acc_tmo=accept.ACCEPT_TMO if o.accept else None,
     )
     _ = run_file(live.log, "meta").write_text(
         contract.serialize_meta(contract.stamp_meta(m)), encoding="utf-8", newline="\n"
@@ -714,7 +715,7 @@ def run_claude(p: Plan, live: Live, api_key: str) -> None:
     argv = claude.argv(
         settings_file=settings_file, model=p.route.model, sp_file=sp_file, tools=p.rs.tools, extra=p.args
     )
-    job = runner.Job(argv, wd, env, p.task, p.tmo, redact=api_key, exit_grace=cfg.exit_grace)
+    job = runner.Job(argv, wd, env, p.task, p.tmo, redact=api_key, exit_grace=runner.EXIT_GRACE)
     done = runner.run(job, live.log, ClaudeStream(runner.now_ms))
     live.rc = done.rc
     _ = run_file(live.log, "json").write_text(
@@ -739,8 +740,8 @@ def run_codex(p: Plan, live: Live, models: contract.CodexModels | None) -> None:
     o, cfg = p.o, p.cfg
     sp_file = run_file(live.log, "sp")
     _ = sp_file.write_text(p.sp + "\n", encoding="utf-8", newline="\n")
-    paths = (*deny_paths(cfg, Path.home()), *cfg.codex_deny, *cfg.codex_only_deny)
-    globs = (*deny_globs(cfg), *cfg.codex_deny_globs)
+    paths = deny_paths(cfg, Path.home(), cfg.codex_only_deny)
+    globs = deny_globs(cfg, cfg.codex_only_deny)
     uvenv = uv_sync(p)
     argv = codex.argv(
         slug=p.route.slug, effort=p.effort.value, sp_file=sp_file, web=o.web, coder=o.role == "coder",
@@ -1034,7 +1035,7 @@ def acceptance(p: Plan, live: Live) -> tuple[str, int | None]:
         return " accept=pass", None
     runner.append_event(live.log, contract.Event(kind="accept", t=int(time.time()) * 1000))
     out_file = run_file(live.log, "accept")
-    v = accept.run(o.accept, Path(p.workdir), out_file, timeout=p.cfg.accept_tmo, fail_re=p.cfg.accept_fail_re)
+    v = accept.run(o.accept, Path(p.workdir), out_file, timeout=accept.ACCEPT_TMO, fail_re=p.cfg.accept_fail_re)
     if not v.passed:
         out(f"\n--- acceptance FAILED ({v.why}): {o.accept}\n")
         tail = accept.tail(out_file)
@@ -1293,9 +1294,8 @@ def dry_facts(p: Plan) -> dict[str, JsonValue]:
     """What a run would do, as plain data (no process, no network)."""
     o, cfg, r = p.o, p.cfg, p.route
     home = Path.home()
-    paths, globs = deny_paths(cfg, home), deny_globs(cfg)
-    if r.provider is routing.Provider.CODEX:
-        paths, globs = (*paths, *cfg.codex_deny, *cfg.codex_only_deny), (*globs, *cfg.codex_deny_globs)
+    only = cfg.codex_only_deny if r.provider is routing.Provider.CODEX else ()
+    paths, globs = deny_paths(cfg, home, only), deny_globs(cfg, only)
     claude_side = r.provider in (routing.Provider.CLAUDE, routing.Provider.API)
     d = r.decision
     skipped: dict[str, JsonValue] = {s.provider.value: s.reason for s in d.skipped} if d else {}

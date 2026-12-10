@@ -52,7 +52,7 @@ class Prober:
                 self._readings = replace(self._readings, agy=self._agy(request))
             case routing.Provider.API:
                 self.api_key = api.key(self.cfg)
-                reading = api.reading(self.cfg, self.logdir, self.api_key, self._readings.now)
+                reading = api.reading(self.logdir, self.api_key, self._readings.now)
                 self._readings = replace(self._readings, api=reading)
             case routing.Provider.CLAUDE:
                 pass
@@ -61,7 +61,7 @@ class Prober:
         installed = codex.installed()
         if routing.codex_precheck(request, installed=installed):
             return routing.CodexReading(installed=installed, max_used=self.codex_max)
-        lim = codex.limits(self.cfg, self.logdir, cached=self.dry)
+        lim = codex.limits(self.logdir, cached=self.dry)
         self.codex_limits = lim
         if lim is not None and not request.resume_id:
             used = max(lim.five, lim.five if lim.week is None else lim.week)
@@ -73,7 +73,7 @@ class Prober:
 
     def catalog(self, plan: str) -> contract.CodexModels | None:
         self.catalog_read = True
-        return codex.catalog(self.cfg, self.logdir, plan, cached=self.dry)
+        return codex.catalog(self.logdir, plan, cached=self.dry)
 
     def _agy(self, request: routing.Request) -> routing.AgyReading:
         installed = agy.installed()
@@ -84,7 +84,7 @@ class Prober:
         if not self.dry:
             agy.make_home(ah, self.home)
         self.agy_home = ah
-        five, week = agy.quota(self.cfg, self.logdir, ah, cached=self.dry)
+        five, week = agy.quota(self.logdir, ah, cached=self.dry)
         self.agy_quota = (five, week)
         return replace(reading, five_left=five, week_left=week)
 

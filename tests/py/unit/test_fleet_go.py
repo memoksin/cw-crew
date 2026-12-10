@@ -53,7 +53,7 @@ def test_numstat_empty() -> None:
 )
 def test_is_heavy(numstat: str, heavy: bool) -> None:  # noqa: FBT001
     cfg = config.load({}, None, None)
-    assert go.is_heavy(go.parse_numstat(numstat), cfg.apply_lines, cfg.apply_files, cfg.apply_risky) is heavy
+    assert go.is_heavy(go.parse_numstat(numstat), go.APPLY_LINES, go.APPLY_FILES, cfg.apply_risky) is heavy
 
 
 @pytest.mark.parametrize(

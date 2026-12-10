@@ -89,37 +89,25 @@ List values are separated like `PATH`: `:`, or `;` on Windows.
 | `CW_PRIORITY` | `claude` | colon-separated provider order, e.g. `codex:api:claude`, or `priority` (a list) in `cw.json`; cw uses the first available provider. The only routing mode |
 | `CW_AGY_HOME` | `~/.claude/cw-agy` | agy home for the `agy` provider (Gemini on the Antigravity CLI): symlinks to your HOME plus cw's own agents. **Tasks and the files workers read go to Google**; agy tool commands keep the network |
 | `CW_AGY_MODEL` | `gemini-4-hydrogen` | agy model base; cw adds the effort (`-low` … `-xhigh`) |
-| `CW_AGY_MIN` / `CW_AGY_TTL` | 2 / 60 | Gemini quota percent left below which agy is skipped; seconds one `/usage` reading is reused |
+| `CW_AGY_MIN` | 2 | Gemini quota percent left below which agy is skipped |
 | `CW_API_KEY` | — | Anthropic API key for the `api` provider; billed per token |
 | `CW_API_KEYCHAIN` | — | macOS keychain item name to read the API key from |
-| `CW_API_RETRY` | 3600 | seconds before retrying an API provider marked spent |
-| `CW_CODEX_TTL` | 60 | seconds one limit reading is reused (macOS; Linux reads every run) |
-| `CW_DENY` | none | list of extra absolute paths denied to every worker, on top of the default credential dirs (Claude: Read deny rules, plus Edit/Write for coders, kept under `-a`; Codex: filesystem deny) |
-| `CW_DENY_GLOBS` | none | list of extra denied globs for every worker, on top of the default secret globs |
-| `CW_CODEX_ONLY_DENY` | none | list of absolute paths denied only to Codex workers (data kept Claude-only) |
-| `CW_CODEX_DENY` | `$HOME/` + `.ssh`, `.aws`, `.azure`, `.config/gcloud`, `.gnupg`, `.netrc`, `.config/gh` | list of extra absolute paths Codex workers may not read; defaults always apply. Other reads remain open; `.codex` is not denied (auth/runtime) |
-| `CW_CODEX_DENY_GLOBS` | `**/.env`, `**/.env.*`, `**/*.pem`, `**/*.key`, `**/*.p8`, `**/*.p12`, `**/*.pfx`, `**/*.crt`, `**/*.cer`, `**/*.der`, `**/*.jks`, `**/*.keystore`, `**/local.properties` | list of extra denied globs under the work dir; defaults always apply, at any depth (including the root) |
+| `CW_DENY` | none | list of extra absolute paths and globs (an entry with `*` is a glob) denied to every worker, on top of the default credential dirs and secret globs (Claude: Read deny rules, plus Edit/Write for coders, kept under `-a`; Codex: filesystem deny) |
+| `CW_CODEX_ONLY_DENY` | none | list of absolute paths and globs denied only to Codex workers (data kept Claude-only) |
 | `CW_CODEX_LUNA`, `CW_CODEX_SOL`, `CW_CODEX_ASTRA` | newest listed version of each family | pin the model behind each tier; defaults resolve from `codex debug models` (no tokens) |
-| `CW_CODEX_MODELS_TTL` | 86400 | seconds the model catalog is cached in `$CW_LOG_DIR/dirs` (0 refreshes every run); also supplies effective context windows |
 | `CW_MAX_TURNS` | 80 | coder turn limit |
 | `CW_TIMEOUT` | 3600 coder / 1200 scout, reviewer | seconds |
-| `CW_ACCEPT_TMO` | 1800 | seconds acceptance command may run |
 | `CW_ACCEPT` | unset | default `-T` command for coders that get none (cw.json `accept`) |
 | `CW_MODE` | `strict` | `strict` or `lean`; cw only validates it, the orchestrate skill reads it (cw.json `mode`) |
 | `CW_ESCALATE` | 0 | `1` = a coder whose acceptance fails is resumed once with effort raised one level (same as `-X`) |
 | `CW_AUTO_CONTINUE` | 1 | number of automatic turn-limit continuations |
-| `CW_EXIT_GRACE` | 20 | seconds Claude gets to exit after its result |
-| `CW_APPLY_LINES` | 150 | changed lines requiring clean review before automatic apply |
-| `CW_APPLY_FILES` | 4 | changed files requiring clean review before automatic apply |
 | `CW_APPLY_RISKY` | `auth\|secret\|token\|passw\|credential\|permission\|migrat\|deny\|security\|\.env` | path regex requiring clean review before automatic apply |
 | `CW_REVIEW_MAX` | 60000 | characters of diff a reviewer gets inline; the rest it reads itself |
-| `CW_WAIT_REPORT` | 6000 | report bytes shown by `cwwait` |
 | `CW_LOG_DIR` | `~/.claude/cw-runs` | run logs (the pane reads them too); runs older than 2 days move to `$CW_LOG_DIR-archive` |
 | `CW_LOG_KEEP` | 30 | days archived runs are kept; `0` keeps them forever; `stats.jsonl` (run stats and marks) is kept |
 | `CW_FLEET` | `$CW_LOG_DIR/fleet/<repo>` | fleet dir |
 | `CW_WT_ROOT` | `<repo>/.crew` | worktree root; default adds `/.crew/` to the repo's `.gitignore` |
 | `CW_RULES` | 1 | `0` = do not inject the repo's `AGENTS.md`/`CLAUDE.md` rules into the worker prompt |
-| `CW_RULES_MAX` | 16000 | bytes of repo rules injected into the worker prompt |
 | `CW_SANDBOX_WRITE` | none | list of extra paths Claude workers' sandbox may write, on top of temp dirs and tool caches |
 | `CW_SANDBOX_EXCLUDE` | `swift build:swift build *:swift test:swift test *` | list of Bash commands that run outside the sandbox (SwiftPM nests its own sandbox); set empty for none |
 | `CW_KILL_ALLOW` | — | list of command prefixes `cwkill` may also stop |

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import cast
@@ -63,11 +64,13 @@ def test_sandbox_settings_shape() -> None:
 
 
 def test_default_lists_from_config() -> None:
-    cfg = config.load({"CW_DENY": "/s", "CW_DENY_GLOBS": "**/x", "CW_SANDBOX_WRITE": "/w"}, None, None)
+    cfg = config.load({"CW_DENY": f"/s{os.pathsep}**/x", "CW_SANDBOX_WRITE": "/w"}, None, None)
     h = str(Path("/h"))  # "\\h" on Windows
     assert deny_paths(cfg, Path("/h"))[0] == f"{h}/.ssh"
     assert deny_paths(cfg, Path("/h"))[-1] == "/s"
     assert deny_globs(cfg)[-1] == "**/x"
+    assert "**/x" not in deny_paths(cfg, Path("/h"))
+    assert "/s" not in deny_globs(cfg)
     assert sandbox_write(cfg, Path("/h"), "") == (
         TMP,
         "/private/tmp",
@@ -164,10 +167,9 @@ def test_agy_env_unsets_git_identity() -> None:
 
 def test_api_reading_spent_window(tmp_path: Path) -> None:
     (tmp_path / "dirs").mkdir()
-    cfg = config.load({"CW_API_RETRY": "3600"}, None, None)
-    assert api.reading(cfg, tmp_path, "k", NOW).spent_until is None
+    assert api.reading(tmp_path, "k", NOW).spent_until is None
     api.mark_spent(tmp_path)
-    r = api.reading(cfg, tmp_path, "", NOW)
+    r = api.reading(tmp_path, "", NOW)
     assert not r.key_present
     assert r.spent_until is not None
     assert r.spent_until > NOW
@@ -179,3 +181,27 @@ def test_deny_rules_turn_windows_paths_into_the_posix_form_claude_matches() -> N
     assert rules == sorted({"Read(~/.ssh)", "Read(~/.ssh/**)", "Read(//d/data/secret)", "Read(//d/data/secret/**)",
                             "Read(//x)", "Read(//x/**)"})  # fmt: skip
     assert claude.rule_path("/usr/x") == "/usr/x"
+
+
+# What every provider denied before CW_DENY_GLOBS / CW_CODEX_DENY / CW_CODEX_DENY_GLOBS were merged into it.
+OLD_PATHS = (".ssh", ".aws", ".azure", ".config/gcloud", ".gnupg", ".netrc", ".config/gh")
+OLD_GLOBS = (
+    "**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*.p8", "**/*.p12", "**/*.pfx",
+    "**/*.crt", "**/*.cer", "**/*.der", "**/*.jks", "**/*.keystore", "**/local.properties",
+)  # fmt: skip
+
+
+def test_default_deny_set_is_a_superset_of_the_old_per_provider_defaults() -> None:
+    cfg = config.load({}, None, None)
+    home = Path("/h")
+    assert {f"{home}/{p}" for p in OLD_PATHS} <= set(deny_paths(cfg, home))
+    assert set(OLD_GLOBS) <= set(deny_globs(cfg))
+
+
+def test_cw_deny_entries_split_into_paths_and_globs_and_only_add() -> None:
+    cfg = config.load({"CW_DENY": os.pathsep.join(["/s", "**/x.json"]), "CW_CODEX_ONLY_DENY": "/c"}, None, None)
+    home = Path("/h")
+    assert {f"{home}/{p}" for p in OLD_PATHS} | {"/s"} <= set(deny_paths(cfg, home))
+    assert set(OLD_GLOBS) | {"**/x.json"} <= set(deny_globs(cfg))
+    assert "/c" not in deny_paths(cfg, home)  # Codex-only stays out of the shared list
+    assert "/c" in deny_paths(cfg, home, cfg.codex_only_deny)

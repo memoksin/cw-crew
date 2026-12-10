@@ -19,6 +19,8 @@ if TYPE_CHECKING:
 
 LIMITS: Final = ".codex-limits"
 MODELS: Final = ".codex-models"
+LIMITS_TTL: Final = 60  # seconds one limit reading is reused
+MODELS_TTL: Final = 86400  # seconds the model catalog is cached
 BUCKET: Final = "Codex"
 DISABLED: Final = (
     "apps",
@@ -56,13 +58,13 @@ def _read(path: Path) -> str:
         return ""
 
 
-def limits(cfg: Config, logdir: Path, *, cached: bool = False) -> contract.CodexLimits | None:
-    """A fleet starts workers together: one reading serves them all for CW_CODEX_TTL seconds.
+def limits(logdir: Path, *, cached: bool = False) -> contract.CodexLimits | None:
+    """A fleet starts workers together: one reading serves them all for LIMITS_TTL seconds.
 
     `cached`: only read the cache (any age), never ask the app server (dry run).
     """
     cache = logdir / "dirs" / LIMITS
-    if not cached and (not platform.is_fresh(cache, cfg.codex_ttl) or not _read(cache)):
+    if not cached and (not platform.is_fresh(cache, LIMITS_TTL) or not _read(cache)):
         reply = codex_limits.ask_app_server()
         parsed = None
         if reply is not None:
@@ -80,14 +82,14 @@ def limits(cfg: Config, logdir: Path, *, cached: bool = False) -> contract.Codex
         return None
 
 
-def catalog(cfg: Config, logdir: Path, plan: str, *, cached: bool = False) -> contract.CodexModels | None:
-    """`codex debug models`, cached for CW_CODEX_MODELS_TTL; a plan change makes it stale. None when unreadable."""
+def catalog(logdir: Path, plan: str, *, cached: bool = False) -> contract.CodexModels | None:
+    """`codex debug models`, cached for MODELS_TTL; a plan change makes it stale. None when unreadable."""
     cache = logdir / "dirs" / MODELS
     plan_file = logdir / "dirs" / f"{MODELS}.plan"
     stale = not cached and (
         not _read(cache)
         or (plan != "" and _read(plan_file).rstrip("\n") != plan)
-        or not platform.is_fresh(cache, cfg.codex_models_ttl)
+        or not platform.is_fresh(cache, MODELS_TTL)
     )
     if stale:
         text = _debug_models()

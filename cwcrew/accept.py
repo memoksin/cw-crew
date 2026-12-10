@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 NEXT_EFFORT: Final = {"low": "medium", "medium": "high"}
 TAIL: Final = 20
+ACCEPT_TMO: Final = 1800  # seconds an acceptance command (-T) may run
 
 
 def output_ok(output: str, fail_re: str, who: str = "cw") -> bool:

@@ -41,7 +41,7 @@ def main() -> int:
         append("rv.called", " ".join(args) + "\n")
         txt = ENV.get("RV") or "DONE review: clean"
     else:
-        _ = Path("a.txt").write_text("one\ntwo\nthree\n", encoding="utf-8")
+        _ = Path("a.txt").write_text("one\ntwo\nthree\n" + "more\n" * int(ENV.get("BIG_LINES", "0")), encoding="utf-8")
         _ = Path("new.txt").write_text("x\n", encoding="utf-8")
         txt = ENV.get("REPORT") or "DONE"
     print(json.dumps({"type": "system", "subtype": "init", "session_id": "sid-1"}, separators=(",", ":")))

@@ -54,7 +54,7 @@ Written with `jq -nc`. Fixtures: `meta.coder.json`, `meta.scout.codex.json`, `me
 | `contract` | int 1..3 | yes | report-contract level; unread (not in `Meta`) |
 | `quota` | object | codex/agy only | `{home:"codex"\|"agy", bucket:"Codex"\|"Gemini Models", five:int\|null, week:int\|null}`. **Percent remaining** (see mismatches) |
 | `accept` | `true` | only with `-T` | |
-| `acc_tmo` | int, **seconds** | only with `-T` | `CW_ACCEPT_TMO`, default 1800 |
+| `acc_tmo` | int, **seconds** | only with `-T` | `ACCEPT_TMO` in `cwcrew/accept.py`, 1800 |
 
 ### `.events` (JSON lines)
 
@@ -96,11 +96,11 @@ Claude shape; fields cw/others read: `type:"result"`, `subtype` string, `is_erro
 | `<sid>.codex` | model slug + `\n` (`dirs.sid.codex.txt`) | cw | cw: existence = "Codex session"; content = model on resume | plain |
 | `<sid>.agy` | agy home path + `\n` (`dirs.sid.agy.txt`) | cw | cw: existence only; **content unread** (agy home is recomputed) | plain |
 | `lead-<session>` | ms epoch string (`dirs.lead-session.txt`) | **register** every 10 s (`$.fs.write`), not cw | register, mtime only (stale > 60 s); content unread | plain |
-| `.codex-limits` | `{"five":number,"week":number\|null,"plan":string}` (cwcodex passes `usedPercent` through, so decimals are possible; cw truncates with `${used%.*}`) (`codex-limits.json`). **Percent used** | cw via `cwcodex` | cw (`.five`, `.week`, `.plan`) | tmp+mv; reused for `CW_CODEX_TTL` (60 s) by mtime; deleted when a Codex run hits a limit |
-| `.codex-models` | raw `codex debug models` JSON: array or `{models:[…]}`; read: `.slug`, `.visibility=="list"`, `.context_window`, `.effective_context_window_percent` (`codex-models.json`) | cw | cw | tmp+mv; TTL `CW_CODEX_MODELS_TTL` (86400 s); stale if `.plan` ≠ current plan |
+| `.codex-limits` | `{"five":number,"week":number\|null,"plan":string}` (cwcodex passes `usedPercent` through, so decimals are possible; cw truncates with `${used%.*}`) (`codex-limits.json`). **Percent used** | cw via `cwcodex` | cw (`.five`, `.week`, `.plan`) | tmp+mv; reused for `LIMITS_TTL` (60 s, codex.py) by mtime; deleted when a Codex run hits a limit |
+| `.codex-models` | raw `codex debug models` JSON: array or `{models:[…]}`; read: `.slug`, `.visibility=="list"`, `.context_window`, `.effective_context_window_percent` (`codex-models.json`) | cw | cw | tmp+mv; TTL `MODELS_TTL` (86400 s, codex.py); stale if `.plan` ≠ current plan |
 | `.codex-models.plan` | plan string + `\n` | cw | cw | plain, after the mv |
-| `.agy-usage` | TSV from `agy -p /usage`: `bucket<TAB>label<TAB>NN%<TAB>reset ISO` (`agy-usage.tsv`). cw reads col1=`Gemini Models`, col2 `^Five` / `^Weekly`, col3 as number = **percent remaining**; col4 unread | cw | cw | tmp+mv; TTL `CW_AGY_TTL` (60 s); deleted on agy limit |
-| `.api-spent` | empty | cw (`touch`) when an api run hits credit/billing | cw (mtime < `CW_API_RETRY`, 3600 s) | |
+| `.agy-usage` | TSV from `agy -p /usage`: `bucket<TAB>label<TAB>NN%<TAB>reset ISO` (`agy-usage.tsv`). cw reads col1=`Gemini Models`, col2 `^Five` / `^Weekly`, col3 as number = **percent remaining**; col4 unread | cw | cw | tmp+mv; TTL `USAGE_TTL` (60 s, agy.py); deleted on agy limit |
+| `.api-spent` | empty | cw (`touch`) when an api run hits credit/billing | cw (mtime < `RETRY_SECONDS` in `cwcrew/providers/api.py`, 3600 s) | |
 | `.archived` | empty | cw (`touch`) | cw (mtime < 1 day gates the daily sweep) | |
 
 Archive (`$ARCH`): once a day cw moves every regular file in `$LOG` (maxdepth 1) with `-mtime +1` there, file by file (all extensions, `.verdict`, `.closed`, `.sp` too). `dirs/`, `live/` stay (and `fleet/` too when it sits under the default `$LOG`). Readers that also look in `$ARCH`: cw (`.json` for resume), cwmark, cwstats, cwopen (`.ask`). register and `cwopen answered` (`.meta` scan) do not.

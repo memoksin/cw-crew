@@ -190,6 +190,11 @@ class Env:
         self.last = Result(done.returncode, done.stdout, done.stderr)
         return self.last
 
+    def age(self, path: Path, seconds: float) -> None:
+        """Make a cache file `seconds` old, so a TTL constant counts it as expired."""
+        then = time.time() - seconds
+        os.utime(path, (then, then))
+
     def hide(self, binary: str) -> None:
         """Take a fake off PATH, for tests about a provider that is not installed."""
         for launcher in (self.bin / binary, self.bin / f"{binary}.cmd"):

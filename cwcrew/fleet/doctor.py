@@ -174,6 +174,16 @@ def run_checks(env: dict[str, str] | None = None, cwd: Path | None = None, home:
     except config.ConfigError as e:
         return [*checks, _fail("config", f"{e}; fix that setting")]
     checks.append(_ok("config", "env and cw.json parse"))
+    checks.extend(
+        _warn("config", f"{var} is a removed name; it still applies, move its entries to CW_{new.upper()}")
+        for var, new in config.LEGACY_ENV.items()
+        if env.get(var)
+    )
+    checks.extend(
+        _warn("config", f"{var} was removed and is ignored; unset it")
+        for var in ("CW_ENTRYPOINT", "CW_JEV")
+        if env.get(var)
+    )
     logdir = config.log_dir(cfg, home)
     checks.append(logdir_check(logdir))
     checks.extend(provider_checks(cfg, logdir, home))

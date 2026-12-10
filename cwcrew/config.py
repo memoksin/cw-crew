@@ -4,7 +4,7 @@ import json
 import os
 from dataclasses import dataclass, field, fields
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -82,29 +82,16 @@ class Config:
 
     max_turns: int = _int(80)
     timeout: int | None = _opt_int(1)
-    accept_tmo: int = _int(1800)
     auto_continue: int = _int(1)
-    exit_grace: int = _int(20)
     review_max: int = _int(60000)
-    rules_max: int = _int(16000)
-    wait_report: int = _int(6000)
-    apply_lines: int = _int(150)
-    apply_files: int = _int(4)
-    api_retry: int = _int(3600)
     log_keep: int = _int(30)
     codex_max: int | None = _opt_int(0, 100)
-    codex_ttl: int = _int(60)
-    codex_models_ttl: int = _int(86400)
-    agy_ttl: int = _int(60)
     agy_min: int = _int(2, 0, 100)
 
     apply_risky: str = _str(r"auth|secret|token|passw|credential|permission|migrat|deny|security|\.env")
     accept_fail_re: str = _str(r"^\s*(FAIL\b(?!:? *0\b)|SCRIPT ERROR)", keep_empty=True)
 
     deny: tuple[str, ...] = _list()
-    deny_globs: tuple[str, ...] = _list()
-    codex_deny: tuple[str, ...] = _list()
-    codex_deny_globs: tuple[str, ...] = _list()
     codex_only_deny: tuple[str, ...] = _list()
     kill_allow: tuple[str, ...] = _list()
     sandbox_write: tuple[str, ...] = _list()
@@ -201,15 +188,32 @@ def _read_doc(text: str | None, source: str) -> dict[str, object]:
     return out
 
 
+# Removed deny knobs still add to the list that replaced them: dropping them would silently widen access.
+LEGACY_ENV: Final = {
+    "CW_DENY_GLOBS": "deny",
+    "CW_CODEX_DENY": "codex_only_deny",
+    "CW_CODEX_DENY_GLOBS": "codex_only_deny",
+}
+
+
 def _read_env(env: Mapping[str, str]) -> dict[str, object]:
     out: dict[str, object] = {}
+    for var, name in LEGACY_ENV.items():
+        raw = env.get(var)
+        if raw:
+            old = cast("tuple[str, ...]", out.get(name, ()))
+            new = cast("tuple[str, ...]", _from_env(_SPECS[name], raw, f"env {var}"))
+            if var.endswith("_GLOBS"):  # a glob with no wildcard would read as a path now: keep it a glob, wider
+                new = tuple(e if any(c in e for c in "*?[") else f"**/{e}" for e in new)
+            out[name] = old + new
     for name in field_names(Config):
         spec = _SPECS[name]
         var = ENV_PREFIX + name.upper()
         raw = env.get(var)
         if raw is None or (raw == "" and not spec.keep_empty):
             continue
-        out[name] = _from_env(spec, raw, f"env {var}")
+        val = _from_env(spec, raw, f"env {var}")
+        out[name] = cast("tuple[str, ...]", out[name]) + cast("tuple[str, ...]", val) if name in out else val
     return out
 
 

@@ -58,7 +58,7 @@ def test_dry_run_explains_skipped_providers(env: Env) -> None:
 
 
 def test_dry_run_never_asks_codex(env: Env) -> None:
-    r = env.run("cw", "scout", "-n", stdin="x", env={"CW_PRIORITY": "codex:claude", "CW_CODEX_TTL": "0"})
+    r = env.run("cw", "scout", "-n", stdin="x", env={"CW_PRIORITY": "codex:claude"})
     assert r.rc == OK
     assert env.read("cxargs") == ""
     assert not (env.logs / "dirs").exists() or not list((env.logs / "dirs").glob("codex*"))

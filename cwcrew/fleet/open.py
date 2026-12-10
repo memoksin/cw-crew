@@ -107,7 +107,7 @@ def close_requests(fleet: Path, log_dir: Path, names: Sequence[str]) -> int:
 
 
 def main(argv: Sequence[str]) -> int:
-    cfg = config.current_for("CW_FLEET", "CW_LOG_DIR", "CW_WAIT_REPORT")
+    cfg = config.current_for("CW_FLEET", "CW_LOG_DIR")
     log_dir = config.log_dir(cfg)
     if argv[:1] == ["-q"]:
         sid = argv[1] if len(argv) > 1 else ""

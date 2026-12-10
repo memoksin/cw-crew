@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from cwcrew.fleet import go
 from tests.py.harness import FAIL, FAKES, OK, USAGE, append, write, write_launcher
 
 if TYPE_CHECKING:
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
     from tests.py.harness import Env, Result
 
 TWO = "one\ntwo\n"
+BIG = go.APPLY_LINES + 1  # extra changed lines that make a diff need a clean review
 
 
 def fleet(env: Env) -> Path:
@@ -245,7 +247,7 @@ def test_death_shows_rc_and_err_path_and_attempts_no_apply(env: Env) -> None:
 @pytest.mark.cmd("cwgo")
 def test_heavy_diff_with_clean_review_is_applied(env: Env) -> None:
     task = setup(env)
-    _, out = auto(env, task, "true", {"RV": "DONE review: clean", "CW_APPLY_LINES": "1"})
+    _, out = auto(env, task, "true", {"RV": "DONE review: clean", "BIG_LINES": str(BIG)})
     assert (env.root / "rv.called").exists()
     assert re.search(r"^=== APPLIED w:.*review=clean", out, re.MULTILINE)
     assert "three" in (env.repo / "a.txt").read_text(encoding="utf-8")
@@ -259,7 +261,7 @@ def test_heavy_diff_with_clean_review_is_applied(env: Env) -> None:
 @pytest.mark.cmd("cwgo")
 def test_heavy_diff_with_blocker_is_not_applied(env: Env) -> None:
     task = setup(env)
-    _, out = auto(env, task, "true", {"RV": "DONE review: 1 blocker", "CW_APPLY_LINES": "1"})
+    _, out = auto(env, task, "true", {"RV": "DONE review: 1 blocker", "BIG_LINES": str(BIG)})
     assert "=== NOT APPLIED w: review found blockers" in lines(out)
     assert (env.repo / "a.txt").read_text(encoding="utf-8") == TWO
     assert (env.root / "wt" / "w").is_dir()
@@ -268,7 +270,7 @@ def test_heavy_diff_with_blocker_is_not_applied(env: Env) -> None:
 @pytest.mark.cmd("cwgo")
 def test_ten_blockers_is_not_clean(env: Env) -> None:
     task = setup(env)
-    _, out = auto(env, task, "true", {"RV": "DONE review: 10 blocker, 0 suggest", "CW_APPLY_LINES": "1"})
+    _, out = auto(env, task, "true", {"RV": "DONE review: 10 blocker, 0 suggest", "BIG_LINES": str(BIG)})
     assert "=== NOT APPLIED w: review found blockers" in lines(out)
 
 
