@@ -148,7 +148,7 @@ def build_steps(opts: Options, facts: Facts) -> list[Step]:
         Step(
             "pytest+coverage",
             "py",
-            (*py, "coverage", "run", "-m", "pytest"),
+            (*py, "coverage", "run", "-m", "pytest", "-n", "auto"),
             skip=py_skip,
         ),
         Step("coverage report", "py", (*py, "coverage", "report"), skip=py_skip),

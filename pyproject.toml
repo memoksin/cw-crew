@@ -13,6 +13,7 @@ dev = [
     "pytest>=9.2.0",
     "pytest-randomly>=5.1.0",
     "pytest-timeout>=2.4.0",
+    "pytest-xdist>=3.8.0",
     "ruff>=0.17.6",
     "shellcheck-py>=0.11.0.1",
     "shfmt-py>=4.2.0",
@@ -86,6 +87,8 @@ branch = true
 source = ["cwcrew"]
 # Black-box tests run cwcrew in child processes: measure those too.
 patch = ["subprocess"]
+# xdist workers write the data; the controller process measures nothing.
+disable_warnings = ["no-data-collected"]
 
 [tool.coverage.report]
 fail_under = 90
