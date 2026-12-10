@@ -43,7 +43,7 @@ class EffortSrc(StrEnum):
     DEFAULT = "default"
     FLAG = "flag"
     RESUME = "resume"
-    JEV = "jev"
+    JEV = "jev"  # legacy, read-only: runs logged before Jev was removed; cw never writes it
 
 
 class AskKind(StrEnum):
@@ -222,8 +222,6 @@ META_KEYS: Final = (
     "pid",
     "effort",
     "effort_src",
-    "effort_p",
-    "effort_jev",
     "maxt",
     "branch",
     "wt",
@@ -265,8 +263,6 @@ class Meta:
     pid: int = 0
     effort: str = ""
     effort_src: EffortSrc = EffortSrc.DEFAULT
-    effort_p: str = ""
-    effort_jev: str = ""
     maxt: int = 0
     branch: str = ""
     wt: str = ""
@@ -303,8 +299,6 @@ def parse_meta(text: str) -> Meta:
         pid=o.int_("pid", 0),
         effort=o.str_("effort", ""),
         effort_src=o.enum("effort_src", EffortSrc, EffortSrc.DEFAULT),
-        effort_p=o.str_("effort_p", ""),
-        effort_jev=o.str_("effort_jev", ""),
         maxt=o.int_("maxt", 0),
         branch=o.str_("branch", ""),
         wt=o.str_("wt", ""),
@@ -333,8 +327,6 @@ def serialize_meta(m: Meta) -> str:
         "pid": m.pid,
         "effort": m.effort,
         "effort_src": m.effort_src.value,
-        "effort_p": m.effort_p,
-        "effort_jev": m.effort_jev,
         "maxt": m.maxt,
         "branch": m.branch,
         "wt": m.wt,
@@ -1233,7 +1225,6 @@ class StatsMeta:
     start: Number
     effort: str
     effort_src: str
-    effort_jev: str
 
 
 def parse_stats_meta(text: str) -> StatsMeta:
@@ -1247,7 +1238,6 @@ def parse_stats_meta(text: str) -> StatsMeta:
         start=_number(o.get("start"), 0),
         effort=_text(o.get("effort")),
         effort_src=_text(o.get("effort_src")),
-        effort_jev=_text(o.get("effort_jev")),
     )
 
 

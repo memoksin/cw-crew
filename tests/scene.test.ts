@@ -449,8 +449,7 @@ test('a finished coder carries its context, cost, cache, diff and test result th
       maxt: 80,
       wt: 'api',
       effort: 'medium',
-      effort_src: 'jev',
-      effort_p: 'l10 m70 h20',
+      effort_src: 'flag',
     }),
     rc: 0,
     events: [
@@ -480,7 +479,7 @@ test('a finished coder carries its context, cost, cache, diff and test result th
     del: 4,
     files: 2,
     wt: 'api',
-    effortSrc: 'jev',
+    effortSrc: 'flag',
     runTurns: 2,
   })
   expect(done?.accept).toEqual({ ok: false, rc: 1 })
@@ -495,8 +494,15 @@ test('a finished coder carries its context, cost, cache, diff and test result th
   const { words, rows } = drawDetail(done!, 70, (T0 + 5) * 1000)
   expect(rows).toBe(DETAIL_ROWS)
   const text = String.fromCodePoint(...Array.from({ length: words.length / 3 }, (_, i) => words[i * 3] ?? 32))
-  for (const s of ['context', '42.0k / 200.0k', '2/80', '$0.05', 'cache 75%', 'jev 70%', 'api', '+30 −4 · 2 files', '✗ test'])
+  for (const s of ['context', '42.0k / 200.0k', '2/80', '$0.05', 'cache 75%', 'medium · set', 'api', '+30 −4 · 2 files', '✗ test'])
     expect(text).toContain(s)
+})
+
+test('an old run logged with effort_src jev still builds a worker, shown like the default', () => {
+  const run: Run = { id: 'j', meta: meta({ effort: 'high', effort_src: 'jev' }), rc: 0, events: [{ e: 'init', t: T0 * 1000 + 100 }] }
+  const [w] = buildWorkers([run], T0 * 1000 + 1000)
+  expect(w).toMatchObject({ effort: 'high', effortSrc: 'default' })
+  expect(drawScene([w!], 60, T0 * 1000 + 1000, 256, false).words.length).toBeGreaterThan(0)
 })
 
 test('the header sums the crew cost and shows its share of the 5-hour limit', () => {

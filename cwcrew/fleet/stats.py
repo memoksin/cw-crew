@@ -14,7 +14,7 @@ from cwcrew import config, contract
 from cwcrew.out import err, out
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Sequence
 
 Number: TypeAlias = contract.Number
 Json: TypeAlias = "str | int | float | list[Json] | dict[str, Json] | None"
@@ -38,7 +38,6 @@ MODEL_RANKS: Final = (
     (re.compile(r"opus|astra"), 5),
 )
 HEADER_1: Final = "ROLE       MODEL                         EFFORT  RUNS  OK%   MTURNS TMO  ASK  ACCEPT    RIGHT  ESC%  ~TURNS ~COST   ~MINS"  # noqa: E501
-HEADER_2: Final = "LABEL          RUNS  OK%   RIGHT  ESC%  ~TURNS ~COST"
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,7 +85,6 @@ class Run:
 
 @dataclass(frozen=True, slots=True)
 class Row:
-    label: str
     role: str
     model: str
     effort: str
@@ -217,11 +215,10 @@ def _medians(grp: Sequence[Run]) -> tuple[Number | None, Number | None, Number |
     return turns, cost, mins
 
 
-def _row(label: str, grp: Sequence[Run], esc: frozenset[str]) -> Row:
+def _row(grp: Sequence[Run], esc: frozenset[str]) -> Row:
     first = grp[0].meta if grp else None
     turns, cost, mins = _medians(grp)
     return Row(
-        label=label,
         role=first.role if first else "",
         model=first.model if first else "",
         effort=first.effort if first else "",
@@ -247,19 +244,8 @@ def by_role_model_effort(runs: Sequence[Run], esc: frozenset[str]) -> list[Row]:
     groups: dict[str, list[Run]] = {}
     for r in sorted(runs, key=lambda x: f"{x.meta.role}|{x.meta.model}|{x.meta.effort}"):
         groups.setdefault(f"{r.meta.role}|{r.meta.model}|{r.meta.effort}", []).append(r)
-    rows = [_row("", g, esc) for g in groups.values()]
+    rows = [_row(g, esc) for g in groups.values()]
     return sorted(rows, key=lambda x: x.role + x.model + x.effort)
-
-
-def jev_effort(runs: Sequence[Run], esc: frozenset[str]) -> list[Row]:
-    jev = [r for r in runs if r.meta.effort_src == "jev"]
-    picks: tuple[tuple[str, Callable[[Run], bool]], ...] = (
-        ("sure high", lambda r: r.meta.effort == "high"),
-        ("stepped down", lambda r: r.meta.effort_jev == "high" and r.meta.effort == "medium"),
-        ("medium", lambda r: r.meta.effort == "medium" and r.meta.effort_jev != "high"),
-        ("low", lambda r: r.meta.effort == "low"),
-    )
-    return [_row(label, [r for r in jev if keep(r)], esc) for label, keep in picks]
 
 
 # --- rendering ------------------------------------------------------------------------------------------------------
@@ -273,7 +259,7 @@ def _turns(row: Row) -> str:
     return "" if row.med_turns is None else str(round_half_up(row.med_turns))
 
 
-def render_text(t1: Sequence[Row], t2: Sequence[Row], days: int) -> str:
+def render_text(t1: Sequence[Row], days: int) -> str:
     lines1 = [
         pad(r.role, 10)
         + pad(r.model, 30)
@@ -301,31 +287,10 @@ def render_text(t1: Sequence[Row], t2: Sequence[Row], days: int) -> str:
         + rpad(fmt_mins(r.med_mins), 5)
         for r in t1
     ]
-    lines2 = [
-        pad(r.label, 15)
-        + rpad(r.runs, 5)
-        + " "
-        + rpad(pct(r.ok, r.runs), 5)
-        + " "
-        + pad(_ratio(r), 6)
-        + " "
-        + rpad(pct(r.escalated, r.runs), 5)
-        + " "
-        + rpad(_turns(r), 6)
-        + " "
-        + rpad(fmt_cost(r.med_cost), 7)
-        for r in t2
-    ]
-    return (
-        f"By role / model / effort  (last {days} days)\n{HEADER_1}\n"
-        + "\n".join(lines1)
-        + f"\n\nJev effort\n{HEADER_2}\n"
-        + "\n".join(lines2)
-        + "\n"
-    )
+    return f"By role / model / effort  (last {days} days)\n{HEADER_1}\n" + "\n".join(lines1) + "\n"
 
 
-def render_export(t1: Sequence[Row], t2: Sequence[Row], days: int, version: str) -> str:
+def render_export(t1: Sequence[Row], days: int, version: str) -> str:
     def first(r: Row) -> dict[str, Json]:
         return {
             "role": r.role,
@@ -346,25 +311,12 @@ def render_export(t1: Sequence[Row], t2: Sequence[Row], days: int, version: str)
             "med_mins": r.med_mins,
         }
 
-    def second(r: Row) -> dict[str, Json]:
-        return {
-            "label": r.label,
-            "runs": r.runs,
-            "ok_pct": pct(r.ok, r.runs),
-            "right": r.right,
-            "marked": r.marked,
-            "escalated_pct": pct(r.escalated, r.runs),
-            "med_turns": r.med_turns,
-            "med_cost": r.med_cost,
-        }
-
     doc: dict[str, Json] = {
         "schema": 1,
         "cw_version": version,
         "days": days,
         "tables": {
             "by_role_model_effort": [first(r) for r in t1],
-            "jev_effort": [second(r) for r in t2],
         },
     }
     return json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
@@ -472,6 +424,6 @@ def main(argv: Sequence[str]) -> int:
         return 1
     runs = load_runs(logdir, int(time.time()) - days * DAY)
     esc = escalated_bases(runs)
-    t1, t2 = by_role_model_effort(runs, esc), jev_effort(runs, esc)
-    out(render_export(t1, t2, days, plugin_version()) if export else render_text(t1, t2, days))
+    t1 = by_role_model_effort(runs, esc)
+    out(render_export(t1, days, plugin_version()) if export else render_text(t1, days))
     return 0

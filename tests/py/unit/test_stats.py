@@ -23,7 +23,6 @@ def run(base: str, **over: object) -> stats.Run:
         "start": 1000,
         "effort": "medium",
         "effort_src": "",
-        "effort_jev": "",
     }
     fields.update(over)
     return stats.Run(base, c.StatsMeta(**fields), None, None, has_ask=False, right=None, events=None)  # type: ignore[arg-type]

@@ -27,11 +27,8 @@ def test_defaults_equal_bash() -> None:
     assert (c.codex_ttl, c.codex_models_ttl, c.agy_ttl, c.agy_min) == (60, 86400, 60, 2)
     assert (c.apply_lines, c.apply_files, c.review_max, c.rules_max, c.wait_report) == (150, 4, 60000, 16000, 6000)
     assert c.agy_model == "gemini-4-hydrogen"
-    assert c.jev_model == "typesafe/jev-1.13"
-    assert c.jev_url == "https://openrouter.ai/api/alpha/decisions"
-    assert (c.jev_sure, c.api_retry) == (70, 3600)
-    assert c.rules is True
-    assert (c.codex, c.jev, c.escalate) == (False, False, False)
+    assert (c.api_retry, c.rules) == (3600, True)
+    assert (c.codex, c.escalate) == (False, False)
     assert c.sandbox_exclude == ("swift build", "swift build *", "swift test", "swift test *")
     assert c.accept_fail_re.startswith(r"^\s*(FAIL")
     assert c.apply_risky.startswith("auth|secret|")
@@ -70,15 +67,15 @@ def test_list_items_keep_a_drive_colon_where_paths_hold_one(monkeypatch: pytest.
 
 
 def test_bools() -> None:
-    assert load({"CW_JEV": "1"}, None, None).jev is True
+    assert load({"CW_CODEX": "1"}, None, None).codex is True
     assert load({"CW_RULES": "0"}, None, None).rules is False
-    assert load({}, None, json.dumps({"jev": True})).jev is True
+    assert load({}, None, json.dumps({"codex": True})).codex is True
 
 
 @pytest.mark.parametrize("val", ["yes", "2", "true"])
 def test_env_bool_must_be_zero_or_one(val: str) -> None:
-    with pytest.raises(ConfigError, match=r"env.*CW_JEV"):
-        _ = load({"CW_JEV": val}, None, None)
+    with pytest.raises(ConfigError, match=r"env.*CW_CODEX"):
+        _ = load({"CW_CODEX": val}, None, None)
 
 
 def test_priority_modes() -> None:
@@ -118,7 +115,7 @@ def test_errors_name_source_and_key() -> None:
         {"max_turns": True},
         {"max_turns": -1},
         {"max_turns": 1.5},
-        {"jev": 1},
+        {"codex": 1},
         {"coder_model": 3},
         {"deny": "a"},
         {"deny": [1]},
@@ -129,9 +126,7 @@ def test_wrong_json_types(bad: dict[str, object]) -> None:
         _ = load({}, None, json.dumps(bad))
 
 
-@pytest.mark.parametrize(
-    "env", [{"CW_JEV_SURE": "101"}, {"CW_AGY_MIN": "-1"}, {"CW_CODEX_MAX": "101"}, {"CW_TIMEOUT": "0"}]
-)
+@pytest.mark.parametrize("env", [{"CW_AGY_MIN": "-1"}, {"CW_CODEX_MAX": "101"}, {"CW_TIMEOUT": "0"}])
 def test_out_of_range(env: dict[str, str]) -> None:
     with pytest.raises(ConfigError, match="CW_"):
         _ = load(env, None, None)
@@ -199,7 +194,7 @@ def test_priority_round_trip(provs: list[str]) -> None:
 
 @given(
     st.dictionaries(
-        st.sampled_from(["CW_MAX_TURNS", "CW_JEV", "CW_PRIORITY", "CW_DENY", "CW_TIMEOUT", "CW_CODEX_MAX"]),
+        st.sampled_from(["CW_MAX_TURNS", "CW_CODEX", "CW_PRIORITY", "CW_DENY", "CW_TIMEOUT", "CW_CODEX_MAX"]),
         st.text(max_size=12),
     ),
     st.one_of(st.none(), st.text(max_size=30)),

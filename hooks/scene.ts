@@ -43,7 +43,6 @@ export interface Meta {
   effort?: string
   effort_src?: string
   name?: string // fleet name from cwgo (CW_NAME): shown instead of a generated one
-  effort_p?: string
   maxt?: number
   branch?: string
   wt?: string
@@ -95,7 +94,6 @@ export interface Worker {
   out: number
   runIds: string[] // the chain's runs, oldest first: the detail view reads their files
   effortSrc: string
-  effortP: string
   branch: string
   wt: string
   sid: string
@@ -321,8 +319,7 @@ export function buildWorkers(runs: Run[], now: number): Worker[] {
       out: (prev?.out ?? 0) + view.out,
       question: view.state === 'ask' ? run.question : undefined,
       runIds: [...(prev?.runIds ?? []), run.id],
-      effortSrc: run.meta.effort_src ?? '',
-      effortP: run.meta.effort_p ?? '',
+      effortSrc: run.meta.effort_src === 'jev' ? 'default' : (run.meta.effort_src ?? ''), // 'jev': runs logged before it was removed
       branch: run.meta.branch || prev?.branch || '',
       wt: run.meta.wt || prev?.wt || '',
       sid: [...run.events].reverse().find((ev) => ev.sid)?.sid ?? prev?.sid ?? '',
@@ -589,8 +586,7 @@ const GOOD = 0x7bd88f,
   WARN = 0xffd166,
   BAD = 0xff5c5c
 export const level = (f: number) => (f >= 0.8 ? BAD : f >= 0.5 ? WARN : GOOD)
-const BRANCH = 0x9be7ff,
-  JEV = 0xb39ddb
+const BRANCH = 0x9be7ff
 const BUCKET_MS = 4000
 const QUIET_MS = 45_000
 
@@ -872,8 +868,6 @@ function card(g: Grid, w: Worker, x0: number, y0: number, W: number, now: number
     x += 1
     for (let i = 0; i < 3; i++) g.put(x + i, row(0), i < eff[0] ? '●' : '○', i < eff[0] ? ink(eff[1]) : mix(FAINT, CARD, 0.3))
     x += 3
-    // ✦: Jev chose the effort, not the role default
-    if (w.effortSrc === 'jev' && room() > 1) x += g.text(x, row(0), room() > 5 ? ' jev' : '✦', ink(JEV))
   }
   if (w.resumed && room() > 2) g.put(x + 1, row(0), '↻', ink(0xffe082))
 
@@ -1042,7 +1036,7 @@ export function drawScene(
       g.text(Math.max(0, i * slot + Math.floor((slot - label.length) / 2)), HEADER_H + 1 + MH, label, dim(THEME[role], 0.8))
     }
     const msg = 'no workers · /orchestrate wakes them'
-    const key = '↻ resumed · ✦ jev effort · ▂▅▇ activity · 5h ~N% of the 5h limit'
+    const key = '↻ resumed · ▂▅▇ activity · 5h ~N% of the 5h limit'
     g.text(Math.max(0, Math.floor((cols - [...key].length) / 2)), HEADER_H + MH + 3, key, FAINT)
     g.text(Math.max(0, Math.floor((cols - [...msg].length) / 2)), HEADER_H + MH + 2, msg, FAINT)
     return { rows, words: g.words(), spots, hits }
@@ -1092,9 +1086,7 @@ export function drawDetail(w: Worker, cols: number, now: number, images = false)
     if (ga.note) g.text(vx + v + 2, y, ga.note, DIM, VW - v - 2)
   })
   const cache = w.cin + w.nin ? Math.round((100 * w.cin) / (w.cin + w.nin)) : undefined
-  // eslint-disable-next-line @typescript-eslint/prefer-string-starts-ends-with -- startsWith("") matches every part: differs when effort is empty
-  const chosen = w.effortSrc === 'jev' ? /\d+/.exec(w.effortP.split(' ').find((p) => p[0] === w.effort[0]) ?? '')?.[0] : undefined
-  const effort = w.effort + (w.effortSrc === 'jev' ? ` · jev${chosen ? ` ${chosen}%` : ''}` : w.effortSrc === 'flag' ? ' · set' : '')
+  const effort = w.effort + (w.effortSrc === 'flag' ? ' · set' : '')
   // Only what is known: cost, cache and output arrive with the run's result.
   const stats: [string, string | false, number][][] = [
     [
@@ -1104,7 +1096,7 @@ export function drawDetail(w: Worker, cols: number, now: number, images = false)
       ['blocked', w.blocked > 0 && String(w.blocked), 0xff9e9e],
     ],
     [
-      ['effort', effort, w.effortSrc === 'jev' ? JEV : TEXT],
+      ['effort', effort, TEXT],
       ['branch', wtShown(w) || (w.wt ? '' : w.branch), BRANCH],
       ['diff', w.files > 0 && `+${w.add} −${w.del} · ${w.files} files`, TEXT],
     ],

@@ -64,10 +64,12 @@ def test_dry_run_never_asks_codex(env: Env) -> None:
     assert not (env.logs / "dirs").exists() or not list((env.logs / "dirs").glob("codex*"))
 
 
-def test_dry_run_jev_is_not_called(env: Env) -> None:
-    r = env.run("cw", "coder", "-n", stdin="x", env={"CW_JEV": "1", "OPENROUTER_API_KEY": "k", "CW_PRIORITY": "claude"})
-    assert r.rc == OK
-    assert "effort:   medium (default)" in r.out
+def test_dry_run_auto_effort_is_the_role_default(env: Env) -> None:
+    coder = env.run("cw", "coder", "-n", stdin="x", env={"CW_PRIORITY": "claude"})
+    scout = env.run("cw", "scout", "-n", stdin="x", env={"CW_PRIORITY": "claude"})
+    assert coder.rc == scout.rc == OK
+    assert "effort:   medium (default)" in coder.out
+    assert "effort:   low (default)" in scout.out
 
 
 def test_json_is_the_last_stdout_line(env: Env) -> None:

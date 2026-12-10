@@ -1,8 +1,7 @@
-"""cw's pure pieces: option parsing, title, prompt contract, Jev answers, acceptance and rerun rules."""
+"""cw's pure pieces: option parsing, title, prompt contract, acceptance and rerun rules."""
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import sys
@@ -131,32 +130,6 @@ def test_budget_line_names_turns_only_where_enforced() -> None:
     )
     assert "turns" not in cw.budget_line(routing.Provider.CODEX, 80, 30)
     assert "1 min" in cw.budget_line(routing.Provider.CODEX, 80, 30)
-
-
-def test_jev_answer() -> None:
-    def ans(choice: str, high: float) -> str:
-        return json.dumps(
-            {"answers": {"effort": {"choice": choice, "probabilities": {"low": 0, "medium": 1 - high, "high": high}}}}
-        )
-
-    sure = cw.jev_answer(ans("high", 0.9), 70)
-    assert sure == cw.Effort("high", contract.EffortSrc.JEV, "l0 m9 h90", "high")
-    unsure = cw.jev_answer(ans("high", 0.6), 70)
-    assert unsure is not None
-    assert (unsure.value, unsure.jev) == ("medium", "high")
-    assert cw.jev_answer('{"answers":{"effort":{"choice":"max"}}}', 70) is None
-    assert cw.jev_answer("not json", 70) is None
-    low = cw.jev_answer('{"answers":{"effort":{"choice":"low"}}}', 70)
-    assert low == cw.Effort("low", contract.EffortSrc.JEV, "", "low")
-
-
-def test_jev_request_body() -> None:
-    cfg = config.load({}, None, None)
-    body = json.loads(cw.jev_request(cfg, "scout", "haiku", "s" * 30000, ["a.md", "b.md"]))
-    assert body["state"]["worker_model"] == "haiku (read-only research)"
-    assert body["state"]["files_given"] == "a.md b.md"
-    assert len(body["state"]["task_spec"]) == cw.JEV_SPEC_MAX
-    assert list(body["questions"]["effort"]["criteria"]) == ["low", "medium", "high"]
 
 
 def test_accept_rules(tmp_path: Path) -> None:

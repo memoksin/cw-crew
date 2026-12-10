@@ -209,7 +209,7 @@ cw reviewer <<< "Focus: the migration."                         # uncommitted ch
 
 ## Effort
 
-- Default `-e auto`: role default (scout and reviewer `low`, coder `medium`), or Jev picks it from the spec when `CW_JEV=1` (opt-in, sends the task to OpenRouter; setup: README; `high` only when Jev is sure, `CW_JEV_SURE`). A resume keeps the effort of the run it continues.
+- Default `-e auto`: role default (scout and reviewer `low`, coder `medium`), A resume keeps the effort of the run it continues.
 - Override with `-e low|medium|high` only for a known reason: a fix-up after a failed attempt → `-e high`.
 - `-X` (or `CW_ESCALATE=1`): a coder whose `-T` fails is resumed once at effort +1 (max high) with the failure output. Cheap default for test-backed work: start low or medium, let failures climb.
 - Never xhigh/max for workers: work that needs it, Opus does itself.

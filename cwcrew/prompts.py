@@ -114,31 +114,3 @@ CONTINUE_TURNS: Final = (
     "run the acceptance commands, then send the full report the task asks for."
 )
 ESCALATE: Final = "Acceptance failed. Output below. Find the root cause and fix it; do not weaken the check."
-JEV_INSTRUCTIONS: Final = (
-    "How much reasoning effort should this headless worker get to finish `task_spec` correctly on the first try? "
-    "Higher effort costs 2-4x more tokens and time, so pick the lowest level that is still likely to succeed. When "
-    "torn between two levels, pick the lower one: a run that falls short is retried at a higher effort."
-)
-JEV_CRITERIA: Final = (
-    (
-        "low",
-        (
-            "Mechanical or lookup work: one clear answer, a few files, no design decisions (count, grep and list, "
-            "rename, small single-file function with a given test)."
-        ),
-    ),
-    (
-        "medium",
-        (
-            "Normal multi-step work: several files or sources to read and connect, or a self-contained feature with "
-            "edge cases, but the approach is clear."
-        ),
-    ),
-    (
-        "high",
-        (
-            "Hard work: cross-file refactor or migration, subtle bug whose cause is unknown, conflicting constraints, "
-            "or a retry after a failed attempt."
-        ),
-    ),
-)

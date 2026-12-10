@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 NOW = int(time.time())
 RECENT = NOW - 3600
-RUNS_IN_WINDOW, SURE_HIGH_RUNS, PAIR = 7, 2, 2
+RUNS_IN_WINDOW, PAIR = 7, 2
 Row = dict[str, object]
 SONNET, OPUS = "claude-sonnet-5-5", "claude-opus-5-5"
 STATS = pytest.mark.cmd("cwstats")
@@ -86,8 +86,7 @@ def seed(env: Env) -> None:
         meta(
             session="sess-A",
             task="Implement the parser module",
-            effort_src="jev",
-            effort_p="l0 m100 h0",
+            effort_src="default",
         ),
         json_text=result_json("success", 12, 0.42, 180000, "sid-1001", "Done: parser implemented."),
         ev=events(
@@ -112,8 +111,7 @@ def seed(env: Env) -> None:
             session="sess-C",
             task="Build the CI pipeline",
             effort="high",
-            effort_src="jev",
-            effort_p="l0 m10 h90",
+            effort_src="default",
         ),
         done="142\n",
         json_text=result_json("error_during_execution", 40, 5.00, 3600000, "sid-1003", "Timed out."),
@@ -125,8 +123,7 @@ def seed(env: Env) -> None:
         meta(
             session="sess-D",
             task="Fix the login form validation",
-            effort_src="jev",
-            effort_p="l0 m80 h20",
+            effort_src="default",
         ),
         json_text=result_json("success", 8, 0.15, 60000, "sid-1004", "Done."),
         ev=events(("init", 0, {}), ("result", 60000, {"ok": True})),
@@ -139,8 +136,7 @@ def seed(env: Env) -> None:
             task="Fix the login form validation",
             start=RECENT + 300,
             effort="high",
-            effort_src="jev",
-            effort_p="l0 m20 h80",
+            effort_src="default",
         ),
         json_text=result_json("success", 20, 0.80, 120000, "sid-1005", "Done properly."),
         ev=events(
@@ -156,9 +152,7 @@ def seed(env: Env) -> None:
         meta(
             session="sess-E",
             task="Update the config schema",
-            effort_src="jev",
-            effort_p="l0 m60 h40",
-            effort_jev="high",
+            effort_src="default",
         ),
         json_text=result_json("success", 5, 0.10, 30000, "sid-1006", "Done."),
         ev=events(("init", 0, {}), ("result", 30000, {"ok": True})),
@@ -206,11 +200,6 @@ def rows(r: Result, **where: object) -> list[Row]:
     return [row for row in table(r, "by_role_model_effort") if all(row.get(k) == v for k, v in where.items())]
 
 
-def jev(r: Result, label: str) -> Row:
-    (row,) = (row for row in table(r, "jev_effort") if row["label"] == label)
-    return row
-
-
 def line_of(out: str, pattern: str) -> str:
     found = [ln for ln in out.splitlines() if re.search(pattern, ln)]
     assert found, f"no line matching {pattern!r} in:\n{out}"
@@ -247,23 +236,13 @@ def test_table_1_has_opus_high_and_sonnet_high_accept_rows(env: Env) -> None:
 
 
 @STATS
-def test_table_2_counts_sure_high_and_stepped_down(env: Env) -> None:
-    seed(env)
-    r = stats(env)
-    assert r.rc == OK, r.err
-    assert any(ln.startswith("Jev effort") for ln in r.out.splitlines())
-    assert re.search(r"\s2\s", line_of(r.out, r"^sure high"))
-    assert re.search(r"\s1\s", line_of(r.out, r"^stepped down"))
-
-
-@STATS
-def test_export_is_schema_1_for_1_day_with_2_tables(env: Env) -> None:
+def test_export_is_schema_1_for_1_day_with_1_table(env: Env) -> None:
     seed(env)
     r = stats(env, "--export")
     assert r.rc == OK, r.err
     data = cast("Row", json.loads(r.out))
     assert (data["schema"], data["days"]) == (1, 1)
-    assert sorted(cast("Row", data["tables"])) == ["by_role_model_effort", "jev_effort"]
+    assert sorted(cast("Row", data["tables"])) == ["by_role_model_effort"]
 
 
 @STATS
@@ -293,17 +272,6 @@ def test_export_sonnet_high_accepts_once_and_is_not_escalated(env: Env) -> None:
     seed(env)
     (row,) = rows(stats(env, "--export"), model=SONNET, effort="high")
     assert (row["accept_pass"], row["accept_total"], row["escalated_pct"]) == (1, 1, 0)
-
-
-@STATS
-def test_export_jev_effort_rows(env: Env) -> None:
-    seed(env)
-    r = stats(env, "--export")
-    assert jev(r, "sure high")["runs"] == SURE_HIGH_RUNS
-    assert jev(r, "stepped down")["runs"] == 1
-    medium = jev(r, "medium")
-    assert (medium["runs"], medium["escalated_pct"]) == (2, 50)
-    assert jev(r, "low")["runs"] == 0
 
 
 @STATS

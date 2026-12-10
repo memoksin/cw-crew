@@ -10,7 +10,7 @@ Claude Code plugin. The main session (Opus) leads; cheap headless workers do the
   - Fleet tools: `cwgo` (run one worker, notify when it finishes or asks), `cwwait` (recovery waiter), `cwls`, `cwopen`, `cwwt` (one git worktree per writer), `cwkill`, `cwmark` (record correctness verdict on a worker run), `cwstats` (outcomes per model, tier and effort from the run logs).
 - **Crew pane** — pixel-art side pane: each worker as a creature on its own card, live state, questions with a raised hand. `/crew` opens it; it also opens itself when a worker starts.
   - A card's bottom edge fills with the limit closest to running out (context, turns or time), coloured as [memobar](https://github.com/memoksin/memobar) colours usage: green under 50%, yellow to 80%, red from 80%. From 50% the card names it (`ctx 64%`).
-  - A finished card shows what it left: `+128 −14` lines, `✓ test` / `✗ test`, and its cost. `✦` after the effort pips: Jev chose the effort.
+  - A finished card shows what it left: `+128 −14` lines, `✓ test` / `✗ test`, and its cost.
   - The header counts the crew and sums its cost; `5h ~3%` estimates its share of the 5-hour limit (the window's rise since the session began, split by spend between lead and crew).
   - Click a worker's name for its details: the three limits as bars, cost, cache hits, effort and branch, then `notes`, `steps`, `report` and `test` tabs. `c` copies its resume command, `b` goes back.
 
@@ -53,7 +53,7 @@ Update later with `winget upgrade --all` and `claude plugin update cw-crew@cw-cr
 - macOS, Linux (with `bubblewrap` and `socat` for Claude Code's sandbox) or Windows via WSL2. Claude workers stop where the sandbox is missing, see [Windows](#windows).
 - `claude`, `git` and Python 3.11+ (or [uv](https://docs.astral.sh/uv/), which fetches Python) on PATH. No `jq` or `perl`. `rg` and `fd` help scouts but are optional.
 - Right-side pane: fullscreen layout (`CLAUDE_CODE_NO_FLICKER=1`, outside tmux) and ≥110 columns. Otherwise it sits above the prompt. Sprites need a terminal with an image protocol; others get half-blocks.
-- Pane legend: `↻` resumed or continued · `✦`/`jev` effort chosen by Jev · the sparkline is recent activity · header `5h ~N%` is the share of the 5-hour limit used.
+- Pane legend: `↻` resumed or continued · the sparkline is recent activity · header `5h ~N%` is the share of the 5-hour limit used.
 - Claude desktop app (Code tab): the same pane and PNG sprites, drawn as one SVG; a `details ›` button per worker sits under it. Install the plugin from a terminal at user scope; the desktop session loads it.
 
 ## Use
@@ -90,7 +90,7 @@ List values are separated like `PATH`: `:`, or `;` on Windows.
 | `CW_AGY_MODEL` | `gemini-4-hydrogen` | agy model base; cw adds the effort (`-low` … `-xhigh`) |
 | `CW_AGY_MIN` / `CW_AGY_TTL` | 2 / 60 | Gemini quota percent left below which agy is skipped; seconds one `/usage` reading is reused |
 | `CW_API_KEY` | — | Anthropic API key for the `api` provider; billed per token |
-| `CW_API_KEYCHAIN` | — | macOS keychain item name to read the API key from (like `CW_JEV_KEYCHAIN`) |
+| `CW_API_KEYCHAIN` | — | macOS keychain item name to read the API key from |
 | `CW_API_RETRY` | 3600 | seconds before retrying an API provider marked spent |
 | `CW_CODEX_TTL` | 60 | seconds one limit reading is reused (macOS; Linux reads every run) |
 | `CW_DENY` | none | list of extra absolute paths denied to every worker, on top of the default credential dirs (Claude: Read deny rules, plus Edit/Write for coders, kept under `-a`; Codex: filesystem deny) |
@@ -108,7 +108,6 @@ List values are separated like `PATH`: `:`, or `;` on Windows.
 | `CW_ESCALATE` | 0 | `1` = a coder whose acceptance fails is resumed once with effort raised one level (same as `-X`) |
 | `CW_AUTO_CONTINUE` | 1 | number of automatic turn-limit continuations |
 | `CW_EXIT_GRACE` | 20 | seconds Claude gets to exit after its result |
-| `CW_JEV_MODEL` | `typesafe/jev-1.13` | OpenRouter model used for Jev effort selection |
 | `CW_APPLY_LINES` | 150 | changed lines requiring clean review before automatic apply |
 | `CW_APPLY_FILES` | 4 | changed files requiring clean review before automatic apply |
 | `CW_APPLY_RISKY` | `auth\|secret\|token\|passw\|credential\|permission\|migrat\|deny\|security\|\.env` | path regex requiring clean review before automatic apply |
@@ -118,15 +117,10 @@ List values are separated like `PATH`: `:`, or `;` on Windows.
 | `CW_LOG_KEEP` | 30 | days archived runs are kept; `0` keeps them forever |
 | `CW_FLEET` | `$CW_LOG_DIR/fleet/<repo>` | fleet dir |
 | `CW_WT_ROOT` | `<repo>/.crew` | worktree root; default adds `/.crew/` to the repo's `.gitignore` |
-| `CW_JEV` | 0 | `1` = Jev (OpenRouter) picks worker effort per task. **Sends the first 20k characters of each task to OpenRouter.** Off: role default (scout low, coder medium) |
-| `CW_JEV_URL` | `https://openrouter.ai/api/alpha/decisions` | endpoint Jev effort selection posts to |
 | `CW_RULES` | 1 | `0` = do not inject the repo's `AGENTS.md`/`CLAUDE.md` rules into the worker prompt |
 | `CW_RULES_MAX` | 16000 | bytes of repo rules injected into the worker prompt |
 | `CW_SANDBOX_WRITE` | none | list of extra paths Claude workers' sandbox may write, on top of temp dirs and tool caches |
 | `CW_SANDBOX_EXCLUDE` | `swift build:swift build *:swift test:swift test *` | list of Bash commands that run outside the sandbox (SwiftPM nests its own sandbox); set empty for none |
-| `CW_JEV_SURE` | 70 | Jev probability (%) needed to pick `high`; a less sure `high` runs at `medium` |
-| `OPENROUTER_API_KEY` / `CW_JEV_KEYCHAIN` | — | key for `CW_JEV=1`; on macOS a keychain service name works instead of the env key |
-| `CW_ENTRYPOINT` | — | client label for Claude workers, e.g. `cw-crew`. Unset, `claude -p` reports `sdk-cli`. Undocumented by Anthropic and may change (claude-code#97074) |
 | `CW_KILL_ALLOW` | — | list of command prefixes `cwkill` may also stop |
 | `CW_ACCEPT_FAIL_RE` | `^\s*(FAIL\b(?!:? *0\b)\|SCRIPT ERROR)` | Perl regex: a `-T` run that exits 0 but prints a matching line is `accept=FAIL(output)`. Empty turns it off |
 

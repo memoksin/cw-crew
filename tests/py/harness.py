@@ -27,7 +27,6 @@ SCRUB = (
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "GIT_CONFIG_",
-    "OPENROUTER_API_KEY",
 )
 
 
@@ -139,7 +138,6 @@ class Env:
             FAKE=str(env.fake),
             CW_LOG_DIR=str(env.logs),
             CW_WT_ROOT=str(root / "wt"),
-            CW_JEV="0",
             CW_CODEX="0",
             PYTHONPATH=str(ROOT),
             GIT_AUTHOR_NAME="t",

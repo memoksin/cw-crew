@@ -61,7 +61,6 @@ class Config:
     priority: tuple[str, ...] = field(default=("claude",), metadata={"spec": _Spec("priority")})
     priority_set: bool = False  # derived by load(): the order came from CW_PRIORITY or a cw.json, not the default
     codex: bool = _bool(default=False)
-    jev: bool = _bool(default=False)
     escalate: bool = _bool(default=False)
     rules: bool = _bool(default=True)
 
@@ -73,12 +72,8 @@ class Config:
     codex_astra: str = _str()
     agy_model: str = _str("gemini-4-hydrogen")
     agy_home: str = _str()
-    jev_model: str = _str("typesafe/jev-1.13")
-    jev_url: str = _str("https://openrouter.ai/api/alpha/decisions")
-    jev_keychain: str = _str()
     api_key: str = _str(secret=True)
     api_keychain: str = _str()
-    entrypoint: str = _str()
     accept: str = _str()
     mode: str = _choice("strict", "strict", "lean")
     log_dir: str = _str()
@@ -102,7 +97,6 @@ class Config:
     codex_models_ttl: int = _int(86400)
     agy_ttl: int = _int(60)
     agy_min: int = _int(2, 0, 100)
-    jev_sure: int = _int(70, 0, 100)
 
     apply_risky: str = _str(r"auth|secret|token|passw|credential|permission|migrat|deny|security|\.env")
     accept_fail_re: str = _str(r"^\s*(FAIL\b(?!:? *0\b)|SCRIPT ERROR)", keep_empty=True)

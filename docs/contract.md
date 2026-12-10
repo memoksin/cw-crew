@@ -30,7 +30,7 @@ Conventions
 
 ### `.meta` (JSON object, one line)
 
-Written with `jq -nc`. Fixtures: `meta.coder.json`, `meta.scout.codex.json`, `meta.coder.agy.json`, `meta.resume.json`, `meta.jev.json`.
+Written with `jq -nc`. Fixtures: `meta.coder.json`, `meta.scout.codex.json`, `meta.coder.agy.json`, `meta.resume.json`.
 
 | Field | Type | Req | Notes |
 |---|---|---|---|
@@ -46,9 +46,7 @@ Written with `jq -nc`. Fixtures: `meta.coder.json`, `meta.scout.codex.json`, `me
 | `web` | bool | yes | unread (declared in `Meta`, not used) |
 | `pid` | int | yes | cw's pid; unread (declared, not used) |
 | `effort` | string | yes | `low\|medium\|high\|xhigh\|max` |
-| `effort_src` | `default\|flag\|resume\|jev` | yes | with `-r` and a previous `.meta` that has `effort`, it is `resume` (`jev` + resume is rare: previous meta without effort) |
-| `effort_p` | string | yes | Jev probabilities like `l5 m20 h75`, else `""` |
-| `effort_jev` | string | yes | Jev's pick before the step-down, else `""`. Read only by cwstats |
+| `effort_src` | `default\|flag\|resume` | yes | with `-r` and a previous `.meta` that has `effort`, it is `resume`. Old runs may hold `jev` (read, never written) |
 | `maxt` | int | yes | turn limit (`--max-turns`) |
 | `branch` | string | yes | `git branch --show-current` of the work dir, `""` if none |
 | `wt` | string | yes | worktree name (`-W`), else `""` |

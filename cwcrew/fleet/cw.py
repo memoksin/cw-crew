@@ -40,15 +40,12 @@ from __future__ import annotations
 
 import contextlib
 import json
-import math
 import os
 import re
 import shutil
 import subprocess
 import sys
 import time
-import urllib.error
-import urllib.request
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
@@ -81,8 +78,6 @@ LEVEL: Final = {"1": 1, "haiku": 1, "luna": 1, "2": 2, "sonnet": 2, "sol": 2, "3
 RULE_FILES: Final = ("AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md")
 TITLE_RE: Final = re.compile(r"^\s*(#+\s*)?(goal|task)\s*:?\s*", re.IGNORECASE)
 TITLE_MAX: Final = 160
-JEV_SPEC_MAX: Final = 20000
-JEV_SECONDS: Final = 4
 DAY: Final = 86400
 OK, FAIL, USAGE_RC, QUESTION, PERMISSION = 0, 1, 2, 3, 4
 
@@ -501,85 +496,15 @@ def finish_prompt(sp: str, level: int) -> str:
 class Effort:
     value: str
     src: contract.EffortSrc
-    p: str = ""
-    jev: str = ""
 
 
-def jev_request(cfg: config.Config, role: str, model: str, spec: str, files: Sequence[str]) -> bytes:
-    suffix = {"scout": " (read-only research)", "reviewer": " (read-only diff review)"}.get(
-        role, " (writes code, runs tests)"
-    )
-    criteria: dict[str, JsonValue] = dict(prompts.JEV_CRITERIA)
-    body: dict[str, JsonValue] = {
-        "model": cfg.jev_model,
-        "state": {
-            "worker_role": role,
-            "worker_model": model + suffix,
-            "files_given": " ".join(files),
-            "task_spec": spec[:JEV_SPEC_MAX],
-        },
-        "questions": {
-            "effort": {"type": "choice", "instructions": prompts.JEV_INSTRUCTIONS, "criteria": criteria},
-        },
-    }
-    return json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-
-
-def jev_answer(text: str, sure_min: int) -> Effort | None:
-    """Jev's reply -> effort; a high pick below CW_JEV_SURE percent runs at medium."""
-    try:
-        doc = cast("object", json.loads(text))
-    except ValueError:
-        return None
-    eff = cast("dict[str, object]", doc).get("answers") if isinstance(doc, dict) else None
-    eff = cast("dict[str, object]", eff).get("effort") if isinstance(eff, dict) else None
-    if not isinstance(eff, dict):
-        return None
-    ans = cast("dict[str, object]", eff)
-    pick = ans.get("choice")
-    if pick not in ("low", "medium", "high"):
-        return None
-    probs_raw = ans.get("probabilities")
-    probs = cast("dict[str, object]", probs_raw) if isinstance(probs_raw, dict) else {}
-    nums = {k: v for k, v in probs.items() if isinstance(v, int | float) and not isinstance(v, bool)}
-    p = " ".join(f"{k[:1]}{math.floor(v * 100)}" for k, v in nums.items()) if isinstance(probs_raw, dict) else ""
-    sure_v = nums.get(str(pick), 1)
-    effort = "medium" if pick == "high" and math.floor(sure_v * 100) < sure_min else str(pick)
-    return Effort(effort, contract.EffortSrc.JEV, p, str(pick))
-
-
-def jev_pick(cfg: config.Config, body: bytes, key: str) -> Effort | None:
-    req = urllib.request.Request(  # noqa: S310 - CW_JEV_URL is the user's own setting
-        cfg.jev_url,
-        data=body,
-        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=JEV_SECONDS) as resp:  # noqa: S310
-            text = cast("bytes", resp.read()).decode("utf-8", errors="replace")
-    except (urllib.error.URLError, OSError, ValueError):
-        return None
-    return jev_answer(text, cfg.jev_sure)
-
-
-def pick_effort(o: Opts, cfg: config.Config, model: str, spec: str, meta: contract.StatsMeta | None) -> Effort:
-    """-e wins; a resume keeps its run's effort; with CW_JEV=1 Jev picks it; otherwise the role default."""
+def pick_effort(o: Opts, meta: contract.StatsMeta | None) -> Effort:
+    """-e wins; a resume keeps its run's effort; otherwise the role default."""
     if o.effort != "auto":
         return Effort(o.effort, contract.EffortSrc.FLAG)
-    default = Effort("medium" if o.role == "coder" else "low", contract.EffortSrc.DEFAULT)
     if meta is not None and meta.effort:
         return Effort(meta.effort, contract.EffortSrc.RESUME)
-    if not cfg.jev or o.dry:  # a dry run makes no network call: Jev would pick the effort in a real run
-        return default
-    key = os.environ.get("OPENROUTER_API_KEY", "") or platform.keychain_secret(cfg.jev_keychain)
-    if not key:
-        return default
-    picked = jev_pick(cfg, jev_request(cfg, o.role, model, spec, o.files), key)
-    if picked is None:
-        err(f"cw: Jev effort pick failed, using {default.value}")
-        return default
-    return picked
+    return Effort("medium" if o.role == "coder" else "low", contract.EffortSrc.DEFAULT)
 
 
 # --- the run ------------------------------------------------------------------------------------------------------
@@ -674,8 +599,6 @@ def write_meta(p: Plan, live: Live) -> None:
         pid=os.getpid(),
         effort=p.effort.value,
         effort_src=p.effort.src,
-        effort_p=p.effort.p,
-        effort_jev=p.effort.jev,
         maxt=p.rs.maxt,
         branch=runner.git_out(Path(p.workdir), "branch", "--show-current"),
         wt=o.wtname,
@@ -715,8 +638,6 @@ def run_claude(p: Plan, live: Live, api_key: str) -> None:
         box = claude.sandbox_settings(paths, claude.secret_files(wd, globs), write, o.granted, cfg.sandbox_exclude)
     sp = f"{p.sp} {prompts.CLAUDE_BOX} {prompts.SECRETS}"
     env = worker_env(p)
-    if cfg.entrypoint and p.route.provider is not routing.Provider.API:
-        env["CLAUDE_CODE_ENTRYPOINT"] = cfg.entrypoint
     env["CLAUDE_CODE_SHELL"] = bash_path()
     if p.route.provider is routing.Provider.API:
         env["ANTHROPIC_API_KEY"] = api_key
@@ -1251,7 +1172,7 @@ def build_plan(argv: Sequence[str]) -> tuple[Plan, Prober]:
     if saved and route.keep_saved:
         route = replace(route, model=saved)
     level = contract_level(route.model, route.level)
-    effort = pick_effort(o, cfg, route.model, spec, meta)
+    effort = pick_effort(o, meta)
     args += ("--effort", effort.value, *(x for d in o.adddirs for x in ("--add-dir", d)))
     if route.provider is routing.Provider.AGY:
         route = replace(route, model=f"{route.model}-{'xhigh' if effort.value == 'max' else effort.value}")

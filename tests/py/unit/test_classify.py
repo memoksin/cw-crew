@@ -40,8 +40,8 @@ def run(
 
 
 def test_unknown_provider_raises() -> None:
-    with pytest.raises(UnknownProviderError, match="jev"):
-        _ = classify("jev", 0, None, "", "")
+    with pytest.raises(UnknownProviderError, match="bogus"):
+        _ = classify("bogus", 0, None, "", "")
 
 
 def test_classification_is_frozen_and_has_reason() -> None:

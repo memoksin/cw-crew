@@ -70,12 +70,6 @@ def test_schema_open_question_keeps_rc_3_and_clean_done(env: Env) -> None:
     assert dones[0].read_text(encoding="utf-8").strip() == "0"
 
 
-def test_cw_entrypoint_sets_the_client_label(env: Env) -> None:
-    _ = env.run("cw", "scout", stdin="x", env={"CW_ENTRYPOINT": "cw-crew"})
-    assert env.args() != []
-    assert env.read("ep") == "cw-crew"
-
-
 def test_inherited_entrypoint_label_is_scrubbed(env: Env) -> None:
     _ = env.run("cw", "scout", stdin="x", env={"CLAUDE_CODE_ENTRYPOINT": "cli"})
     assert env.args() != []

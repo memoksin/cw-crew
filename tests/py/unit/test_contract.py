@@ -50,7 +50,6 @@ GOLDEN: dict[str, tuple[Pair, bool]] = {
     "events.codex.jsonl": (_pair(c.parse_events, c.serialize_events), False),
     "meta.coder.agy.json": (_pair(c.parse_meta, c.serialize_meta), True),
     "meta.coder.json": (_pair(c.parse_meta, c.serialize_meta), True),
-    "meta.jev.json": (_pair(c.parse_meta, c.serialize_meta), True),
     "meta.resume.json": (_pair(c.parse_meta, c.serialize_meta), True),
     "meta.scout.codex.json": (_pair(c.parse_meta, c.serialize_meta), True),
     "result.claude.json": (_pair(c.parse_result, c.serialize_result), False),
@@ -119,7 +118,6 @@ def test_fixture_values() -> None:
     assert meta.quota is None
     quota = c.parse_meta(fx("meta.scout.codex.json")).quota
     assert quota == c.Quota(home="codex", bucket="Codex", five=93, week=None)
-    assert c.parse_meta(fx("meta.jev.json")).effort_src is c.EffortSrc.JEV
     lines = errs("metaline.txt")
     first = lines[0]
     assert isinstance(first, c.MetaLine)
@@ -450,8 +448,6 @@ meta_s = st.builds(
     pid=small,
     effort=text_nl,
     effort_src=st.sampled_from(c.EffortSrc),
-    effort_p=text_nl,
-    effort_jev=text_nl,
     maxt=small,
     branch=text_nl,
     wt=text_nl,
@@ -614,3 +610,22 @@ def test_unknown_fields_survive_event_and_meta(d: dict[str, object]) -> None:
     ev = c.parse_event(json.dumps(raw))
     assert dict(ev.extra) == {k: v for k, v in raw.items() if k not in ("e", "t")}
     assert json.loads(c.serialize_event(ev)) == raw
+
+
+def test_legacy_jev_effort_source_still_parses() -> None:
+    """Runs logged before Jev was removed keep parsing: .meta and the [cw ...] line."""
+    old = json.dumps(
+        {
+            "role": "coder",
+            "model": "sonnet",
+            "provider": "claude",
+            "start": 1,
+            "effort_src": "jev",
+            "effort_p": "l0 m9 h90",
+        }
+    )
+    assert c.parse_meta(old).effort_src is c.EffortSrc.JEV
+    line = fx("metaline.txt").split("\n")[0].replace("effort=medium(default)", "effort=high(jev)")
+    parsed = c.parse_err_line(line)
+    assert isinstance(parsed, c.MetaLine)
+    assert (parsed.effort, parsed.effort_src) == ("high", c.EffortSrc.JEV)
