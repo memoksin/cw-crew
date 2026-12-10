@@ -114,6 +114,7 @@ cw scout|coder|reviewer [-M tier] [-C dir] [-W name] [-B ref] [-r sid] [-t sec] 
 ```
 
 - Report → stdout. Meta → stderr: `[cw role model rc subtype sid turns new_in cache_r out denied secs accept=… log=…]`.
+- `-n` / `--dry-run` (`--json`: last stdout line is JSON; also through `cwgo`): plan and route, print provider, model, effort, timeout, workdir, prompt size and why providers were skipped, exit 0. No worker, network, log or worktree; Codex/agy quota comes from caches only. Use it to check routing for free.
 - `-f file` (repeatable) inlines the file into the prompt. Use it whenever you already know which files matter.
 - `-T 'cmd'`: cw runs the acceptance command itself in the worker's dir after a clean finish. The meta line shows `accept=pass`, `accept=FAIL(rc=N)` or `accept=FAIL(output)` (exit 0 but a `FAIL`/`SCRIPT ERROR` line; Godot exits 0 on a failed test; `CW_ACCEPT_FAIL_RE` overrides the pattern, empty turns it off), and on failure the report ends with the last 20 lines. Always pass it when the spec has acceptance commands, so you do not rerun them by hand just to learn pass/fail. A coder without `-T` uses `accept` from cw.json (`CW_ACCEPT`).
 - `-L path` (coder, repeatable; a dir locks every file in it): tests the worker must make pass and must not edit. A changed or deleted locked file → `accept=FAIL(locked)`, `-T` is skipped. The lock survives `-r`.

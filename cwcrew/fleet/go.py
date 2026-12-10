@@ -398,8 +398,30 @@ def start(opts: Options, fleet: Path) -> tuple[str, subprocess.Popen[str]]:
     return n, proc
 
 
+def dry_run(opts: Options) -> int:
+    """cw -n: the plan prints here; no fleet files, no background worker."""
+    if opts.files:
+        data = b""
+        for f in opts.files:
+            try:
+                data += Path(f).read_bytes()
+            except OSError as e:
+                msg = f"cat: {f}: {e.strerror}"
+                raise GoError(msg) from e
+    elif not sys.stdin.isatty():
+        data = sys.stdin.buffer.read()
+    else:
+        msg = "no task: give spec files after -- or the task on stdin"
+        raise GoError(msg)
+    env = selfcall.env(os.environ)
+    done = plat.run(selfcall.argv("cw", *opts.args), env=env, input=data, check=False)
+    return done.returncode
+
+
 def run(argv: Sequence[str]) -> int:
     opts = parse_args(argv)
+    if any(a in ("-n", "--dry-run") for a in opts.args):
+        return dry_run(opts)
     cfg = config.current_for(*SETTINGS)
     worktree = accept = ""
     root = Path()

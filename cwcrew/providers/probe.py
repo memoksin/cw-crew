@@ -18,8 +18,9 @@ if TYPE_CHECKING:
 class Prober:
     """Holds what the probes found (limits, catalog, key, agy home) for the run that follows the choice."""
 
-    def __init__(self, cfg: Config, logdir: Path, home: Path, *, codex_max: float) -> None:
+    def __init__(self, cfg: Config, logdir: Path, home: Path, *, codex_max: float, dry: bool = False) -> None:
         super().__init__()
+        self.dry = dry  # readings come from caches only: no process, no network, no file written
         self.cfg = cfg
         self.logdir = logdir
         self.home = home
@@ -60,7 +61,7 @@ class Prober:
         installed = codex.installed()
         if routing.codex_precheck(request, installed=installed):
             return routing.CodexReading(installed=installed, max_used=self.codex_max)
-        lim = codex.limits(self.cfg, self.logdir)
+        lim = codex.limits(self.cfg, self.logdir, cached=self.dry)
         self.codex_limits = lim
         if lim is not None and not request.resume_id:
             used = max(lim.five, lim.five if lim.week is None else lim.week)
@@ -72,7 +73,7 @@ class Prober:
 
     def catalog(self, plan: str) -> contract.CodexModels | None:
         self.catalog_read = True
-        return codex.catalog(self.cfg, self.logdir, plan)
+        return codex.catalog(self.cfg, self.logdir, plan, cached=self.dry)
 
     def _agy(self, request: routing.Request) -> routing.AgyReading:
         installed = agy.installed()
@@ -80,9 +81,10 @@ class Prober:
         if routing.agy_precheck(request, installed=installed, sandbox_exec=reading.sandbox_exec):
             return reading
         ah = agy.home_dir(self.cfg, self.home)
-        agy.make_home(ah, self.home)
+        if not self.dry:
+            agy.make_home(ah, self.home)
         self.agy_home = ah
-        five, week = agy.quota(self.cfg, self.logdir, ah)
+        five, week = agy.quota(self.cfg, self.logdir, ah, cached=self.dry)
         self.agy_quota = (five, week)
         return replace(reading, five_left=five, week_left=week)
 

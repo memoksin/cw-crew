@@ -86,10 +86,14 @@ def make_home(ah: Path, real_home: Path) -> None:
     (ah / cli / "agents").mkdir(parents=True, exist_ok=True)
 
 
-def quota(cfg: Config, logdir: Path, ah: Path) -> tuple[int | None, int | None]:
-    """Percent left (5 h, week) from `agy -p /usage`, one reading per CW_AGY_TTL seconds for the whole fleet."""
+def quota(cfg: Config, logdir: Path, ah: Path, *, cached: bool = False) -> tuple[int | None, int | None]:
+    """Percent left (5 h, week) from `agy -p /usage`, one reading per CW_AGY_TTL seconds for the whole fleet.
+
+    `cached`: only read the cache (any age), never run agy (dry run).
+    """
     cache = logdir / "dirs" / USAGE
-    if not platform.is_fresh(cache, cfg.agy_ttl) or not cache.is_file() or cache.stat().st_size == 0:
+    stale = not platform.is_fresh(cache, cfg.agy_ttl) or not cache.is_file() or cache.stat().st_size == 0
+    if stale and not cached:
         tmp = cache.with_name(f"{USAGE}.{os.getpid()}")
         with tmp.open("w", encoding="utf-8", newline="\n") as f:
             rc = platform.run_limited(

@@ -9,6 +9,9 @@ cw scout|coder|reviewer [-M tier] [-P provider] [-C dir] [-W name [-K path]...] 
 -L path (repeatable, coder only): tests the lead wrote. cw hashes them (a dir = every file under it) before the
   worker starts; after a clean finish an edited or deleted one is accept=FAIL(locked) and -T is skipped. Paths are
   relative to the worker's dir. A -r resume keeps the first baseline. CW_ACCEPT: default -T for coders.
+-n / --dry-run: plan and route, print what would run (stdout), exit 0; no model process, network call, run log,
+  live marker or worktree. Provider readings (Codex/agy quota) come from caches only. --json: the last stdout line is
+  one JSON object.
 -X (or CW_ESCALATE=1): a coder whose acceptance fails is resumed once with effort raised one level
   (low>medium>high),
   then acceptance reruns; the final meta line shows the effort it ended with. Not done when effort is already
@@ -68,9 +71,9 @@ if TYPE_CHECKING:
 USAGE: Final = (
     "usage: cw scout|coder|reviewer [-M tier] [-P provider] [-C dir] [-W name [-K path]...] [-r sid] [-t sec] "
     "[-e auto|low|medium|high] [-w] [-f file]... [-a rule]... [-D dir]... [-B ref] [-p findings]... "
-    "[-S schema.json] [-T cmd] [-L path]... [-X] < task"
+    "[-S schema.json] [-T cmd] [-L path]... [-X] [-n|--dry-run [--json]] < task"
 )
-OPTSTRING: Final = "C:r:t:wf:p:e:a:W:K:T:D:B:M:S:P:L:X"
+OPTSTRING: Final = "C:r:t:wf:p:e:a:W:K:T:D:B:M:S:P:L:Xn"
 ROLES: Final = ("scout", "coder", "reviewer")
 TIERS: Final = ("", "1", "2", "3", "haiku", "sonnet", "opus", "luna", "sol", "astra")
 EFFORTS: Final = ("auto", "low", "medium", "high", "xhigh", "max")
@@ -120,6 +123,8 @@ class Opts:
     forced: str = ""
     escalate: bool = False
     lock: tuple[str, ...] = ()
+    dry: bool = False
+    json: bool = False
 
 
 def getopts(args: Sequence[str], spec: str = OPTSTRING) -> list[tuple[str, str]]:
@@ -164,7 +169,9 @@ def parse_args(argv: Sequence[str]) -> Opts:
     lists: dict[str, list[str]] = {"K": [], "f": [], "p": [], "a": [], "D": [], "L": []}
     scalar = {"B": "base", "T": "accept", "W": "wtname", "r": "resume", "t": "tmo", "e": "effort", "M": "tier"}
     scalar |= {"S": "schema", "P": "forced"}
-    for c, v in getopts(argv[1:]):
+    long = [a for a in argv[1:] if a in ("--dry-run", "--json")]
+    o = replace(o, dry="--dry-run" in long, json="--json" in long)
+    for c, v in getopts([a for a in argv[1:] if a not in ("--dry-run", "--json")]):
         if c in lists:
             lists[c].append(v)
         elif c in scalar:
@@ -173,6 +180,8 @@ def parse_args(argv: Sequence[str]) -> Opts:
             o = replace(o, dir=v, dir_set=True)
         elif c == "w":
             o = replace(o, web=True)
+        elif c == "n":
+            o = replace(o, dry=True)
         else:
             o = replace(o, escalate=True)
     return replace(
@@ -202,6 +211,8 @@ def validate(o: Opts, env: dict[str, str]) -> None:
                 _ = routing.parse_priority(o.forced)
         except routing.RoutingError as e:
             raise Stop(USAGE_RC, f"cw: {e}") from e
+    if o.json and not o.dry:
+        raise Stop(USAGE_RC, "cw: --json goes with -n/--dry-run")
     if o.role != "reviewer" and o.prior:
         raise Stop(USAGE_RC, "cw: -p is for reviewer")
     if o.role == "reviewer" and o.web:
@@ -559,7 +570,7 @@ def pick_effort(o: Opts, cfg: config.Config, model: str, spec: str, meta: contra
     default = Effort("medium" if o.role == "coder" else "low", contract.EffortSrc.DEFAULT)
     if meta is not None and meta.effort:
         return Effort(meta.effort, contract.EffortSrc.RESUME)
-    if not cfg.jev:
+    if not cfg.jev or o.dry:  # a dry run makes no network call: Jev would pick the effort in a real run
         return default
     key = os.environ.get("OPENROUTER_API_KEY", "") or platform.keychain_secret(cfg.jev_keychain)
     if not key:
@@ -1164,12 +1175,26 @@ def read_task(o: Opts) -> str:
     return task
 
 
-def work_dir(o: Opts, logdir: Path) -> str:
+def dry_worktree(o: Opts, cfg: config.Config) -> Path:
+    """Where `cwwt create` would put worktree -W (cwwt's rule); nothing is created."""
+    root = cfg.wt_root
+    if not root:
+        argv = ["git", "rev-parse", "--git-common-dir"]
+        done = platform.run(argv, cwd=o.dir, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+        common = done.stdout.strip()
+        top = Path(os.path.normpath(Path(o.dir) / common)).parent if done.returncode == 0 and common else Path(o.dir)
+        root = str(top / ".crew")
+    return Path(root) / o.wtname
+
+
+def work_dir(o: Opts, cfg: config.Config, logdir: Path) -> str:
     if o.wtname and o.role == "reviewer":
         rc, path = self_run("cwwt", "path", o.wtname, cwd=o.dir)
         if rc != 0:
             raise Stop(USAGE_RC, f"cw: no worktree {o.wtname} to review")
         return cmdsub(path)
+    if o.wtname and o.dry:
+        return str(dry_worktree(o, cfg))
     if o.wtname:
         keep = [x for k in o.keep for x in ("-K", k)]
         rc, path = self_run("cwwt", "create", o.wtname, *keep, cwd=o.dir)
@@ -1197,9 +1222,10 @@ def build_plan(argv: Sequence[str]) -> tuple[Plan, Prober]:
     tmo = int(o.tmo) if o.tmo else cfg.timeout or (3600 if o.role == "coder" else 1200)
     task = read_task(o)
     logdir = config.log_dir(cfg)
-    (logdir / "dirs").mkdir(parents=True, exist_ok=True)
-    sweep(logdir, cfg.log_keep)
-    workdir = work_dir(o, logdir)
+    if not o.dry:
+        (logdir / "dirs").mkdir(parents=True, exist_ok=True)
+        sweep(logdir, cfg.log_keep)
+    workdir = work_dir(o, cfg, logdir)
     o = replace(o, dir=workdir)
     spec = task
     task = inline(task, workdir, o.files, "file")
@@ -1214,9 +1240,10 @@ def build_plan(argv: Sequence[str]) -> tuple[Plan, Prober]:
         args += ("--allowedTools", *o.granted)
         ask = claude.filter_ask(ask, o.granted)
     session = session_of(o.resume, logdir)
-    prober = Prober(cfg, logdir, Path.home(), codex_max=cfg.codex_max if cfg.codex_max is not None else 100)
+    prober = Prober(cfg, logdir, Path.home(), codex_max=cfg.codex_max if cfg.codex_max is not None else 100,
+                    dry=o.dry)  # fmt: skip
     route = route_priority(o, cfg, rs, prober, session)
-    if route.skipped_line:
+    if route.skipped_line and not o.dry:
         err(route.skipped_line)
     sp = rs.sp + (f" {route.sp_extra}" if route.sp_extra else "") + project_rules(workdir, cfg)
     meta = prev_meta(session)
@@ -1253,8 +1280,90 @@ def start_run(p: Plan, prober: Prober) -> Live:
     return live
 
 
+def dry_facts(p: Plan) -> dict[str, JsonValue]:
+    """What a run would do, as plain data (no process, no network)."""
+    o, cfg, r = p.o, p.cfg, p.route
+    home = Path.home()
+    paths, globs = deny_paths(cfg, home), deny_globs(cfg)
+    if r.provider is routing.Provider.CODEX:
+        paths, globs = (*paths, *cfg.codex_deny, *cfg.codex_only_deny), (*globs, *cfg.codex_deny_globs)
+    claude_side = r.provider in (routing.Provider.CLAUDE, routing.Provider.API)
+    d = r.decision
+    skipped: dict[str, JsonValue] = {s.provider.value: s.reason for s in d.skipped} if d else {}
+    order: list[JsonValue] = [*cfg.priority]
+    later: list[JsonValue] = order[order.index(r.provider.value) + 1 :] if r.provider.value in order else []
+    chars = len(p.sp) + len(p.task)
+    return {
+        "dry_run": True,
+        "role": o.role,
+        "provider": r.provider.value,
+        "model": r.model,
+        "effort": p.effort.value,
+        "effort_source": p.effort.src.value,
+        "timeout_s": p.tmo,
+        "max_turns": p.rs.maxt if claude_side else None,
+        "workdir": os.path.abspath(p.workdir),  # noqa: PTH100 - same form the run uses
+        "worktree": o.wtname or None,
+        "worktree_exists": Path(p.workdir).is_dir(),
+        "deny_paths": len(paths),
+        "deny_globs": len(globs),
+        "deny_tools": len(HARD) if o.role == "coder" else 0,
+        "ask_rules": len(p.ask),
+        "sandbox_write": len(sandbox_write(cfg, home, os.environ.get("TMPDIR", ""))),
+        "accept": o.accept or None,
+        "prompt_chars": chars,
+        "prompt_tokens_est": (chars + 3) // 4,
+        "order": order,
+        "skipped": skipped,
+        "not_reached": later,
+    }
+
+
+def dry_text(f: dict[str, JsonValue]) -> str:
+    """The human form of dry_facts."""
+    skipped = f["skipped"]
+    why = "; ".join(f"{k}: {v}" for k, v in skipped.items()) if isinstance(skipped, dict) else ""
+    later = f["not_reached"]
+    wt = f"{f['workdir']}" + (
+        "" if not f["worktree"] else " (worktree exists)" if f["worktree_exists"] else " (worktree would be created)"
+    )
+    lines = [
+        "cw dry run: nothing started",
+        f"role:     {f['role']}",
+        f"provider: {f['provider']}",
+        f"model:    {f['model']}",
+        f"effort:   {f['effort']} ({f['effort_source']})",
+        f"timeout:  {f['timeout_s']}s",
+        f"turns:    {f['max_turns'] if f['max_turns'] is not None else 'n/a for this provider'}",
+        f"workdir:  {wt}",
+        (
+            f"deny:     {f['deny_paths']} paths, {f['deny_globs']} globs, {f['deny_tools']} tool rules; "
+            f"{f['ask_rules']} ask rules; sandbox write {f['sandbox_write']} paths"
+        ),
+        f"accept:   {f['accept'] or 'none'}",
+        f"prompt:   {f['prompt_chars']} chars, ~{f['prompt_tokens_est']} tokens (chars/4)",
+        f"order:    {':'.join(str(x) for x in f['order']) if isinstance(f['order'], list) else ''}",
+        f"skipped:  {why or 'none'}",
+    ]
+    if later:
+        lines.append(
+            f"unprobed: {', '.join(str(x) for x in later) if isinstance(later, list) else ''} (after the choice)"
+        )
+    return "\n".join(lines)
+
+
+def dry_run(p: Plan) -> int:
+    facts = dry_facts(p)
+    out(dry_text(facts) + "\n")
+    if p.o.json:
+        out(tojson(facts) + "\n")
+    return OK
+
+
 def run(argv: Sequence[str]) -> int:
     plan, prober = build_plan(argv)
+    if plan.o.dry:
+        return dry_run(plan)
     live = start_run(plan, prober)
     return finish(plan, live, prober, argv)
 
