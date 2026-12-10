@@ -253,7 +253,7 @@ def test_removed_deny_names_still_deny() -> None:
             "CW_DENY": "/a",
             "CW_DENY_GLOBS": "**/*.sec",
             "CW_CODEX_DENY": "/b",
-            "CW_CODEX_DENY_GLOBS": "**/*.x:secret.json",
+            "CW_CODEX_DENY_GLOBS": os.pathsep.join(["**/*.x", "secret.json"]),
         },
         None,
         None,
