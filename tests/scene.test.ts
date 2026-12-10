@@ -15,6 +15,7 @@ import {
   SMALL_W,
 } from '../hooks/creatures'
 import {
+  bandLines,
   KEEP_MS,
   isShelved,
   shelved,
@@ -740,4 +741,51 @@ test('worker text that is not one width-1 BMP cell (combining mark, emoji, CJK) 
   }
   expect(cellGlyph(0x2713)).toBe(0x2713)
   expect(cellGlyph(0x2580)).toBe(0x2580)
+})
+
+test('band: asking first, max 4 lines then "+N more", finished workers left out', () => {
+  const mk = (id: string, name: string, over: Partial<Run> = {}): Run => ({
+    id,
+    meta: meta({ name, start: T0 }),
+    events: [
+      { e: 'init', t: T0 * 1000 + 100 },
+      { e: 'tool', tool: 'Bash', arg: 'rg -n speed src', t: T0 * 1000 + 500 },
+    ],
+    ...over,
+  })
+  const runs: Run[] = [
+    mk('a', 'ann'),
+    mk('b', 'bob'),
+    mk('c', 'cat'),
+    mk('d', 'dan'),
+    mk('e', 'eve', { rc: 0 }),
+    mk('f', 'fay', {
+      rc: 0,
+      question: 'which file?',
+      events: [
+        { e: 'init', t: T0 * 1000 + 100 },
+        { e: 'result', ok: true, sid: 'sid-f', turns: 1, out: 5, t: T0 * 1000 + 900 },
+      ],
+    }),
+    mk('g', 'gus'),
+  ]
+  const now = T0 * 1000 + 65_000
+  const ws = buildWorkers(runs, now)
+  const lines = bandLines(ws, now)
+  const asking = ws.filter((w) => w.state === 'ask')
+  expect(asking.length).toBe(1)
+  expect(lines.length).toBe(5)
+  expect(lines[0]?.ask).toBe(true)
+  expect(lines[0]?.text).toContain('asking')
+  expect(lines[0]?.text).toContain('which file?')
+  expect(lines.some((l) => l.text.includes('eve'))).toBe(false)
+  expect(lines.at(-1)?.text).toBe('+2 more')
+  const first = lines[1]
+  expect(first?.text).toContain('1:05')
+  expect(first?.text).toContain('working')
+  expect(first?.text).toContain('rg -n speed src')
+})
+
+test('band: nothing for an empty or finished crew', () => {
+  expect(bandLines([], T0 * 1000)).toEqual([])
 })

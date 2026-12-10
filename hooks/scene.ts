@@ -357,6 +357,31 @@ export const isShelved = (w: Worker, now: number) => w.end !== undefined && w.st
 export const shelved = (ws: Worker[], now: number) => ws.filter((w) => isShelved(w, now)).length
 export const isActive = (w: Worker) => w.end === undefined
 
+// ---------- band (the compact lines above the prompt while the pane is not placed) ----------
+
+export const BAND_MAX = 4
+const ROLE_GLYPH: Record<Role, string> = { scout: '◎', coder: '⚒', reviewer: '✓' }
+export interface BandLine {
+  key: string
+  text: string
+  ask: boolean
+}
+// One line per worker that is active or asking, asking first; the rest fold into "+N more".
+export function bandLines(ws: Worker[], now: number, max = BAND_MAX): BandLine[] {
+  const live = ws.filter((w) => isActive(w) || w.state === 'ask')
+  const order = [...live.filter((w) => w.state === 'ask'), ...live.filter((w) => w.state !== 'ask')]
+  const line = (w: Worker): BandLine => {
+    const state = w.state === 'ask' ? 'asking' : w.state === 'done' ? 'done' : w.state === 'failed' ? 'failed' : 'working'
+    const step = w.state === 'ask' ? (w.question ?? '') : w.note || w.arg || w.task
+    const head = `${ROLE_GLYPH[w.role]} ${w.name}/${w.role} ${modelLabel(w.model, w.provider)} ${state} ${clock((w.end ?? now) - w.start)}`
+    const one = step.replace(/\s+/g, ' ').trim()
+    return { key: w.key, ask: w.state === 'ask', text: one ? `${head} · ${one}` : head }
+  }
+  const out = order.slice(0, max).map(line)
+  if (order.length > max) out.push({ key: '+more', ask: false, text: `+${order.length - max} more` })
+  return out
+}
+
 // ---------- pixels ----------
 
 const DEF = 0x01000000

@@ -3,6 +3,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import { FRAME_MS, frameFile, imageSource, lookKey } from './creatures'
 import {
+  bandLines,
   buildWorkers,
   CARD,
   cardOrder,
@@ -68,6 +69,11 @@ let refused = 0
 let shown = new Map<string, string>()
 let status: string | undefined
 let opened = false
+// Whether the engine drew the pane (an open() that resolved isPlaced, or a Pane render). Unplaced: the band shows.
+let placed = false
+let loggedWhy = ''
+let bandKick = 0
+let paneKick = 0
 let polling = false
 let lastKick = 0
 // The run dir keeps past runs: relist it only on change to catch runs that never showed up in live/.
@@ -106,6 +112,18 @@ let detailKick = 0
 let leadCost = 0
 let five: { first: number; last: number } | undefined
 let totals: Totals = {}
+
+// open() resolves { isPlaced: false, reason } on a terminal too narrow for the pane: the band stands in, the reason is logged once.
+const openPane = async ($: EngineInterface) => {
+  const res = await $.ui.open(paneArgs())
+  const was = placed
+  placed = res.isPlaced
+  if (!res.isPlaced && res.reason !== loggedWhy) {
+    loggedWhy = res.reason
+    $.ui.log(`cw-crew: pane not placed: ${res.reason}`)
+  }
+  if (was !== placed) $.ui.invalidate('ui.render')
+}
 
 function readText($: EngineInterface, name: string) {
   return $.fs.read(`${dir}/${name}`).catch(() => undefined)
@@ -239,7 +257,21 @@ async function poll($: EngineInterface) {
 
     if (active && !opened) {
       opened = true
-      await $.ui.open(paneArgs())
+      await openPane($)
+    }
+    // The person can close the pane by hand: ask the engine, at most once a second, so the band comes back.
+    if ((active || asking) && now - paneKick >= 1000) {
+      paneKick = now
+      const is = (await $.ui.panes()).find((p) => p.id === PANE)?.isPlaced ?? false
+      if (is !== placed) {
+        placed = is
+        $.ui.invalidate('ui.render')
+      }
+    }
+    // The band shows elapsed time and the last step: redraw it each second while it is up.
+    if (!placed && (active || asking) && now - bandKick >= 1000) {
+      bandKick = now
+      $.ui.invalidate('ui.render')
     }
     // A pane hidden behind a tab drops its Raster; ask for a redraw now and then so the animation resumes.
     if (!mounted && opened && now - lastKick > 2000) {
@@ -437,7 +469,7 @@ export const register: Register = (on) => {
     images = true
     refused = 0
     mounted = undefined
-    await $.ui.open(paneArgs())
+    await openPane($)
     const { isFullscreen, columns } = e.presentation
     // The layout hints are the terminal's; the desktop places the pane itself.
     const where =
@@ -459,7 +491,32 @@ export const register: Register = (on) => {
     return next(e)
   })
 
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    const lines = placed ? [] : bandLines(workers, await $.clock.now())
+    if (!lines.length) return next(e)
+    const { Box, Text } = $.ui.resolve(e)
+    return (
+      <Box flexDirection="column">
+        {lines.map((l) => (
+          <Text
+            key={l.key}
+            {...(l.ask ? { color: '#ffe082' } : {})}
+            weight={l.ask ? 'semibold' : 'regular'}
+            dimColor={!l.ask}
+            wrap="truncate-end"
+          >
+            {l.text}
+          </Text>
+        ))}
+      </Box>
+    )
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    if (!placed) {
+      placed = true
+      $.ui.invalidate('ui.render')
+    }
     await read($, slots)
     // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- `read` from the engine types resolves to an error type for linting (tsc types it fine)
     const sel = await read($, selected)
