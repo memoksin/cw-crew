@@ -18,8 +18,11 @@ def test_no_command_prints_usage(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_unknown_command_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
-    assert cli.main(["nope"]) == USAGE
-    assert "nope is not ported yet" in capsys.readouterr().err
+    assert cli.main(["cwlz"]) == USAGE
+    err = capsys.readouterr().err
+    assert "unknown command cwlz" in err
+    assert "Did you mean cwls?" in err
+    assert "cwwait" in err
 
 
 def test_registered_command_gets_the_rest(monkeypatch: pytest.MonkeyPatch) -> None:

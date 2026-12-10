@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import difflib
 import io
 import sys
 from typing import TYPE_CHECKING
 
 from cwcrew import config
+from cwcrew import help as help_
 from cwcrew.fleet import codex_limits, cw, go, kill, ls, mark, stats, wait, wt
 from cwcrew.fleet import open as open_
-from cwcrew.out import err
+from cwcrew.out import err, out
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -27,6 +29,12 @@ COMMANDS: dict[str, Callable[[Sequence[str]], int]] = {
 }
 
 
+def unknown_command(name: str) -> str:
+    near = difflib.get_close_matches(name, COMMANDS, n=1)
+    hint = f" Did you mean {near[0]}?" if near else ""
+    return f"cwcrew: unknown command {name}.{hint} Commands: {', '.join(sorted(COMMANDS))}; see: cw help"
+
+
 def main(argv: Sequence[str]) -> int:
     # Windows pipes default to the ANSI code page and CRLF; the contract (task text, [cw ...] lines) is UTF-8 + LF.
     for stream, newline in ((sys.stdin, None), (sys.stdout, "\n"), (sys.stderr, "\n")):
@@ -36,9 +44,15 @@ def main(argv: Sequence[str]) -> int:
         err(f"usage: python -m cwcrew <command> [args...]; commands: {', '.join(sorted(COMMANDS))}")
         return 2
     name, rest = argv[0], argv[1:]
+    if name in ("help", *help_.HELP_FLAGS):
+        return help_.help_main(rest)
+    text = help_.command_help(name, rest)
+    if text is not None:
+        out(text)
+        return 0
     entry = COMMANDS.get(name)
     if entry is None:
-        err(f"cwcrew: {name} is not ported yet")
+        err(unknown_command(name))
         return 2
     try:
         return entry(rest)
