@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from cwcrew import config, contract
+from cwcrew import config, contract, platform
 from cwcrew.out import err, out
 
 if TYPE_CHECKING:
@@ -69,6 +69,17 @@ def find_base(fleet: Path, logdir: str, target: str) -> str | None:
     return base_from_fleet(fleet, target, logdir) or base_from_sid(logdir, target) or base_from_path(logdir, target)
 
 
+def in_ledger(logdir: Path, name: str) -> bool:
+    """A run whose files were swept but whose stats line is still in the ledger."""
+    try:
+        text = (logdir / contract.LEDGER).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return any(
+        isinstance(e, contract.LedgerRun) and e.run == name for e in map(contract.parse_ledger_line, text.splitlines())
+    )
+
+
 def main(argv: Sequence[str]) -> int:
     if not MIN_ARGS <= len(argv) <= MAX_ARGS:
         err(USAGE)
@@ -82,14 +93,25 @@ def main(argv: Sequence[str]) -> int:
     logdir = str(config.log_dir(cfg))
     fleet = config.fleet_dir(cfg)
     base = find_base(fleet, logdir, target)
-    if base is None:
+    name = Path(base).name if base else Path(target).name.rsplit(".", 1)[0]
+    if base is None and not in_ledger(Path(logdir), name):
         err(f"cwmark: run '{target}' not found")
         return 2
-    body = contract.serialize_verdict(contract.Verdict(ok=verdict == "ok", note=note, t=int(time.time())))
+    if base is not None:
+        body = contract.serialize_verdict(contract.Verdict(ok=verdict == "ok", note=note, t=int(time.time())))
+        try:
+            _ = Path(f"{base}.verdict").write_text(body, encoding="utf-8", newline="")
+        except OSError:
+            err(f"cwmark: could not write '{base}.verdict'")
+            return 1
     try:
-        _ = Path(f"{base}.verdict").write_text(body, encoding="utf-8", newline="")
+        Path(logdir).mkdir(parents=True, exist_ok=True)
+        platform.append_line(
+            Path(logdir) / contract.LEDGER,
+            contract.serialize_ledger_mark(contract.LedgerMark(name, verdict == "ok", note)),
+        )
     except OSError:
-        err(f"cwmark: could not write '{base}.verdict'")
+        err(f"cwmark: could not append to '{contract.LEDGER}'")
         return 1
-    out(f"cwmark: {Path(base).name} {verdict}\n")
+    out(f"cwmark: {name} {verdict}\n")
     return 0

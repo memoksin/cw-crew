@@ -563,18 +563,84 @@ def sweep(logdir: Path, keep_days: int = 30) -> None:
     archive.mkdir(parents=True, exist_ok=True)
     for f in logdir.iterdir():
         a = platform.age_seconds(f)
-        if f.is_file() and not f.is_symlink() and a is not None and a >= 2 * DAY:
+        if f.is_file() and not f.is_symlink() and f.name != contract.LEDGER and a is not None and a >= 2 * DAY:
             with contextlib.suppress(FileNotFoundError):  # a parallel cw start moved it first
                 _ = shutil.move(f, archive / f.name)
-    for f in archive.iterdir() if keep_days > 0 else ():
-        a = platform.age_seconds(f)
-        if f.is_file() and not f.is_symlink() and a is not None and a >= keep_days * DAY:
+    doomed = [
+        f
+        for f in (archive.iterdir() if keep_days > 0 else ())
+        if f.is_file() and not f.is_symlink() and (a := platform.age_seconds(f)) is not None and a >= keep_days * DAY
+    ]
+    if backfill_ledger(logdir, archive, doomed):  # no stats may be lost: never delete what the ledger lacks
+        for f in doomed:
             f.unlink(missing_ok=True)
     live = logdir / "live"
     for f in live.iterdir() if live.is_dir() else ():
         a = platform.age_seconds(f)
         if f.is_file() and a is not None and a >= 2 * DAY:
             f.unlink(missing_ok=True)  # markers of workers killed before .done
+
+
+def ledger_known(path: Path) -> tuple[set[str], set[str]]:
+    """Run ids that have a run line, and run ids that have a mark line, in the ledger."""
+    runs: set[str] = set()
+    marks: set[str] = set()
+    with contextlib.suppress(OSError):
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            e = contract.parse_ledger_line(line)
+            if isinstance(e, contract.LedgerRun):
+                runs.add(e.run)
+            elif e is not None:
+                marks.add(e.run)
+    return runs, marks
+
+
+def finished_runs(logdir: Path, archive: Path) -> dict[str, Path]:
+    """run id -> directory, for every archived run and every run in the log dir that has its `.done`."""
+    found: dict[str, Path] = {}
+    for d in (archive, logdir):
+        for f in d.iterdir():
+            parts = contract.split_run_file(f.name)
+            if parts is not None and parts[1] == "meta" and (d == archive or (d / f"{parts[0]}.done").exists()):
+                found[parts[0]] = d
+    return found
+
+
+def backfill_ledger(logdir: Path, archive: Path, doomed: list[Path]) -> bool:
+    """Put runs from before the ledger into it: every finished run when stats.jsonl does not exist yet, and any run
+    whose files are about to be deleted. False (after one stderr line) when the ledger cannot be written."""
+    ledger = logdir / contract.LEDGER
+    cands = {} if ledger.exists() else finished_runs(logdir, archive)
+    for f in doomed:
+        parts = contract.split_run_file(f.name)
+        if parts is not None:
+            _ = cands.setdefault(parts[0], archive)
+    runs, marks = ledger_known(ledger)
+    try:
+        for base, d in sorted(cands.items()):
+            log = d / base
+            entry = None if base in runs else ledger_entry(log, done_rc(log))
+            if entry is not None:
+                platform.append_line(ledger, contract.serialize_ledger_run(entry))
+            verdict = read_opt(run_file(log, "verdict"))
+            if verdict is not None and base not in marks and (ok := contract.parse_stats_verdict(verdict)) is not None:
+                platform.append_line(ledger, contract.serialize_ledger_mark(contract.LedgerMark(base, ok)))
+    except OSError as e:
+        err(f"cw: stats ledger: {e}")
+        return False
+    return True
+
+
+def read_opt(path: Path) -> str | None:
+    try:
+        return read_text(path)
+    except OSError:
+        return None
+
+
+def done_rc(log: Path) -> int | None:
+    text = read_opt(run_file(log, "done"))
+    return None if text is None else contract.parse_stats_done(text)
 
 
 def new_log(logdir: Path, role: str) -> Path:
@@ -737,8 +803,29 @@ def json_text(live: Live) -> str:
         return ""
 
 
+def ledger_entry(log: Path, rc: int | None) -> contract.LedgerRun | None:
+    """The run as cwstats reads it from its files; None when the run has no readable `.meta`."""
+    try:
+        meta = contract.parse_stats_meta(read_text(run_file(log, "meta")))
+    except (OSError, contract.ContractError):
+        return None
+    result = events = None
+    with contextlib.suppress(OSError, contract.ContractError):
+        result = contract.parse_stats_result(read_text(run_file(log, "json")))
+    with contextlib.suppress(OSError):
+        events = contract.parse_stats_events(read_text(run_file(log, "events")))
+    return contract.LedgerRun(log.name, meta, result, rc, run_file(log, "ask").exists(), events)
+
+
 def write_done(live: Live) -> None:
-    platform.atomic_write(run_file(live.log, "done"), contract.serialize_done(contract.Done(min(max(live.rc, 0), 255))))
+    rc = min(max(live.rc, 0), 255)
+    platform.atomic_write(run_file(live.log, "done"), contract.serialize_done(contract.Done(rc)))
+    entry = ledger_entry(live.log, rc)
+    if entry is not None:
+        try:
+            platform.append_line(live.log.parent / contract.LEDGER, contract.serialize_ledger_run(entry))
+        except OSError as e:  # the stats are a side note: never change the run's outcome
+            err(f"cw: stats ledger: {e}")
 
 
 def drop_live(p: Plan, live: Live) -> None:

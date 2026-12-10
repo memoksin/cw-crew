@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
+from cwcrew import contract
+from cwcrew.fleet import cw
 from tests.py.harness import FAIL, OK, USAGE, write
 
 if TYPE_CHECKING:
@@ -438,3 +440,152 @@ def test_cwmark_failed_verdict_write_exits_nonzero_with_an_error_and_no_success_
     assert r.rc == FAIL
     assert "could not write" in r.err
     assert r.out == ""
+
+
+# --- stats.jsonl ledger ---------------------------------------------------------------------------------------------
+
+
+def ledger_lines(logs: Path) -> list[Row]:
+    return [cast("Row", json.loads(ln)) for ln in (logs / "stats.jsonl").read_text(encoding="utf-8").splitlines()]
+
+
+def read_opt(path: Path) -> str | None:
+    return path.read_text(encoding="utf-8") if path.exists() else None
+
+
+def ledger_from_files(logs: Path) -> None:
+    """Build stats.jsonl from the seeded run files the way cw writes it, then delete the run files."""
+    lines: list[str] = []
+    for m in sorted(logs.glob("*.meta")):
+        base = m.name.removesuffix(".meta")
+        js, ev, dn = (read_opt(logs / f"{base}.{ext}") for ext in ("json", "events", "done"))
+        lines.append(
+            contract.serialize_ledger_run(
+                contract.LedgerRun(
+                    base,
+                    contract.parse_stats_meta(m.read_text(encoding="utf-8")),
+                    contract.parse_stats_result(js) if js else None,
+                    contract.parse_stats_done(dn) if dn else None,
+                    (logs / f"{base}.ask").exists(),
+                    contract.parse_stats_events(ev) if ev is not None else None,
+                )
+            )
+        )
+        if (v := contract.parse_stats_verdict(read_opt(logs / f"{base}.verdict") or "")) is not None:
+            lines.append(contract.serialize_ledger_mark(contract.LedgerMark(base, v)))
+    write(logs / "stats.jsonl", (read_opt(logs / "stats.jsonl") or "") + "".join(lines))
+    for f in logs.iterdir():
+        if f.is_file() and f.name != "stats.jsonl":
+            f.unlink()
+
+
+@STATS
+def test_ledger_only_gives_the_same_export_as_run_files_only(env: Env) -> None:
+    seed(env)
+    files = stats(env, "--export")
+    ledger_from_files(env.logs)
+    assert not list(env.logs.glob("*.meta"))
+    led = stats(env, "--export")
+    assert led.rc == OK, led.err
+    assert led.out == files.out
+    assert stats(env).out == stats(env).out
+
+
+@STATS
+def test_ledger_runs_are_not_counted_twice_when_run_files_remain(env: Env) -> None:
+    seed(env)
+    before = stats(env, "--export").out
+    ledger_from_files_keep(env)
+    assert stats(env, "--export").out == before
+
+
+def ledger_from_files_keep(env: Env) -> None:
+    snap = {f: f.read_bytes() for f in env.logs.iterdir() if f.is_file()}
+    ledger_from_files(env.logs)
+    for f, b in snap.items():
+        if f.name != "stats.jsonl":
+            _ = f.write_bytes(b)
+
+
+@STATS
+@MARK
+def test_cwmark_appends_a_mark_and_the_latest_wins(env: Env) -> None:
+    seed(env)
+    assert mark(env, R1, "bad", "meh").rc == OK
+    assert mark(env, R1, "ok").rc == OK
+    marks = [x for x in ledger_lines(env.logs) if "mark" in x]
+    assert marks == [{"run": R1, "mark": "bad", "why": "meh"}, {"run": R1, "mark": "ok", "why": ""}]
+    ledger_from_files(env.logs)
+    assert re.search(r"\s1/2\s", line_of(stats(env).out, rf"{SONNET} +medium"))
+    assert mark(env, R1, "bad").rc == OK
+    assert re.search(r"\s0/2\s", line_of(stats(env).out, rf"{SONNET} +medium"))
+
+
+@MARK
+def test_cwmark_marks_a_swept_run_that_is_only_in_the_ledger(env: Env) -> None:
+    seed(env)
+    ledger_from_files(env.logs)
+    r = mark(env, R1, "ok")
+    assert (r.rc, r.out.strip()) == (OK, f"cwmark: {R1} ok")
+    assert ledger_lines(env.logs)[-1] == {"run": R1, "mark": "ok", "why": ""}
+    assert not (env.logs / f"{R1}.verdict").exists()
+
+
+@STATS
+def test_a_finished_cw_run_appends_one_ledger_line(env: Env) -> None:
+    r = env.run("cw", "scout", stdin="x")
+    assert r.rc == OK, r.err
+    (line,) = ledger_lines(env.logs)
+    done = next(env.logs.glob("*.done"))
+    assert line["run"] == done.name.removesuffix(".done")
+    assert line["role"] == "scout"
+    assert line["rc"] == 0
+    assert "mark" not in line
+    assert env.run("cwstats", "--days", "1", env={"CW_LOG_DIR": str(env.logs)}).rc == OK
+
+
+@STATS
+def test_sweep_backfills_the_ledger_before_it_deletes_old_archived_runs(env: Env) -> None:
+    seed(env)
+    archive = env.root / "logs-archive"
+    archive.mkdir()
+    assert mark(env, R1, "ok").rc == OK
+    (env.logs / "stats.jsonl").unlink()  # runs and verdicts from before the ledger
+    old = time.time() - 3 * 86400
+    for f in list(env.logs.iterdir()):
+        if f.is_file():
+            moved = archive / f.name
+            _ = f.rename(moved)
+            os.utime(moved, (old, old))
+    before = stats(env, "--export")
+    assert before.rc == OK, before.err
+    assert '"right": 1' in before.out
+    cw.sweep(env.logs, 1)
+    assert not list(archive.glob("*.meta"))
+    assert not list(archive.glob("*.verdict"))
+    assert (env.logs / "stats.jsonl").exists()
+    assert stats(env, "--export").out == before.out
+
+
+@STATS
+def test_sweep_appends_an_unledgered_archived_run_before_deleting_it(env: Env) -> None:
+    seed(env)
+    ledger_from_files(env.logs)
+    archive = env.root / "logs-archive"
+    archive.mkdir()
+    base = "20261029-100900-coder-1009"
+    put_run(archive, base, meta(), json_text=result_json("success", 3, 0.1, 1000, "sid-9", "ok"))
+    old = time.time() - 3 * 86400
+    for f in archive.iterdir():
+        os.utime(f, (old, old))
+    cw.sweep(env.logs, 1)
+    assert not list(archive.glob("*.meta"))
+    assert any(x["run"] == base for x in ledger_lines(env.logs))
+
+
+@pytest.mark.cmd("cw")
+def test_an_unwritable_ledger_does_not_change_the_run(env: Env) -> None:
+    (env.logs / "stats.jsonl").mkdir(parents=True)
+    r = env.run("cw", "scout", stdin="x")
+    assert r.rc == OK
+    assert len([ln for ln in r.err.splitlines() if ln.startswith("cw: stats ledger:")]) == 1

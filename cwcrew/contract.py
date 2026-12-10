@@ -1305,6 +1305,113 @@ def parse_stats_verdict(text: str) -> bool | None:
     return _truthy(o.get("ok"))
 
 
+LEDGER: Final = "stats.jsonl"
+
+
+@dataclass(frozen=True, slots=True)
+class LedgerRun:
+    """One finished run in `$CW_LOG_DIR/stats.jsonl`: exactly what cwstats reads from the run files."""
+
+    run: str
+    meta: StatsMeta
+    result: StatsResult | None
+    rc: int | None
+    ask: bool
+    events: StatsEvents | None
+
+
+@dataclass(frozen=True, slots=True)
+class LedgerMark:
+    """A cwmark verdict line; the latest one per run wins."""
+
+    run: str
+    ok: bool
+    why: str = ""
+
+
+def serialize_ledger_run(r: LedgerRun) -> str:
+    m = r.meta
+    o: dict[str, JsonValue] = {
+        "run": r.run,
+        "start": m.start,
+        "role": m.role,
+        "model": m.model,
+        "effort": m.effort,
+        "effort_src": m.effort_src,
+        "session": m.session,
+        "resume": m.resume,
+        "task": m.task,
+        "rc": r.rc,
+        "ask": r.ask,
+    }
+    if r.result is not None:
+        o |= {
+            "subtype": r.result.subtype,
+            "err": r.result.is_error,
+            "turns": r.result.num_turns,
+            "cost": r.result.cost,
+            "ms": r.result.duration_ms,
+            "sid": r.result.session_id,
+        }
+    if r.events is not None:
+        o |= {"last_t": r.events.last_t, "acc_ok": r.events.accept_ok, "acc_total": r.events.accept_total}
+    return _dumps(o) + "\n"
+
+
+def serialize_ledger_mark(k: LedgerMark) -> str:
+    return _dumps({"run": k.run, "mark": "ok" if k.ok else "bad", "why": k.why}) + "\n"
+
+
+def parse_ledger_line(line: str) -> LedgerRun | LedgerMark | None:
+    """A ledger line; None for anything that is not a run or mark line (blank, torn, foreign)."""
+    try:
+        o = _load_object(line)
+    except ContractError:
+        return None
+    run = _text(o.get("run"))
+    if not run:
+        return None
+    mark = o.get("mark")
+    if mark in ("ok", "bad"):
+        return LedgerMark(run, mark == "ok", _text(o.get("why")))
+    meta = StatsMeta(
+        role=_text(o.get("role")),
+        model=_text(o.get("model")),
+        session=_text(o.get("session")),
+        resume=_text(o.get("resume")),
+        task=_text(o.get("task")),
+        start=_number(o.get("start"), 0),
+        effort=_text(o.get("effort")),
+        effort_src=_text(o.get("effort_src")),
+    )
+    result = None
+    if "subtype" in o:
+        result = StatsResult(
+            subtype=_text(o.get("subtype")),
+            is_error=_truthy(o.get("err")),
+            num_turns=_number(o.get("turns"), 0),
+            cost=_opt_number(o.get("cost")),
+            duration_ms=_opt_number(o.get("ms")),
+            session_id=_text(o.get("sid")),
+        )
+    events = None
+    if "acc_total" in o:
+        events = StatsEvents(
+            last_t=_number(o.get("last_t"), 0),
+            accept_ok=int(_number(o.get("acc_ok"), 0)),
+            accept_total=int(_number(o.get("acc_total"), 0)),
+        )
+    rc = o.get("rc")
+    return LedgerRun(
+        run,
+        meta,
+        result,
+        rc if isinstance(rc, int) and not isinstance(rc, bool) else None,
+        _truthy(o.get("ask")),
+        events,
+    )
+
+
 # fleet NAME.err: real files hold `[cw ...]` lines the strict parser above rejects, so these read by the same
 # patterns the bash tools used and never raise.
 

@@ -114,7 +114,7 @@ List values are separated like `PATH`: `:`, or `;` on Windows.
 | `CW_REVIEW_MAX` | 60000 | characters of diff a reviewer gets inline; the rest it reads itself |
 | `CW_WAIT_REPORT` | 6000 | report bytes shown by `cwwait` |
 | `CW_LOG_DIR` | `~/.claude/cw-runs` | run logs (the pane reads them too); runs older than 2 days move to `$CW_LOG_DIR-archive` |
-| `CW_LOG_KEEP` | 30 | days archived runs are kept; `0` keeps them forever |
+| `CW_LOG_KEEP` | 30 | days archived runs are kept; `0` keeps them forever; `stats.jsonl` (run stats and marks) is kept |
 | `CW_FLEET` | `$CW_LOG_DIR/fleet/<repo>` | fleet dir |
 | `CW_WT_ROOT` | `<repo>/.crew` | worktree root; default adds `/.crew/` to the repo's `.gitignore` |
 | `CW_RULES` | 1 | `0` = do not inject the repo's `AGENTS.md`/`CLAUDE.md` rules into the worker prompt |

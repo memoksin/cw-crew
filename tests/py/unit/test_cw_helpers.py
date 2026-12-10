@@ -257,3 +257,12 @@ def test_sweep_keep_zero_never_deletes_the_archive(tmp_path: Path) -> None:
     old = _aged(tmp_path / "runs-archive" / "d.json", 400)
     cw.sweep(logdir, 0)
     assert old.exists()
+
+
+def test_sweep_never_moves_or_deletes_the_stats_ledger(tmp_path: Path) -> None:
+    logdir = tmp_path / "runs"
+    (logdir / "dirs").mkdir(parents=True)
+    ledger = _aged(logdir / "stats.jsonl", 400)
+    cw.sweep(logdir, 1)
+    assert ledger.exists()
+    assert not (tmp_path / "runs-archive" / "stats.jsonl").exists()

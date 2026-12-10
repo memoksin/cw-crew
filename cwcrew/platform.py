@@ -303,6 +303,15 @@ def atomic_write(path: Path, text: str) -> None:
         raise
 
 
+def append_line(path: Path, line: str) -> None:
+    """Append one line with a single write() on an O_APPEND fd: concurrent writers never interleave."""
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    try:
+        _ = os.write(fd, line.encode("utf-8"))
+    finally:
+        os.close(fd)
+
+
 def msys_to_windows(p: str) -> str:
     """`/c/x/y` -> `C:\\x\\y`. Anything that is not an MSYS drive path is returned unchanged."""
     m = _MSYS_DRIVE.match(p)

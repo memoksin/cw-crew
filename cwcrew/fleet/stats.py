@@ -6,7 +6,7 @@ import json
 import math
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TypeAlias, cast
 
@@ -376,10 +376,39 @@ def _load_run(base: str, d: Path, exts: frozenset[str], cutoff: Number) -> Run |
     return Run(base, meta, result, done_rc, "ask" in exts, right, events)
 
 
+def _read_ledger(logdir: Path) -> tuple[dict[str, contract.LedgerRun], dict[str, bool]]:
+    """Runs by id (a later line replaces an earlier one) and the latest mark per run id."""
+    text = _read(logdir / contract.LEDGER) or ""
+    runs: dict[str, contract.LedgerRun] = {}
+    marks: dict[str, bool] = {}
+    for entry in map(contract.parse_ledger_line, text.splitlines()):
+        if isinstance(entry, contract.LedgerRun):
+            runs[entry.run] = entry
+        elif entry is not None:
+            marks[entry.run] = entry.ok
+    return runs, marks
+
+
 def load_runs(logdir: Path, cutoff: Number) -> list[Run]:
+    """The ledger first, then run files for the runs it does not know (from before the ledger)."""
+    ledger, marks = _read_ledger(logdir)
     scanned = _scan(logdir)
-    runs = (_load_run(b, *scanned[b], cutoff) for b in sorted(scanned))
-    return [r for r in runs if r is not None]
+    found: dict[str, Run] = {}
+    for base, e in ledger.items():
+        if e.meta.start < cutoff:
+            continue
+        right = marks.get(base)
+        if right is None and base in scanned and "verdict" in scanned[base][1]:
+            d = scanned[base][0]
+            right = contract.parse_stats_verdict(_read(d / f"{base}.verdict") or "")
+        found[base] = Run(base, e.meta, e.result, e.rc, e.ask, right, e.events)
+    for b in sorted(scanned):
+        if b in ledger:
+            continue
+        r = _load_run(b, *scanned[b], cutoff)
+        if r is not None:
+            found[b] = replace(r, right=marks[b]) if b in marks else r
+    return [found[b] for b in sorted(found)]
 
 
 def plugin_version() -> str:
