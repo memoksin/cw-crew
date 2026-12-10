@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import textwrap
 from dataclasses import MISSING, fields
 from typing import TYPE_CHECKING, Final
@@ -66,6 +67,18 @@ def _default_text(name: str) -> str:
     return "unset" if d in ("", None) else str(d)  # pyright: ignore[reportUnknownArgumentType]
 
 
+_CODE: Final = re.compile(r"`[^`]*`")
+
+
+def _wrap(text: str, width: int, first: str, rest: str) -> list[str]:
+    """textwrap with a hanging indent; a `code span` never breaks inside."""
+    held = _CODE.sub(lambda m: m.group(0).replace(" ", "\x00"), text)
+    rows = textwrap.wrap(
+        held, width=width, initial_indent=first, subsequent_indent=rest, break_long_words=False, break_on_hyphens=False
+    )
+    return [w.replace("\x00", " ") for w in rows]
+
+
 def config_text() -> str:
     intro = (
         "cw settings. Precedence: env CW_*, <repo>/.claude/cw.json, ~/.claude/cw.json, default. "
@@ -73,13 +86,14 @@ def config_text() -> str:
         "(';' on Windows) and JSON arrays in cw.json. Booleans are 0/1 in env, true/false in cw.json."
     )
     lines = [
-        *textwrap.wrap(intro, width=COLS),
+        *_wrap(intro, COLS, "", ""),
         "",
         "ENV VAR (cw.json key)  default VALUE, then the meaning:",
     ]
     for name in field_names(Config):
         head = f"{ENV_PREFIX + name.upper()} ({name})  default {_default_text(name)}"
-        lines.extend([head, *textwrap.wrap(MEANING[name], width=76, initial_indent="    ", subsequent_indent="    ")])
+        lines.extend(_wrap(head, COLS, "", "    "))
+        lines.extend(_wrap(MEANING[name], 76, "    ", "    "))
     return "\n".join(lines) + "\n"
 
 
@@ -147,10 +161,9 @@ present, quota left) and can serve the role/tier. -P overrides for one run.
           only; no reviewer, tier 3, -a, -S. DATA: Google gets tasks and the
           files read; its tool commands keep the network.
 
-Levels: 1 cheap lookup, 2 default work, 3 hard tasks only. Nothing leaves the
-machine unless a provider other than claude/api is in the order. Fall-over: when a
-provider is spent, the next in the order takes the run (same session if
-possible). Secrets: the API key never reaches logs.
+Levels: 1 cheap lookup, 2 default work, 3 hard tasks only. Nothing leaves the machine unless a provider \
+other than claude/api is in the order. Fall-over: when a provider is spent, the next in the order takes the \
+run (same session if possible). Secrets: the API key never reaches logs.
 """
 
 FILES: Final = """\
@@ -192,10 +205,11 @@ cwgo NAME ROLE ...   same rc as the cw it runs (waits for it); -d returns 0 at
 cwwait               0 a worker reported; 1 fleet idle (nothing to wait for);
                      2 usage / no fleet / stdout is /dev/null
 cwls                 0 table printed; 2 no fleet
-cwopen               0 requests listed; 1 none open; 2 usage (-x: 1 no such worker)
-cwwt                 0 ok; 1 apply with nothing to apply; 2 error (msg on stderr)
-cwkill PID...        0 stopped; 1 no such process; 2 usage/not a PID;
-                     3 refused (not this worker's own tree, not in CW_KILL_ALLOW)
+cwopen               0 requests listed; 1 none open; 2 usage (-x: 1 no such
+                     worker)
+cwwt                 0 ok; 1 apply with nothing to apply; 2 error (see stderr)
+cwkill PID...        0 stopped; 1 no such process; 2 usage/not a PID; 3 refused (not this worker's own \
+tree, not in CW_KILL_ALLOW)
 cwmark               0 written; 1 cannot write; 2 usage / run not found
 cwstats              0 report; 1 no log dir; 2 usage
 cwcodex              0 JSON line; 2 no codex; 4 no answer from codex
@@ -205,17 +219,17 @@ help / -h            0
 
 SAFETY: Final = """\
 Worker tiers (cwcrew decides, a lead cannot widen deny):
-  deny   never runs: reading credential dirs (~/.ssh, ~/.aws, ...) and secret
-         globs (.env, *.pem, *.key, ...); extra paths and globs (entries with *) via CW_DENY.
-         Writes outside the work dir fail; the network is off in the sandbox.
+  deny   never runs: reading credential dirs (~/.ssh, ~/.aws, ...) and secret globs (.env, *.pem, *.key, \
+...); extra paths and globs (entries with *) via CW_DENY. Writes outside the work dir fail; the network is \
+off in the sandbox.
   ask    a blocked call ends the run with `PERMISSION: Tool(exact call) -- why`.
   allow  the role's tools inside the work dir (scout/reviewer read-only).
 Claude Bash runs in the OS sandbox and fails closed: no sandbox (native
 Windows) = no run. Never turned off.
 
 PERMISSION / QUESTION flow:
-  1. worker stops; cw exits 4 (PERMISSION) or 3 (QUESTION), writes RUN.ask and
-     prints `[cw PERM sid=... req=...]` / `[cw ASK sid=... q=...]` + `[cw DENIED ..]`.
+  1. worker stops; cw exits 4 (PERMISSION) or 3 (QUESTION), writes RUN.ask and prints `[cw PERM sid=... \
+req=...]` or `[cw ASK sid=... q=...]`, plus a `[cw DENIED ...]` line.
   2. `cwopen` lists unanswered requests (cwwait prints them too).
   3. lead answers by resuming the same session:
        question:    cw coder -r SID <<< "answer text"
@@ -231,9 +245,8 @@ FLEET: Final = """\
 cwgo [-d] [-A] NAME ROLE [cw options] [-- spec.md...]
     Start cw as fleet worker NAME (task on stdin, spec files prepended), wait,
     print the report. -d: detach, return at once. -A: for a coder with -W and
-    -T, apply its worktree diff to the repo when accept=pass and small (else
-    needs a clean review: CW_APPLY_RISKY, over 150 lines or 4 files). Run each as its own
-    background call.
+    -T, apply its worktree diff to the repo when accept=pass and small (else needs a clean review: \
+CW_APPLY_RISKY, over 150 lines or 4 files). Run each as its own background call.
 cwwait [FILE.err...]
     Block until one unreported fleet worker finishes; print its meta lines and
     report, then open requests. With files: wait for those. Exit 1 when idle.
@@ -284,17 +297,26 @@ TOPICS: Final[dict[str, tuple[str, Callable[[], str] | str]]] = {
 }
 
 
+_LABEL: Final = re.compile(r"^(\s*\S+(?: \S+)*?\s{2,})\S")  # "  label      text": text column
+_MARKER: Final = re.compile(r"^(\s*(?:\d+\.|[-*])\s+)\S")  # "  1. text", "- text"
+
+
+def _hang(ln: str) -> str:
+    """Indent for the continuation lines of one long line: under its text column, else under its first word."""
+    m = _LABEL.match(ln) or _MARKER.match(ln)
+    if m and len(m.group(1)) <= COLS // 2:
+        return " " * len(m.group(1))
+    return ln[: len(ln) - len(ln.lstrip())]
+
+
 def fit(text: str) -> str:
-    """Wrap lines over COLS at word breaks, keeping the line's indent (+2 on continuation)."""
+    """Wrap lines over COLS at word breaks; continuation lines align with the line's text column."""
     rows: list[str] = []
     for ln in text.split("\n"):
         if len(ln) <= COLS:
             rows.append(ln)
             continue
-        pad = ln[: len(ln) - len(ln.lstrip())]
-        rows.extend(
-            textwrap.wrap(ln, width=COLS, subsequent_indent=pad + "  ", break_long_words=False, break_on_hyphens=False)
-        )
+        rows.extend(_wrap(ln, COLS, "", _hang(ln)))
     return "\n".join(rows)
 
 
@@ -354,7 +376,7 @@ COMMANDS: Final[dict[str, str]] = {
         "example:\n  cw doctor\n" + _SEE.format("doctor")
     ),
     "cwgo": (
-        "usage: cwgo [-d] [-A] NAME scout|coder|reviewer [cw options...] [-- spec.md...] < task\n\n"
+        "usage: cwgo [-d] [-A] NAME scout|coder|reviewer [cw options...] [-- spec.md...]\n\n"
         "Start a cw worker as fleet worker NAME, wait for it, print its report.\n\n"
         "options:\n  -d           detach: start and return 0 at once (use cwwait later)\n"
         "  -A           auto-apply: coder with -W and -T; apply the worktree diff when accept=pass\n"
@@ -369,9 +391,9 @@ COMMANDS: Final[dict[str, str]] = {
     ),
     "cwwait": (
         "usage: cwwait [FILE.err...]\n\n"
-        "Block until one unreported fleet worker finishes; print its meta lines and report,\n"
-        "then open QUESTION/PERMISSION requests. With FILE.err args wait for those files.\n"
-        "Run it in the background, never with stdout to /dev/null.\n\n"
+        "Block until one unreported fleet worker finishes; print its meta lines and report, then open "
+        "QUESTION/PERMISSION requests. With FILE.err args wait for those files. Run it in the background, "
+        "never with stdout to /dev/null.\n\n"
         "options:\n  -h, --help   this text\n\n"
         "exit codes: 0 reported, 1 fleet idle, 2 usage / no fleet / stdout is /dev/null\n"
         "files: reads $CW_FLEET/NAME.{err,out,pid}; touches NAME.seen\n\n"
@@ -379,8 +401,8 @@ COMMANDS: Final[dict[str, str]] = {
     ),
     "cwls": (
         "usage: cwls\n\n"
-        "One line per fleet worker: name, state (running, done, FAILED, TIMEOUT, MAX_TURNS,\n"
-        "QUESTION, PERMISSION, DIED; +ACCEPT_FAIL), info, ·reported.\n\n"
+        "One line per fleet worker: name, state (running, done, FAILED, TIMEOUT, MAX_TURNS, QUESTION, PERMISSION, "
+        "DIED; +ACCEPT_FAIL), info, ·reported.\n\n"
         "options:\n  -h, --help   this text\n\n"
         "exit codes: 0, 2 no fleet dir\nfiles: reads $CW_FLEET/*.err, .pid, .seen\n\n"
         "example:\n  cwls\n" + _SEE.format("fleet")
@@ -391,8 +413,8 @@ COMMANDS: Final[dict[str, str]] = {
         "options:\n  -x NAME...   close the requests of these workers (nobody will answer)\n"
         "  -q SID ERRFILE  exit 0 when answered or closed, 1 otherwise (internal)\n"
         "  -h, --help   this text\n\n"
-        "exit codes: 0 requests listed / closed, 1 none open (or no such worker with -x), 2 usage\n"
-        "files: reads $CW_FLEET/NAME.err and $CW_LOG_DIR/RUN.ask; -x renames .ask to .closed\n\n"
+        "exit codes: 0 requests listed / closed, 1 none open (or no such worker with -x),\n2 usage\n"
+        "files: reads $CW_FLEET/NAME.err and $CW_LOG_DIR/RUN.ask; -x renames .ask to\n.closed\n\n"
         "example:\n  cwopen\n" + _SEE.format("safety")
     ),
     "cwwt": (
@@ -410,11 +432,11 @@ COMMANDS: Final[dict[str, str]] = {
     ),
     "cwkill": (
         "usage: cwkill PID...\n\n"
-        "Stop processes. Only for a cw worker: allowed are its own descendants and commands\n"
-        "starting with a CW_KILL_ALLOW prefix. Everything else is refused.\n\n"
+        "Stop processes. Only for a cw worker: allowed are its own descendants and commands starting with a "
+        "CW_KILL_ALLOW prefix. Everything else is refused.\n\n"
         "options:\n  -h, --help   this text\n\n"
-        "exit codes: 0 stopped, 1 no such process, 2 usage / not a PID,\n"
-        "            3 refused (ask with PERMISSION)\nfiles: none\n\n"
+        "exit codes: 0 stopped, 1 no such process, 2 usage / not a PID,\n3 refused (ask with PERMISSION)\nfiles: "
+        "none\n\n"
         "example:\n  cwkill 12345\n" + _SEE.format("safety")
     ),
     "cwmark": (
@@ -427,8 +449,7 @@ COMMANDS: Final[dict[str, str]] = {
     ),
     "cwstats": (
         "usage: cwstats [--days N] [--export]\n\n"
-        "Local report over the run logs in $CW_LOG_DIR: success, timeout, escalation, cost per\n"
-        "role, model, effort.\n\n"
+        "Local report over the run logs in $CW_LOG_DIR: success, timeout, escalation, cost per role, model, effort.\n\n"
         "options:\n  --days N     look back N days (default 14)\n"
         "  --export     numbers-only JSON, safe to share (no tasks, paths, ids)\n"
         "  -h, --help   this text\n\n"

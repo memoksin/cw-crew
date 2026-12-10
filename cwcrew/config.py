@@ -18,7 +18,12 @@ class ConfigError(ValueError):
 
 
 def _err(where: str, msg: str) -> ConfigError:
-    return ConfigError(f"{where}: {msg}")
+    fix = (
+        "Fix: export a valid value or unset it"
+        if where.startswith(ENV_PREFIX)
+        else "Fix: edit that cw.json key or remove it"
+    )
+    return ConfigError(f"{where}: {msg}. {fix}; see: cw help config")
 
 
 @dataclass(frozen=True)

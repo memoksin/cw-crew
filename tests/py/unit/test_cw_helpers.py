@@ -22,12 +22,17 @@ def test_getopts_clusters_attached_values_and_stops() -> None:
 
 
 @pytest.mark.parametrize(
-    ("args", "first"), [(["-z"], "cw: illegal option -- z"), (["-t"], "cw: option requires an argument -- t")]
+    ("args", "first"),
+    [(["-z"], "cw: illegal option -- z. Drop it"), (["-t"], "cw: option requires an argument -- t. Give it")],
 )
 def test_getopts_errors_end_in_usage(args: list[str], first: str) -> None:
     with pytest.raises(cw.Stop) as e:
         _ = cw.getopts(args)
-    assert (e.value.rc, e.value.lines) == (2, (first, cw.USAGE))
+    assert e.value.rc == cw.USAGE_RC
+    assert len(e.value.lines) == len((first, cw.USAGE))
+    assert e.value.lines[0].startswith(first)
+    assert e.value.lines[0].endswith("see: cw help options")
+    assert e.value.lines[1] == cw.USAGE
 
 
 def test_parse_args_last_wins_and_lists_repeat() -> None:
@@ -65,7 +70,9 @@ def test_parse_args_last_wins_and_lists_repeat() -> None:
 def test_validate_errors(args: list[str], env: dict[str, str], msg: str) -> None:
     with pytest.raises(cw.Stop) as e:
         _ = cw.validate(cw.parse_args(args), env)
-    assert e.value.lines == (msg,)
+    assert len(e.value.lines) == 1
+    assert e.value.lines[0].startswith(msg)
+    assert "see: cw help" in e.value.lines[0]
 
 
 def test_validate_priority() -> None:
@@ -74,7 +81,9 @@ def test_validate_priority() -> None:
     assert cw.validate(cw.parse_args(["coder"]), {"CW_PRIORITY": "api:claude"}) is None
     with pytest.raises(cw.Stop) as e:
         cw.validate(cw.parse_args(["coder"]), {"CW_PRIORITY": "api:nope"})
-    assert (e.value.rc, e.value.lines) == (2, ("cw: unknown provider: nope",))
+    assert e.value.rc == cw.USAGE_RC
+    assert e.value.lines[0].startswith("cw: unknown provider: nope. ")
+    assert "see: cw help providers" in e.value.lines[0]
 
 
 @pytest.mark.parametrize(

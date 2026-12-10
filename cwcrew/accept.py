@@ -28,7 +28,10 @@ def output_ok(output: str, fail_re: str, who: str = "cw") -> bool:
     try:
         rx = re.compile(fail_re)
     except re.error as e:
-        err(f"{who}: bad CW_ACCEPT_FAIL_RE: {e}")
+        err(
+            f"{who}: bad CW_ACCEPT_FAIL_RE: {e}. Fix the regex (Python syntax) or unset it; the run counts as "
+            "accept=FAIL; see: cw help config"
+        )
         return False
     return not any(rx.search(ln) for ln in output.splitlines(keepends=True))
 

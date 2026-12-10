@@ -17,7 +17,7 @@ from cwcrew.out import err, out
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-USAGE: Final = "usage: cwwt create|path|diff|apply|rm|list NAME"
+USAGE: Final = "usage: cwwt create|path|diff|apply|rm|list NAME (list takes no NAME); see: cw help fleet"
 IGNORE_LINE: Final = "/.crew/"
 _NAME: Final = re.compile(r"[A-Za-z0-9._-]+")
 _DIE: Final = 2
@@ -105,7 +105,7 @@ def _run(  # noqa: PLR0913
             check=False,
         )
     except OSError as e:
-        die(f"cannot run {argv[0]}: {e}")
+        die(f"cannot run {argv[0]}: {e}. Install it or fix PATH, then retry")
 
 
 def _git(
@@ -128,11 +128,11 @@ def _git_text(*args: str, cwd: Path | None = None) -> str | None:
 def _find_repo() -> Path:
     top = _git_text("rev-parse", "--show-toplevel")
     if top is None:
-        die("not inside a git repo")
+        die("not inside a git repo. cd into the repo (or a subdir) and rerun; see: cw help fleet")
     top_path = Path(top)
     common = _git_text("rev-parse", "--git-common-dir", cwd=top_path)
     if common is None:
-        die("not inside a git repo")
+        die("not inside a git repo. cd into the repo (or a subdir) and rerun; see: cw help fleet")
     return Path(os.path.normpath(top_path / common)).parent
 
 
@@ -147,10 +147,10 @@ def snap(t: Tree) -> str:
         env = {**os.environ, "GIT_INDEX_FILE": idx}
         added = _git("-C", str(t.wt), "add", "-A", env=env, err_to=subprocess.DEVNULL)
         if added.returncode != 0:
-            die(f"snapshot failed in {t.wt}")
+            die(f"snapshot failed in {t.wt}. Check the git error above and that the dir is writable, then retry")
         done = _git("-C", str(t.wt), "write-tree", env=env, capture=True)
         if done.returncode != 0:
-            die(f"snapshot failed in {t.wt}")
+            die(f"snapshot failed in {t.wt}. Check the git error above and that the dir is writable, then retry")
         return os.fsdecode(done.stdout).strip()
     finally:
         Path(idx).unlink(missing_ok=True)
@@ -170,7 +170,10 @@ def _ensure_ignored(t: Tree) -> None:
             with gi.open("a", encoding="utf-8", newline="") as f:
                 _ = f.write(f"\n{IGNORE_LINE}\n")
     except OSError:
-        die("could not ignore .crew")
+        die(
+            "could not ignore .crew. Make <repo>/.gitignore writable, or set CW_WT_ROOT outside the repo; see: cw "
+            "help config"
+        )
 
 
 def _carry(t: Tree) -> None:
@@ -180,7 +183,7 @@ def _carry(t: Tree) -> None:
         patch = _git("-C", str(t.repo), "diff", "--binary", "HEAD", capture=True)
         applied = _git("-C", str(t.wt), "apply", "--binary", data=patch.stdout)
         if patch.returncode != 0 or applied.returncode != 0:
-            die("could not carry uncommitted changes")
+            die("could not carry uncommitted changes. Commit or stash them, then rerun cwwt create; see: cw help fleet")
     listed = _git("-C", str(t.repo), "ls-files", "-o", "--exclude-standard", "-z", capture=True)
     if listed.stdout:
         _copy_untracked(t, listed.stdout)
@@ -199,7 +202,10 @@ def _copy_untracked(t: Tree, nul_list: bytes) -> None:
             stdin=packer.stdout,
         )
     except OSError:
-        die("could not copy untracked files")
+        die(
+            "could not copy untracked files. Check that `tar` works and the worktree dir is writable, then rerun "
+            "cwwt create"
+        )
     if packer.stdout is not None:
         packer.stdout.close()
     with contextlib.suppress(BrokenPipeError):  # tar may exit before reading its list
@@ -208,7 +214,10 @@ def _copy_untracked(t: Tree, nul_list: bytes) -> None:
             packer.stdin.close()
     packed, unpacked = packer.wait(), unpacker.wait()
     if packed != 0 or unpacked != 0:
-        die("could not copy untracked files")
+        die(
+            "could not copy untracked files. Check that `tar` works and the worktree dir is writable, then rerun "
+            "cwwt create"
+        )
 
 
 def _clone(src: Path, dst: Path) -> bool:
@@ -253,13 +262,13 @@ def create(t: Tree, keep: Sequence[str]) -> int:
     _ensure_ignored(t)
     if t.wt.is_dir():
         if not t.basef.is_file():
-            die(f"incomplete worktree {t.name}; run cwwt rm {t.name}")
+            die(f"incomplete worktree {t.name}; run `cwwt rm {t.name}` then `cwwt create {t.name}`")
         out(f"{t.wt}\n")
         return 0
     try:
         t.root.mkdir(parents=True, exist_ok=True)
     except OSError:
-        die(f"could not create {t.root}")
+        die(f"could not create {t.root}. Make its parent writable or set CW_WT_ROOT; see: cw help config")
     branch = f"wt/{t.name}"
     exists = _git("-C", str(t.repo), "show-ref", "-q", "--verify", f"refs/heads/{branch}").returncode == 0
     args = (
@@ -268,7 +277,10 @@ def create(t: Tree, keep: Sequence[str]) -> int:
         else ["worktree", "add", "-q", "-b", branch, str(t.wt), "HEAD"]
     )
     if _git("-C", str(t.repo), *args).returncode != 0:
-        die("worktree add failed")
+        die(
+            f"worktree add failed for {t.name}. Read the git error above; `cwwt list` shows existing ones, `cwwt rm "
+            f"{t.name}` clears a stale one"
+        )
     done = False
     try:
         _carry(t)
@@ -279,7 +291,7 @@ def create(t: Tree, keep: Sequence[str]) -> int:
             tree = snap(t)
             _ = t.basef.write_text(f"{tree}\n", encoding="utf-8", newline="\n")
         except OSError:
-            die(f"could not save base for {t.name}")
+            die(f"could not save base for {t.name}. Check that {t.root} is writable, then rerun cwwt create {t.name}")
         done = True
     finally:
         if not done:
@@ -291,18 +303,18 @@ def create(t: Tree, keep: Sequence[str]) -> int:
 
 def diff(t: Tree, extra: Sequence[str]) -> int:
     if not t.basef.is_file():
-        die(f"no base for {t.name}")
+        die(f"no base for {t.name}. It was not made by cwwt; run `cwwt create {t.name}` or `cwwt list`")
     cur = snap(t)
     return _git("-C", str(t.wt), "diff", *extra, _read_base(t), cur).returncode
 
 
 def apply(t: Tree) -> int:
     if not t.basef.is_file():
-        die(f"no base for {t.name}")
+        die(f"no base for {t.name}. It was not made by cwwt; run `cwwt create {t.name}` or `cwwt list`")
     cur = snap(t)
     made = _git("-C", str(t.wt), "diff", "--binary", _read_base(t), cur, capture=True)
     if made.returncode != 0:
-        die(f"snapshot failed for {t.name}")
+        die(f"snapshot failed for {t.name}. Check the git error above, then retry")
     if not made.stdout:
         out(f"cwwt: {t.name} has no changes\n")
         return 0
@@ -317,7 +329,10 @@ def apply(t: Tree) -> int:
         err(f"patch kept: {patch}  (resolve: git -C {t.repo} apply --3way {patch}, or apply by hand)")
         return 1
     if _git("-C", str(t.repo), "apply", "--binary", patch_name).returncode != 0:
-        die(f"apply failed for {t.name}; patch kept: {patch}")
+        die(
+            f"apply failed for {t.name}; patch kept: {patch}. Fix the conflict by hand (git -C {t.repo} apply --3way "
+            f"{patch}) or rerun the coder"
+        )
     stat = _git("-C", str(t.repo), "apply", "--stat", patch_name, capture=True)
     lines = os.fsdecode(stat.stdout).splitlines()
     if lines:
@@ -326,7 +341,7 @@ def apply(t: Tree) -> int:
     try:
         platform.atomic_write(t.basef, f"{snap(t)}\n")
     except OSError:
-        die(f"could not update base for {t.name}; patch applied")
+        die(f"could not update base for {t.name}; patch applied. Do not apply again; run `cwwt rm {t.name}` when done")
     patch.unlink(missing_ok=True)
     return 0
 
@@ -336,7 +351,7 @@ def remove(t: Tree) -> int:
     if t.wt.is_dir():
         found = True
         if _git("-C", str(t.repo), "worktree", "remove", "--force", str(t.wt)).returncode != 0:
-            die("worktree remove failed")
+            die(f"worktree remove failed for {t.name}. Close programs using {t.wt}, then retry `cwwt rm {t.name}`")
     gone = _git("-C", str(t.repo), "branch", "-D", f"wt/{t.name}", capture=True, err_to=subprocess.DEVNULL)
     found = found or gone.returncode == 0
     if t.basef.is_file():
@@ -349,7 +364,7 @@ def remove(t: Tree) -> int:
 def list_trees(t: Tree) -> int:
     done = _git("-C", str(t.repo), "worktree", "list", capture=True)
     if done.returncode != 0:
-        die("worktree list failed")
+        die("worktree list failed. Check the git error above; run `git worktree list` in the repo")
     prefix = f"{t.root.as_posix()}/"  # git prints C:/... on Windows
     for line in os.fsdecode(done.stdout).splitlines():
         if prefix in line:
@@ -359,7 +374,7 @@ def list_trees(t: Tree) -> int:
 
 def show_path(t: Tree) -> int:
     if not t.wt.is_dir():
-        die(f"no worktree {t.name}")
+        die(f"no worktree {t.name}. Create it with `cwwt create {t.name}`; `cwwt list` shows existing ones")
     out(f"{t.wt}\n")
     return 0
 
@@ -371,7 +386,7 @@ def run(argv: Sequence[str]) -> int:
     if cmd != "list" and not name:
         die(USAGE)
     if not valid_name(name) and name != "":
-        die(f"bad name: {name}")
+        die(f"bad name: {name}. Use letters, digits, . _ - only (e.g. fix1); see: cw help fleet")
     repo = _find_repo()
     configured = config.current(cwd=Path.cwd()).wt_root
     root = Path(configured) if configured else repo / ".crew"
@@ -380,7 +395,7 @@ def run(argv: Sequence[str]) -> int:
         try:
             keep = parse_create_args(rest)
         except ValueError:
-            die("bad option")
+            die("bad option for create; only -K PATH is allowed, e.g. cwwt create NAME -K .env; see: cw help fleet")
         return create(t, keep)
     if cmd == "path":
         return show_path(t)
@@ -389,7 +404,7 @@ def run(argv: Sequence[str]) -> int:
     handlers = {"apply": apply, "rm": remove, "list": list_trees}
     handler = handlers.get(cmd)
     if handler is None:
-        die(f"unknown command {cmd}")
+        die(f"unknown command {cmd}. Use create|path|diff|apply|rm|list; see: cw help fleet")
     return handler(t)
 
 

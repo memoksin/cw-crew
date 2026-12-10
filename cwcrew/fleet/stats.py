@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 Number: TypeAlias = contract.Number
 Json: TypeAlias = "str | int | float | list[Json] | dict[str, Json] | None"
 
-USAGE: Final = "usage: cwstats [--days N] [--export]"
+USAGE: Final = "usage: cwstats [--days N] [--export] (N = whole days); see: cw help fleet"
 DAY: Final = 86400
 ESCALATION_WINDOW: Final = 21600
 MIN_TASK_LEN: Final = 12
@@ -449,7 +449,10 @@ def main(argv: Sequence[str]) -> int:
     days, export = parsed
     logdir = config.log_dir(config.current_for("CW_FLEET", "CW_LOG_DIR"))
     if not logdir.is_dir():
-        err(f"cwstats: cannot open {logdir}: not a directory")
+        err(
+            f"cwstats: cannot open {logdir}: not a directory. Run a worker first, or set CW_LOG_DIR to the run logs; "
+            "see: cw help files"
+        )
         return 1
     runs = load_runs(logdir, int(time.time()) - days * DAY)
     esc = escalated_bases(runs)

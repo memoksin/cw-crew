@@ -73,6 +73,9 @@ USAGE: Final = (
 )
 OPTSTRING: Final = "C:r:t:wf:p:e:a:W:K:T:D:B:M:S:P:L:Xn"
 ROLES: Final = ("scout", "coder", "reviewer")
+TASK_STDIN: Final = (
+    'cw: task must come on stdin. Pipe it: cw coder < task.md, or cw coder <<< "text"; see: cw help roles'
+)
 TIERS: Final = ("", "1", "2", "3", "haiku", "sonnet", "opus", "luna", "sol", "astra")
 EFFORTS: Final = ("auto", "low", "medium", "high", "xhigh", "max")
 LEVEL: Final = {"1": 1, "haiku": 1, "luna": 1, "2": 2, "sonnet": 2, "sol": 2, "3": 3, "opus": 3, "astra": 3}
@@ -139,7 +142,7 @@ def getopts(args: Sequence[str], spec: str = OPTSTRING) -> list[tuple[str, str]]
         while j < len(a):
             c = a[j]
             if c not in takes:
-                msg = f"cw: illegal option -- {c}"
+                msg = f"cw: illegal option -- {c}. Drop it or use a flag from the usage below; see: cw help options"
                 raise usage(msg)
             if not takes[c]:
                 found.append((c, ""))
@@ -151,7 +154,7 @@ def getopts(args: Sequence[str], spec: str = OPTSTRING) -> list[tuple[str, str]]
                 i += 1
                 found.append((c, args[i]))
             else:
-                msg = f"cw: option requires an argument -- {c}"
+                msg = f"cw: option requires an argument -- {c}. Give it a value, e.g. -{c} VALUE; see: cw help options"
                 raise usage(msg)
             break
         i += 1
@@ -161,7 +164,12 @@ def getopts(args: Sequence[str], spec: str = OPTSTRING) -> list[tuple[str, str]]
 def parse_args(argv: Sequence[str]) -> Opts:
     role = argv[0] if argv else ""
     if role not in ROLES:
-        raise usage()
+        got = f"'{role}'" if role else "nothing"
+        msg = (
+            f"cw: first argument must be scout, coder or reviewer, got {got}. Run e.g. `cw scout < task.md`; see: "
+            "cw help roles"
+        )
+        raise usage(msg)
     o = Opts(role=role, dir=os.getcwd())  # noqa: PTH109 - bash $PWD
     lists: dict[str, list[str]] = {"K": [], "f": [], "p": [], "a": [], "D": [], "L": []}
     scalar = {"B": "base", "T": "accept", "W": "wtname", "r": "resume", "t": "tmo", "e": "effort", "M": "tier"}
@@ -195,11 +203,20 @@ def parse_args(argv: Sequence[str]) -> Opts:
 def validate(o: Opts, env: dict[str, str]) -> None:
     """Option errors exit 2 in bin/cw's order (a bad CW_PRIORITY or -P included)."""
     if o.tmo and (not (o.tmo.isascii() and o.tmo.isdigit()) or o.tmo == "0"):
-        raise Stop(USAGE_RC, f"cw: -t takes seconds, got '{o.tmo}'")
+        raise Stop(
+            USAGE_RC,
+            f"cw: -t takes seconds, got '{o.tmo}'. Use a positive whole number, e.g. -t 600; see: cw help options",
+        )
     if o.tier not in TIERS:
-        raise Stop(USAGE_RC, f"cw: -M takes haiku|sonnet|opus (Claude) or luna|sol|astra (Codex), got '{o.tier}'")
+        raise Stop(
+            USAGE_RC,
+            f"cw: -M takes haiku|sonnet|opus (Claude) or luna|sol|astra (Codex), got '{o.tier}'. Example: -M sonnet; "
+            "see: cw help options",
+        )
     if o.effort not in EFFORTS:
-        raise Stop(USAGE_RC, f"cw: -e takes auto|low|medium|high, got '{o.effort}'")
+        raise Stop(
+            USAGE_RC, f"cw: -e takes auto|low|medium|high, got '{o.effort}'. Example: -e high; see: cw help options"
+        )
     raw = env.get("CW_PRIORITY", "")
     if raw or o.forced:
         try:
@@ -207,27 +224,42 @@ def validate(o: Opts, env: dict[str, str]) -> None:
             if o.forced:
                 _ = routing.parse_priority(o.forced)
         except routing.RoutingError as e:
-            raise Stop(USAGE_RC, f"cw: {e}") from e
+            hint = (
+                "-P and CW_PRIORITY take agy, codex, api, claude joined by ':', e.g. codex:claude; see: cw help "
+                "providers"
+            )
+            raise Stop(USAGE_RC, f"cw: {e}. {hint}") from e
     if o.json and not o.dry:
-        raise Stop(USAGE_RC, "cw: --json goes with -n/--dry-run")
+        raise Stop(
+            USAGE_RC, "cw: --json goes with -n/--dry-run. Add -n: cw scout -n --json < task; see: cw help doctor"
+        )
     if o.role != "reviewer" and o.prior:
-        raise Stop(USAGE_RC, "cw: -p is for reviewer")
+        raise Stop(USAGE_RC, "cw: -p is for reviewer. Drop -p or use `cw reviewer -p FILE`; see: cw help roles")
     if o.role == "reviewer" and o.web:
-        raise Stop(USAGE_RC, "cw: reviewer has no web")
+        raise Stop(
+            USAGE_RC, "cw: reviewer has no web. Drop -w, or use `cw scout -w` to research online; see: cw help roles"
+        )
 
 
 def compact_schema(o: Opts) -> str:
     if not o.schema:
         return ""
     if o.role == "reviewer":
-        raise Stop(USAGE_RC, "cw: -S is for scout and coder")
+        raise Stop(USAGE_RC, "cw: -S is for scout and coder. Drop -S for a reviewer; see: cw help options")
     path = Path(o.schema)
     if not path.is_file():
-        raise Stop(USAGE_RC, f"cw: no such schema file: {o.schema}")
+        raise Stop(
+            USAGE_RC,
+            f"cw: no such schema file: {o.schema}. Fix the -S path (relative to the current dir) or drop -S; see: cw "
+            "help options",
+        )
     try:
         doc = cast("object", json.loads(path.read_text(encoding="utf-8")))
     except (ValueError, OSError) as e:
-        raise Stop(USAGE_RC, f"cw: schema is not valid JSON: {o.schema}") from e
+        raise Stop(
+            USAGE_RC,
+            f"cw: schema is not valid JSON: {o.schema}. Fix the JSON in that file or drop -S; see: cw help options",
+        ) from e
     return json.dumps(doc, separators=(",", ":"), ensure_ascii=False)
 
 
@@ -255,7 +287,11 @@ def inline(task: str, workdir: str, files: Sequence[str], tag: str) -> str:
     for f in files:
         p = resolve(workdir, f)
         if not p.is_file():
-            raise Stop(USAGE_RC, f"cw: no such file: {f}")
+            raise Stop(
+                USAGE_RC,
+                f"cw: no such file: {f}. Fix the -f path (relative to the work dir {workdir}) or drop -f; see: cw "
+                "help options",
+            )
         task += f'\n\n<{tag} path="{f}">\n{cmdsub(read_text(p))}\n</{tag}>'
     return task
 
@@ -300,22 +336,38 @@ def review_diff(o: Opts, workdir: str, cfg: config.Config) -> str:
     if o.wtname:
         rc, d = self_run("cwwt", "diff", o.wtname, cwd=workdir)
         if rc != 0:
-            raise Stop(USAGE_RC)
+            raise Stop(
+                USAGE_RC,
+                f"cw: cannot diff worktree {o.wtname} (cwwt said why above). List them with `cwwt list`; see: cw "
+                "help fleet",
+            )
         src = f"worktree {o.wtname}"
     else:
         wd = Path(workdir)
         if not runner.git_out(wd, "rev-parse", "-q", "--git-dir"):
-            raise Stop(USAGE_RC, "cw: reviewer needs a git repo")
+            raise Stop(
+                USAGE_RC,
+                "cw: reviewer needs a git repo. Run it inside one (-C DIR) or review a worktree with -W NAME; see: "
+                "cw help roles",
+            )
         start, src = "HEAD", "uncommitted changes"
         if o.base:
             start = runner.git_out(wd, "merge-base", o.base, "HEAD")
             if not start:
-                raise Stop(USAGE_RC, f"cw: no merge base with {o.base}")
+                raise Stop(
+                    USAGE_RC,
+                    f"cw: no merge base with {o.base}. Pass an existing ref to -B (see `git branch -a`) or drop -B; "
+                    "see: cw help options",
+                )
             src = f"changes since {o.base}"
         d = runner.git_out(wd, "diff", start, runner.tree_snapshot(wd))
     d = cmdsub(d)
     if not d:
-        raise Stop(USAGE_RC, f"cw: nothing to review ({src})")
+        raise Stop(
+            USAGE_RC,
+            f"cw: nothing to review ({src}). Make changes first, or pass -B REF to review committed ones; see: cw "
+            "help roles",
+        )
     return f'\n\n<diff of="{src}">\n{cut_diff(d, cfg.review_max)}\n</diff>'
 
 
@@ -450,7 +502,11 @@ def route_priority(o: Opts, cfg: config.Config, rs: RoleSetup, prober: Prober, s
     )
     found = prober.route(request)
     if isinstance(found, routing.NoProvider):
-        raise Stop(USAGE_RC, f"cw: {found.message}")
+        raise Stop(
+            USAGE_RC,
+            f"cw: {found.message}. Run `cw doctor` to see what is usable, or choose with -P / CW_PRIORITY; see: cw "
+            "help providers",
+        )
     line = f"cw: {found.describe()}" if cfg.priority_set else ""
     base = Route(found.provider, rs.model, o.tier, str(level), decision=found, skipped_line=line)
     if found.provider is routing.Provider.CODEX:
@@ -627,8 +683,7 @@ def backfill_ledger(logdir: Path, archive: Path, doomed: list[Path]) -> bool:
             if verdict is not None and base not in marks and (ok := contract.parse_stats_verdict(verdict)) is not None:
                 platform.append_line(ledger, contract.serialize_ledger_mark(contract.LedgerMark(base, ok)))
     except OSError as e:
-        err(f"cw: stats ledger: {e}")
-        return False
+        err(f"cw: stats ledger: {e}. Check that $CW_LOG_DIR is writable; the run goes on")
     return True
 
 
@@ -731,7 +786,10 @@ def uv_sync(p: Plan) -> dict[str, str]:
     uv = shutil.which("uv") or "uv"
     rc = platform.run_limited([uv, "sync", "--frozen", "-q"], timeout=codex.UV_SYNC_SECONDS, cwd=wd)
     if rc != 0:
-        err(f"cw: uv sync failed in {p.workdir}")
+        err(
+            f"cw: uv sync failed in {p.workdir}. Run `uv sync --frozen` there to see why; the worker starts without "
+            "a synced .venv"
+        )
     tmp = os.environ.get("TMPDIR", "") or "/tmp"  # noqa: S108 - bin/cw's ${TMPDIR:-/tmp}
     return {"UV_NO_SYNC": "1", "UV_CACHE_DIR": f"{tmp}/cw-uv"}
 
@@ -826,7 +884,7 @@ def write_done(live: Live) -> None:
         try:
             platform.append_line(live.log.parent / contract.LEDGER, contract.serialize_ledger_run(entry))
         except OSError as e:  # the stats are a side note: never change the run's outcome
-            err(f"cw: stats ledger: {e}")
+            err(f"cw: stats ledger: {e}. Check that $CW_LOG_DIR is writable; the run goes on")
 
 
 def drop_live(p: Plan, live: Live) -> None:
@@ -857,7 +915,11 @@ def lock_baseline(o: Opts, workdir: str, logdir: Path) -> tuple[tuple[str, str],
     paths = [resolve(workdir, f) for f in o.lock]
     for f, path in zip(o.lock, paths, strict=True):
         if not path.exists():
-            raise Stop(USAGE_RC, f"cw: no such path to lock: {f}")
+            raise Stop(
+                USAGE_RC,
+                f"cw: no such path to lock: {f}. Fix the -L path (relative to the work dir) or drop -L; see: cw help "
+                "options",
+            )
     saved = logdir / "dirs" / f"{o.resume}.lock"
     if o.resume and saved.is_file():
         pairs = [ln.split("  ", 1) for ln in read_text(saved).splitlines() if "  " in ln]
@@ -875,12 +937,12 @@ def lock_setup(o: Opts, cfg: config.Config, task: str, logdir: Path) -> tuple[Op
     """-L (coder only), the CW_ACCEPT default for -T, and the -X warning: (options, task, lock baseline)."""
     lock: tuple[tuple[str, str], ...] = ()
     if o.lock and o.role != "coder":
-        err("cw: -L is ignored: only a coder has locked tests")
+        err("cw: -L is ignored: only a coder has locked tests. Use `cw coder -L PATH`, or drop -L")
         o = replace(o, lock=())
     if o.role == "coder" and not o.accept and cfg.accept:
         o = replace(o, accept=cfg.accept)
     if o.escalate and (o.role != "coder" or not o.accept):
-        err("cw: -X is ignored without -T on a coder")
+        err("cw: -X is ignored without -T on a coder. Add -T 'CMD' (or set CW_ACCEPT), or drop -X")
     if o.lock:
         lock = lock_baseline(o, o.dir, logdir)
         task += f"\n\nLocked: {', '.join(o.lock)}: tests the lead wrote; make them pass, do not edit them."
@@ -972,7 +1034,7 @@ def provider_hop(p: Plan, live: Live, prober: Prober, argv: Sequence[str]) -> in
         spec = prompts.CONTINUE_LIMIT if sid else p.spec
         return rerun.again([*argv, "-r", sid], spec, {"CW_SKIP": skip, "CW_CONT": "1"})
     if live.tree0 and live.tree1 != live.tree0:
-        err(f"cw: {provider} stopped ({dry}) with file changes; not rerunning. Hand the tree to a fresh worker.")
+        err(f"cw: {provider} stopped ({dry}) with file changes; not rerunning. {routing.HANDOFF}")
     return None
 
 
@@ -1009,7 +1071,10 @@ def no_json(p: Plan, live: Live) -> int:
     write_done(live)
     drop_live(p, live)
     hint = "; raise -t or CW_TIMEOUT" if live.rc == platform.TIMEOUT_RC else ""
-    err(f"cw: worker produced no JSON (rc={live.rc}, 142 = timeout){hint}")
+    err(
+        f"cw: worker produced no JSON (rc={live.rc}, 142 = timeout){hint}; read the log below, then resume with -r "
+        "SID; see: cw help exit-codes"
+    )
     tail = accept.tail(run_file(live.log, "err"), 5)
     if tail:
         err(tail)
@@ -1174,14 +1239,14 @@ def finish(p: Plan, live: Live, prober: Prober, argv: Sequence[str]) -> int:  # 
 def read_task(o: Opts) -> str:
     if sys.stdin is None or sys.stdin.isatty():
         if o.role != "reviewer":
-            raise Stop(USAGE_RC, "cw: task must come on stdin")
+            raise Stop(USAGE_RC, TASK_STDIN)
         task = ""
     else:
         task = cmdsub(sys.stdin.buffer.read().decode("utf-8", errors="replace"))
     if o.role == "reviewer" and not task:
         task = "Review the diff below."
     if not task:
-        raise Stop(USAGE_RC, "cw: empty task")
+        raise Stop(USAGE_RC, "cw: empty task. Put the task text on stdin: cw coder < task.md; see: cw help roles")
     return task
 
 
@@ -1201,7 +1266,11 @@ def work_dir(o: Opts, cfg: config.Config, logdir: Path) -> str:
     if o.wtname and o.role == "reviewer":
         rc, path = self_run("cwwt", "path", o.wtname, cwd=o.dir)
         if rc != 0:
-            raise Stop(USAGE_RC, f"cw: no worktree {o.wtname} to review")
+            raise Stop(
+                USAGE_RC,
+                f"cw: no worktree {o.wtname} to review. Create it with `cwwt create {o.wtname}` or run a coder with "
+                f"-W {o.wtname} first; list: `cwwt list`",
+            )
         return cmdsub(path)
     if o.wtname and o.dry:
         return str(dry_worktree(o, cfg))
@@ -1209,7 +1278,11 @@ def work_dir(o: Opts, cfg: config.Config, logdir: Path) -> str:
         keep = [x for k in o.keep for x in ("-K", k)]
         rc, path = self_run("cwwt", "create", o.wtname, *keep, cwd=o.dir)
         if rc != 0:
-            raise Stop(USAGE_RC, "cw: worktree setup failed")
+            raise Stop(
+                USAGE_RC,
+                f"cw: worktree setup failed for -W {o.wtname} (cwwt said why above). Fix that, drop -W, or check "
+                "`cwwt list`; see: cw help fleet",
+            )
         return cmdsub(path)
     saved = logdir / "dirs" / o.resume
     if o.resume and not o.dir_set and saved.is_file():
@@ -1219,7 +1292,11 @@ def work_dir(o: Opts, cfg: config.Config, logdir: Path) -> str:
 
 def build_plan(argv: Sequence[str]) -> tuple[Plan, Prober]:
     if shutil.which("claude") is None:
-        raise Stop(USAGE_RC, "cw: needs claude on PATH")
+        raise Stop(
+            USAGE_RC,
+            "cw: needs claude on PATH. Install Claude Code, check `command -v claude`, then run `cw doctor`; see: cw "
+            "help doctor",
+        )
     o = parse_args(argv)
     validate(o, dict(os.environ))
     try:
@@ -1228,7 +1305,7 @@ def build_plan(argv: Sequence[str]) -> tuple[Plan, Prober]:
         raise Stop(USAGE_RC, f"cw: {e}") from e
     schema = compact_schema(o)
     if o.role != "reviewer" and (sys.stdin is None or sys.stdin.isatty()):
-        raise Stop(USAGE_RC, "cw: task must come on stdin")
+        raise Stop(USAGE_RC, TASK_STDIN)
     tmo = int(o.tmo) if o.tmo else cfg.timeout or (3600 if o.role == "coder" else 1200)
     task = read_task(o)
     logdir = config.log_dir(cfg)

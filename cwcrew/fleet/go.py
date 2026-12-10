@@ -21,7 +21,7 @@ from cwcrew.out import err, out
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-USAGE = "usage: cwgo [-d] [-A] NAME scout|coder|reviewer [cw options...] [-- spec.md...]"
+USAGE = "usage: cwgo [-d] [-A] NAME scout|coder|reviewer [cw options...] [-- spec.md...] < task; see: cw help fleet"
 NAME_OK = re.compile(r"[A-Za-z0-9._-]+")
 SETTINGS = ("CW_FLEET", "CW_APPLY_", "CW_ACCEPT_", "CW_LOG_DIR")
 LOCK_WAIT = 7200
@@ -62,7 +62,7 @@ def parse_args(argv: Sequence[str]) -> Options:
         raise GoError(USAGE)
     name = rest.pop(0)
     if not NAME_OK.fullmatch(name):
-        msg = f"bad name: {name}"
+        msg = f"bad name: {name}. Use letters, digits, . _ - only (e.g. fix1); see: cw help fleet"
         raise GoError(msg)
     args: list[str] = []
     files: list[str] = []
@@ -431,11 +431,14 @@ def run(argv: Sequence[str]) -> int:
     if opts.auto:
         worktree, accept = option_value(opts.args, "-W"), option_value(opts.args, "-T")
         if not (opts.args[:1] == ("coder",) and worktree and accept):
-            msg = "-A needs role coder with both -W <name> and -T <cmd>"
+            msg = (
+                "-A needs role coder with both -W NAME and -T CMD, e.g. cwgo -A fix1 coder -W fix1 -T 'make test'; "
+                "see: cw help fleet"
+            )
             raise GoError(msg)
         top = config.project_root(Path.cwd())
         if top is None:
-            msg = "-A needs a git repo"
+            msg = "-A needs a git repo. Run cwgo from inside the repo (cd there), or drop -A; see: cw help fleet"
             raise GoError(msg)
         root = top
     fleet = config.fleet_dir(cfg)

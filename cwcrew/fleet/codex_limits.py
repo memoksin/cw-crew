@@ -17,6 +17,9 @@ if TYPE_CHECKING:
 
 TIMEOUT_SECONDS = 15.0
 NO_ANSWER = 4
+NO_ANSWER_MSG = (
+    "cwcodex: codex gave no limits reply. Sign in with `codex login`, then rerun `cwcodex`; see: cw help providers"
+)
 REQUESTS = (
     '{"id":1,"method":"initialize","params":{"clientInfo":{"name":"cw","title":"cw","version":"0"}}}\n'
     '{"method":"initialized"}\n{"id":2,"method":"account/rateLimits/read","params":{}}\n'
@@ -59,16 +62,22 @@ def ask_app_server() -> str | None:
 def main(argv: Sequence[str]) -> int:
     _ = argv
     if shutil.which("codex") is None:
-        err("cwcodex: needs codex on PATH")
+        err(
+            "cwcodex: needs codex on PATH. Install the codex CLI and sign in, check `command -v codex`; see: cw help "
+            "providers"
+        )
         return 2
     reply = ask_app_server()
     if reply is None:
+        err(NO_ANSWER_MSG)
         return NO_ANSWER
     try:
         limits = contract.parse_rate_limits_reply(reply)
     except contract.ContractError:
+        err(NO_ANSWER_MSG)
         return NO_ANSWER
     if limits is None:
+        err(NO_ANSWER_MSG)
         return NO_ANSWER
     out(json.dumps({"five": limits.five, "week": limits.week, "plan": limits.plan}, separators=(",", ":")) + "\n")
     return 0

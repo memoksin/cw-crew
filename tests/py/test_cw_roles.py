@@ -137,7 +137,10 @@ def test_no_json_message_goes_to_stderr_with_the_timeout_hint(env: Env) -> None:
 def test_timeout_flag_must_be_a_positive_integer(env: Env) -> None:
     r = env.run("cw", "coder", "-t", "10m", stdin="x")
     assert r.rc == USAGE
-    assert "cw: -t takes seconds, got '10m'" in r.err.splitlines()
+    assert (
+        "cw: -t takes seconds, got '10m'. Use a positive whole number, e.g. -t 600; see: cw help options"
+        in r.err.splitlines()
+    )
 
 
 def test_tier_flag_names_the_flag_and_valid_tiers(env: Env) -> None:

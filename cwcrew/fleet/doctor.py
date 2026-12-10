@@ -19,7 +19,7 @@ from cwcrew.providers.probe import Prober
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-USAGE: Final = "usage: cw doctor [--json]"
+USAGE: Final = "usage: cw doctor [--json]; see: cw help doctor"
 MIN_PYTHON: Final = (3, 11)
 VERSION_SECONDS: Final = 10
 LEVELS: Final = ("OK", "WARN", "FAIL")

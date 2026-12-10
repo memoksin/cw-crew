@@ -66,7 +66,10 @@ def main(argv: Sequence[str]) -> int:
     cfg = config.current_for("CW_FLEET", "CW_LOG_DIR")
     fleet = config.fleet_dir(cfg)
     if not fleet.is_dir():
-        err(f"cwls: no fleet at {fleet}")
+        err(
+            f"cwls: no fleet at {fleet}. Start a worker with `cwgo NAME ROLE`, or point CW_FLEET at the right dir; "
+            "see: cw help fleet"
+        )
         return 2
     log_dir = config.log_dir(cfg)
     resume_map = resumes(log_dir)

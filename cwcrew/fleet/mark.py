@@ -13,7 +13,7 @@ from cwcrew.out import err, out
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-USAGE: Final = 'usage: cwmark NAME|SID|LOGBASE ok|bad ["note"]'
+USAGE: Final = 'usage: cwmark NAME|SID|LOGBASE ok|bad ["note"]; see: cw help fleet'
 MIN_ARGS, MAX_ARGS = 2, 3
 
 
@@ -87,7 +87,7 @@ def main(argv: Sequence[str]) -> int:
     target, verdict = argv[0], argv[1]
     note = argv[2] if len(argv) > MIN_ARGS else ""
     if verdict not in ("ok", "bad"):
-        err("cwmark: verdict must be 'ok' or 'bad'")
+        err(f"cwmark: verdict must be 'ok' or 'bad', got '{verdict}'. Example: cwmark {target} ok; see: cw help fleet")
         return 2
     cfg = config.current_for("CW_FLEET", "CW_LOG_DIR")
     logdir = str(config.log_dir(cfg))
@@ -95,14 +95,20 @@ def main(argv: Sequence[str]) -> int:
     base = find_base(fleet, logdir, target)
     name = Path(base).name if base else Path(target).name.rsplit(".", 1)[0]
     if base is None and not in_ledger(Path(logdir), name):
-        err(f"cwmark: run '{target}' not found")
+        err(
+            f"cwmark: run '{target}' not found. Pass a worker NAME from `cwls`, a session id, or a log base in "
+            "$CW_LOG_DIR; see: cw help files"
+        )
         return 2
     if base is not None:
         body = contract.serialize_verdict(contract.Verdict(ok=verdict == "ok", note=note, t=int(time.time())))
         try:
             _ = Path(f"{base}.verdict").write_text(body, encoding="utf-8", newline="")
         except OSError:
-            err(f"cwmark: could not write '{base}.verdict'")
+            err(
+                f"cwmark: could not write '{base}.verdict'. Check that $CW_LOG_DIR is writable, then rerun the same "
+                "cwmark"
+            )
             return 1
     try:
         Path(logdir).mkdir(parents=True, exist_ok=True)
@@ -111,7 +117,10 @@ def main(argv: Sequence[str]) -> int:
             contract.serialize_ledger_mark(contract.LedgerMark(name, verdict == "ok", note)),
         )
     except OSError:
-        err(f"cwmark: could not append to '{contract.LEDGER}'")
+        err(
+            f"cwmark: could not append to '{contract.LEDGER}'. Check that $CW_LOG_DIR is writable, then rerun the "
+            "same cwmark"
+        )
         return 1
     out(f"cwmark: {name} {verdict}\n")
     return 0

@@ -46,13 +46,16 @@ def find_root(chain: Sequence[int]) -> int | None:
 
 def main(argv: Sequence[str]) -> int:  # noqa: C901 - one verdict per PID, as in bash
     if not argv:
-        err("usage: cwkill PID...")
+        err("usage: cwkill PID... (PIDs of processes your worker started); see: cw help safety")
         return USAGE
     me = os.getpid()
     chain = platform.ancestors(me)
     root = find_root(chain)
     if root is None:
-        err("cwkill: not running under a cw worker; refused")
+        err(
+            "cwkill: not running under a cw worker; refused. Run it from inside a cw worker, or stop the process "
+            "yourself; see: cw help safety"
+        )
         return REFUSED
     # Only the environment may widen the allow list: a repo's cw.json must not.
     prefixes = config.load({"CW_KILL_ALLOW": os.environ.get("CW_KILL_ALLOW", "")}, None, None).kill_allow
@@ -60,28 +63,34 @@ def main(argv: Sequence[str]) -> int:  # noqa: C901 - one verdict per PID, as in
     rc = OK
     for raw in argv:
         if not is_pid(raw):
-            err(f"cwkill: {raw}: not a PID")
+            err(f"cwkill: {raw}: not a PID. Pass numeric PIDs, e.g. cwkill 12345; see: cw help safety")
             rc = USAGE
             continue
         pid = int(raw)
         if pid <= 1:
-            err(f"cwkill: {raw}: refused")
+            err(
+                f"cwkill: {raw}: refused (PID 1 or lower). Pass the PID of a process your worker started; see: cw "
+                "help safety"
+            )
             rc = REFUSED
             continue
         if pid in own:
-            err(f"cwkill: {raw} is this worker itself; refused")
+            err(
+                f"cwkill: {raw} is this worker itself; refused. Kill only child processes it started; see: cw help "
+                "safety"
+            )
             rc = REFUSED
             continue
         command = platform.command_of(pid)
         if command is None:
-            err(f"cwkill: {raw}: no such process")
+            err(f"cwkill: {raw}: no such process. It already ended; check the PID with `ps`")
             rc = FAIL
             continue
         ok = root in platform.ancestors(pid) or allowed_by_prefix(command, prefixes)
         if not ok:
             err(
                 f"cwkill: {raw} ({command[:_SHOWN]}) was not started by this worker; refused. "
-                "Ask with PERMISSION if it must stop."
+                "Ask with PERMISSION if it must stop, or add its command prefix to CW_KILL_ALLOW; see: cw help safety"
             )
             rc = REFUSED
             continue

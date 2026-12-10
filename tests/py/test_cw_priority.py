@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from cwcrew.providers import api, codex
+from cwcrew.routing import HANDOFF
 from tests.py.harness import FAIL, OK, USAGE, Result
 
 if TYPE_CHECKING:
@@ -144,7 +145,7 @@ def test_fallback_401_failure_does_not_hop(env: Env) -> None:
     r = cw(env, "coder", FAKE_RAW=raw)
     assert r.rc != OK
     assert env.calls() == ["api "]
-    assert "cw: api failed (auth); not falling back" in err_lines(r)
+    assert any(ln.startswith("cw: api failed (auth); not falling back. Sign in again") for ln in err_lines(r))
     assert not hopped(r)
 
 
@@ -320,7 +321,7 @@ def test_codex_dry_with_edits_still_stops_for_the_lead(env: Env) -> None:
     assert r.rc != OK
     assert not started(env, "args")
     assert "usage_limit" in r.err
-    assert "cw: codex stopped (usage_limit) with file changes; not rerunning. Hand the tree to a fresh worker." in r.err
+    assert f"cw: codex stopped (usage_limit) with file changes; not rerunning. {HANDOFF}" in r.err
 
 
 def test_unknown_provider_exits_2_before_any_model_call(env: Env) -> None:

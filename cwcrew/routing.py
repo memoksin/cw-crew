@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
+from typing import Final
 
 from cwcrew.failure import Failure
 
@@ -34,6 +35,12 @@ class SessionKind(StrEnum):
 _CODEX_FAMILY = {1: "luna", 2: "sol", 3: "astra"}
 _CODEX_FALLBACK = {"luna": "gpt-6-luna", "sol": "gpt-6.2-sol", "astra": "gpt-6.2-astra"}
 _LAST_LEVEL = 3
+HANDOFF: Final = "Hand the tree to a fresh worker: rerun in the same dir with -P claude (or another provider)."
+_FAIL_NEXT = {
+    Failure.AUTH: "Sign in again (`claude` login, or check CW_API_KEY with `cw doctor`), then rerun with -r SID.",
+    Failure.REFUSAL: "Reword the task so it asks for allowed work, then rerun.",
+    Failure.UNKNOWN: "Read the run log named in the meta line (log=...), fix the cause, then rerun with -r SID.",
+}
 _DRY = {Failure.LIMIT: "usage_limit", Failure.MODEL: "model_unavailable"}
 
 
@@ -361,12 +368,16 @@ def _stop_message(decision: Decision, failure: Failure, *, tree_changed: bool) -
     p, r = decision.provider, decision.request
     if p in (Provider.CODEX, Provider.AGY):
         if failure in _DRY and not r.resume_id and tree_changed and r.role is Role.CODER:
-            return f"{p} stopped ({_DRY[failure]}) with file changes; not rerunning. Hand the tree to a fresh worker."
+            return f"{p} stopped ({_DRY[failure]}) with file changes; not rerunning. {HANDOFF}"
         return ""
     if failure is Failure.MODEL:
-        return f"{p} cannot use model {decision.model}; check the CW_*_MODEL settings; not falling back"
+        return (
+            f"{p} cannot use model {decision.model}; check the CW_*_MODEL settings; not falling back. Set "
+            "CW_SCOUT_MODEL / CW_CODER_MODEL / CW_REVIEWER_MODEL to a model this account can use, "
+            "or force another provider with -P; see: cw help config"
+        )
     if failure in (Failure.AUTH, Failure.REFUSAL, Failure.UNKNOWN):
-        return f"{p} failed ({failure.value}); not falling back"
+        return f"{p} failed ({failure.value}); not falling back. {_FAIL_NEXT[failure]}"
     return ""
 
 

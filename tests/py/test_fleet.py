@@ -211,7 +211,7 @@ def test_cwwait_refusal_mentions_run_in_background(env: Env) -> None:
         check=False,
     )
     assert done.returncode == USAGE
-    assert "run_in_background, no redirect" in done.stderr
+    assert "in the background without redirecting stdout" in done.stderr
 
 
 @pytest.mark.cmd("cwls")

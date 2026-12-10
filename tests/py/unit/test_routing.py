@@ -8,6 +8,7 @@ from hypothesis import strategies as st
 
 from cwcrew.failure import Failure
 from cwcrew.routing import (
+    HANDOFF,
     AgyReading,
     ApiReading,
     ClaudeModels,
@@ -314,9 +315,7 @@ def test_codex_and_agy_hop_fresh_on_limit_and_model() -> None:
 def test_codex_hop_blocked_by_edits_or_resume() -> None:
     d = decided(choose(req(priority=(Provider.CODEX, Provider.CLAUDE)), good_readings()))
     s = next_after(d, Failure.LIMIT, tree_changed=True)
-    assert s == Stop(
-        Failure.LIMIT, "codex stopped (usage_limit) with file changes; not rerunning. Hand the tree to a fresh worker."
-    )
+    assert s == Stop(Failure.LIMIT, f"codex stopped (usage_limit) with file changes; not rerunning. {HANDOFF}")
     s = next_after(d, Failure.MODEL, tree_changed=True)
     assert isinstance(s, Stop)
     assert "codex stopped (model_unavailable) with file changes" in s.message
@@ -336,9 +335,14 @@ def test_codex_hop_blocked_by_edits_or_resume() -> None:
 def test_claude_family_stops_on_model_auth_refusal_unknown() -> None:
     d = decided(choose(req(priority=(Provider.API, Provider.CLAUDE)), good_readings()))
     s = next_after(d, Failure.MODEL)
-    assert s == Stop(Failure.MODEL, "api cannot use model sonnet; check the CW_*_MODEL settings; not falling back")
+    assert isinstance(s, Stop)
+    assert s.failure is Failure.MODEL
+    assert s.message.startswith("api cannot use model sonnet; check the CW_*_MODEL settings; not falling back. ")
+    assert "-P" in s.message
     for f in (Failure.AUTH, Failure.REFUSAL, Failure.UNKNOWN):
-        assert next_after(d, f) == Stop(f, f"api failed ({f.value}); not falling back")
+        s = next_after(d, f)
+        assert isinstance(s, Stop)
+        assert s.message.startswith(f"api failed ({f.value}); not falling back. ")
 
 
 def test_none_and_turns_are_not_hops() -> None:

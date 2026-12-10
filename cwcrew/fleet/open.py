@@ -11,7 +11,7 @@ from cwcrew.out import err, out
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-CLOSE_USAGE = "usage: cwopen -x NAME..."
+CLOSE_USAGE = "usage: cwopen -x NAME... (names from `cwopen`); see: cw help safety"
 LINE_MAX = 400
 
 
@@ -93,7 +93,10 @@ def close_requests(fleet: Path, log_dir: Path, names: Sequence[str]) -> int:
     for n in names:
         ask = ask_of(fleet / f"{n}.err")
         if ask is None:
-            err(f"cwopen: no finished worker {n}")
+            err(
+                f"cwopen: no finished worker {n}. Names are listed by `cwls`; a running worker cannot be closed; "
+                "see: cw help safety"
+            )
             rc = 1
             continue
         if not ask.exists():

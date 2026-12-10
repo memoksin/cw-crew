@@ -41,7 +41,7 @@ def main(argv: Sequence[str]) -> int:
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(encoding="utf-8", newline=newline)
     if not argv:
-        err(f"usage: python -m cwcrew <command> [args...]; commands: {', '.join(sorted(COMMANDS))}")
+        err(f"usage: python -m cwcrew <command> [args...]; commands: {', '.join(sorted(COMMANDS))}; see: cw help")
         return 2
     name, rest = argv[0], argv[1:]
     if name in ("help", *help_.HELP_FLAGS):
