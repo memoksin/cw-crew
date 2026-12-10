@@ -61,6 +61,7 @@ Update later with `winget upgrade --all` and `claude plugin update cw-crew@cw-cr
 Ask Claude to delegate ("use workers", `/orchestrate`). By hand:
 
 ```sh
+cw doctor           # check this setup: one OK/WARN/FAIL line per check, exit 1 on FAIL (`--json` for agents)
 cw scout -f src/app.ts <<< "List every caller of parseConfig with file:line."
 cw coder -P api <<< "Use the API provider for this run."
 cwgo api coder -W api -T 'npm test' -- specs/common.md specs/api.md

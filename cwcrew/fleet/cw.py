@@ -52,6 +52,7 @@ from typing import TYPE_CHECKING, Final, cast
 
 from cwcrew import accept, classify, config, contract, platform, prompts, rerun, routing, runner, selfcall
 from cwcrew.failure import Failure
+from cwcrew.fleet import doctor
 from cwcrew.out import err, out
 from cwcrew.providers import CODER_ASK, HARD, RO_ALLOW, agy, claude, codex, deny_globs, deny_paths, sandbox_write
 from cwcrew.providers.probe import Prober
@@ -1259,6 +1260,8 @@ def run(argv: Sequence[str]) -> int:
 
 
 def main(argv: Sequence[str]) -> int:
+    if argv[:1] == ["doctor"]:
+        return doctor.main(argv[1:])
     try:
         return run(argv)
     except Stop as e:
