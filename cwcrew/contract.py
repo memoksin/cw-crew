@@ -506,7 +506,7 @@ def serialize_events(evs: tuple[Event, ...]) -> str:
     return "".join(serialize_event(e) + "\n" for e in evs)
 
 
-# --- .ask / .done / markers / one-line files ------------------------------------------------------------------------
+# --- .ask / .done / pid / verdict --------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
@@ -572,59 +572,6 @@ def serialize_done(d: Done) -> str:
 
 
 @dataclass(frozen=True, slots=True)
-class Marker:
-    """An empty file whose mtime is the data: `.hb`, `live/RUN`, `.api-spent`, `.archived`, `NAME.seen`."""
-
-
-def parse_marker(text: str) -> Marker:
-    if text:
-        _fail("a marker file is empty", text)
-    return Marker()
-
-
-def serialize_marker(_m: Marker) -> str:
-    return ""
-
-
-@dataclass(frozen=True, slots=True)
-class OneLine:
-    """`dirs/<sid>` (work dir), `dirs/<sid>.codex` (model slug), `dirs/<sid>.agy` (agy home), `.codex-models.plan`."""
-
-    value: str
-
-
-def parse_one_line(text: str) -> OneLine:
-    body = text.removesuffix("\n")
-    if not body or "\n" in body:
-        _fail("expected exactly one non-empty line", text)
-    return OneLine(value=body)
-
-
-def serialize_one_line(o: OneLine) -> str:
-    if not o.value or "\n" in o.value:
-        _fail("expected exactly one non-empty line", o.value)
-    return f"{o.value}\n"
-
-
-@dataclass(frozen=True, slots=True)
-class Lead:
-    """`dirs/lead-<session>`: ms epoch the pane wrote (no newline); only its mtime is read."""
-
-    epoch_ms: int
-
-
-def parse_lead(text: str) -> Lead:
-    body = text.strip()
-    if not re.fullmatch(r"\d+", body):
-        _fail("expected an ms epoch", text)
-    return Lead(epoch_ms=int(body))
-
-
-def serialize_lead(lead: Lead) -> str:
-    return str(lead.epoch_ms)
-
-
-@dataclass(frozen=True, slots=True)
 class Pid:
     """`NAME.pid`, `NAME.rv.pid`: integer + newline."""
 
@@ -638,25 +585,6 @@ def parse_pid(text: str) -> Pid:
     return Pid(pid=int(body))
 
 
-def serialize_pid(p: Pid) -> str:
-    return f"{p.pid}\n"
-
-
-@dataclass(frozen=True, slots=True)
-class TextFile:
-    """Free text kept as is: `.accept`, `NAME.task`, `NAME.out`, `NAME.rv.out`."""
-
-    text: str
-
-
-def parse_text(text: str) -> TextFile:
-    return TextFile(text=text)
-
-
-def serialize_text(t: TextFile) -> str:
-    return t.text
-
-
 @dataclass(frozen=True, slots=True)
 class Verdict:
     """`.verdict` (cwmark). Only `ok` is read by cwstats."""
@@ -665,11 +593,6 @@ class Verdict:
     note: str = ""
     t: int = 0
     extra: Extras = ()
-
-
-def parse_verdict(text: str) -> Verdict:
-    o = _parse_object(text)
-    return Verdict(ok=o.bool_("ok"), note=o.str_("note", ""), t=o.int_("t", 0), extra=o.rest())
 
 
 def serialize_verdict(v: Verdict) -> str:
@@ -703,9 +626,6 @@ def parse_codex_limits(text: str) -> CodexLimits:
 def serialize_codex_limits(lim: CodexLimits) -> str:
     d: dict[str, JsonValue] = {"five": lim.five, "week": lim.week, "plan": lim.plan}
     return _dumps(_merge(d, lim.extra, ("five", "week", "plan"), lim.plan)) + "\n"
-
-
-CODEX_MODEL_KEYS: Final = ("slug", "visibility", "context_window", "effective_context_window_percent")
 
 
 @dataclass(frozen=True, slots=True)
@@ -756,25 +676,6 @@ def parse_codex_models(text: str) -> CodexModels:
     return CodexModels(models=tuple(_parse_codex_model(m, line) for m in models), wrapped=True, extra=o.rest())
 
 
-def serialize_codex_models(m: CodexModels) -> str:
-    items: list[JsonValue] = []
-    for x in m.models:
-        d: dict[str, JsonValue] = {"slug": x.slug}
-        _put(d, "visibility", x.visibility)
-        _put(d, "context_window", x.context_window)
-        _put(d, "effective_context_window_percent", x.effective_context_window_percent)
-        items.append(_merge(d, x.extra, CODEX_MODEL_KEYS, x.slug))
-    if not m.wrapped:
-        if m.extra:
-            _fail("a bare model array cannot carry extra fields", str(m.extra))
-        return _dumps_any(items) + "\n"
-    return _dumps(_merge({"models": items}, m.extra, ("models",), "models")) + "\n"
-
-
-def _dumps_any(v: JsonValue) -> str:
-    return json.dumps(v, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-
-
 @dataclass(frozen=True, slots=True)
 class AgyUsageRow:
     """`bucket<TAB>label<TAB>NN%<TAB>reset`: `remaining` is percent REMAINING; `reset` (ISO) is unread."""
@@ -812,19 +713,6 @@ def parse_agy_usage(text: str) -> AgyUsage:
             )
         )
     return AgyUsage(rows=tuple(rows))
-
-
-def serialize_agy_usage(u: AgyUsage) -> str:
-    out: list[str] = []
-    for r in u.rows:
-        cols = [r.bucket, r.label, f"{r.remaining}%"]
-        if r.reset is not None:
-            cols.append(r.reset)
-        line = "\t".join(cols)
-        if "\n" in line or "\t" in r.bucket + r.label or (r.reset is not None and "\t" in r.reset):
-            _fail("a TSV field holds a tab or newline", line)
-        out.append(line + "\n")
-    return "".join(out)
 
 
 # --- .json (result, Claude shape) -----------------------------------------------------------------------------------
@@ -1293,15 +1181,6 @@ def serialize_err_line(line: ErrLine) -> str:  # noqa: C901
     if parse_err_line(text) != line:
         _fail("value does not survive its own serialization", text)
     return text
-
-
-def parse_err(text: str) -> tuple[ErrLine, ...]:
-    """Every non-blank line; `[cw ...]` lines that match no format raise, other lines are `Note`s."""
-    return tuple(parse_err_line(ln) for ln in text.split("\n") if ln.strip())
-
-
-def serialize_err(lines: tuple[ErrLine, ...]) -> str:
-    return "".join(serialize_err_line(ln) + "\n" for ln in lines)
 
 
 def parse_cw_copy(text: str) -> tuple[str, ...]:

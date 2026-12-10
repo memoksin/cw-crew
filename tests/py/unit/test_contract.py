@@ -41,47 +41,56 @@ def _pair(parse: Callable[[str], T], ser: Callable[[T], str]) -> Pair:
 #   events.codex.jsonl: codex `result` puts cin,nin before out; the claude/agy order (out first) is canonical.
 #   result.*.json: key order differs per provider (and the limit rewrite appends is_error); equal as JSON.
 GOLDEN: dict[str, tuple[Pair, bool]] = {
-    "accept.txt": (_pair(c.parse_text, c.serialize_text), True),
-    "agy-usage.tsv": (_pair(c.parse_agy_usage, c.serialize_agy_usage), True),
     "ask.permission.txt": (_pair(c.parse_ask, c.serialize_ask), True),
     "ask.question.txt": (_pair(c.parse_ask, c.serialize_ask), False),
     "codex-limits.json": (_pair(c.parse_codex_limits, c.serialize_codex_limits), True),
-    "codex-models.json": (_pair(c.parse_codex_models, c.serialize_codex_models), True),
-    "codex-models.plan.txt": (_pair(c.parse_one_line, c.serialize_one_line), True),
-    "dirs.lead-session.txt": (_pair(c.parse_lead, c.serialize_lead), True),
-    "dirs.sid.agy.txt": (_pair(c.parse_one_line, c.serialize_one_line), True),
-    "dirs.sid.codex.txt": (_pair(c.parse_one_line, c.serialize_one_line), True),
-    "dirs.sid.txt": (_pair(c.parse_one_line, c.serialize_one_line), True),
     "done.txt": (_pair(c.parse_done, c.serialize_done), True),
-    "err.fleet.txt": (_pair(c.parse_err, c.serialize_err), True),
     "events.agy.jsonl": (_pair(c.parse_events, c.serialize_events), True),
     "events.claude.jsonl": (_pair(c.parse_events, c.serialize_events), True),
     "events.codex.jsonl": (_pair(c.parse_events, c.serialize_events), False),
-    "fleet.NAME.out": (_pair(c.parse_text, c.serialize_text), True),
-    "fleet.NAME.pid": (_pair(c.parse_pid, c.serialize_pid), True),
-    "fleet.NAME.rv.log": (_pair(c.parse_err, c.serialize_err), True),
-    "fleet.NAME.rv.out": (_pair(c.parse_text, c.serialize_text), True),
-    "fleet.NAME.rv.pid": (_pair(c.parse_pid, c.serialize_pid), True),
-    "fleet.NAME.seen": (_pair(c.parse_marker, c.serialize_marker), True),
-    "fleet.NAME.task": (_pair(c.parse_text, c.serialize_text), True),
-    "hb.txt": (_pair(c.parse_marker, c.serialize_marker), True),
-    "live.marker": (_pair(c.parse_marker, c.serialize_marker), True),
     "meta.coder.agy.json": (_pair(c.parse_meta, c.serialize_meta), True),
     "meta.coder.json": (_pair(c.parse_meta, c.serialize_meta), True),
     "meta.jev.json": (_pair(c.parse_meta, c.serialize_meta), True),
     "meta.resume.json": (_pair(c.parse_meta, c.serialize_meta), True),
     "meta.scout.codex.json": (_pair(c.parse_meta, c.serialize_meta), True),
-    "metaline.txt": (_pair(c.parse_err, c.serialize_err), True),
     "result.claude.json": (_pair(c.parse_result, c.serialize_result), False),
     "result.codex.json": (_pair(c.parse_result, c.serialize_result), False),
     "result.provider-limit.codex.json": (_pair(c.parse_result, c.serialize_result), False),
     "result.provider-limit.json": (_pair(c.parse_result, c.serialize_result), False),
-    "verdict.json": (_pair(c.parse_verdict, c.serialize_verdict), True),
 }
 
 
-def test_every_fixture_has_a_golden_entry() -> None:
-    assert sorted(p.name for p in FIXTURES.iterdir() if not p.name.startswith(".")) == sorted(GOLDEN)
+# Fixtures read by a value test below (parse only), and fixtures that document a file only another process
+# (the pane, bash, a provider CLI) reads: no Python parser pins them.
+PARSE_ONLY = {"agy-usage.tsv", "codex-models.json", "err.fleet.txt", "metaline.txt"}
+DOC_ONLY = {
+    "accept.txt",
+    "codex-models.plan.txt",
+    "dirs.lead-session.txt",
+    "dirs.sid.agy.txt",
+    "dirs.sid.codex.txt",
+    "dirs.sid.txt",
+    "fleet.NAME.out",
+    "fleet.NAME.pid",
+    "fleet.NAME.rv.log",
+    "fleet.NAME.rv.out",
+    "fleet.NAME.rv.pid",
+    "fleet.NAME.seen",
+    "fleet.NAME.task",
+    "hb.txt",
+    "live.marker",
+    "verdict.json",
+}
+
+
+def errs(name: str) -> tuple[c.ErrLine, ...]:
+    return tuple(c.parse_err_line(ln) for ln in fx(name).split("\n") if ln.strip())
+
+
+def test_every_fixture_has_an_entry() -> None:
+    assert sorted(p.name for p in FIXTURES.iterdir() if not p.name.startswith(".")) == sorted(
+        {*GOLDEN, *PARSE_ONLY, *DOC_ONLY}
+    )
 
 
 @pytest.mark.parametrize("name", sorted(GOLDEN))
@@ -111,7 +120,7 @@ def test_fixture_values() -> None:
     quota = c.parse_meta(fx("meta.scout.codex.json")).quota
     assert quota == c.Quota(home="codex", bucket="Codex", five=93, week=None)
     assert c.parse_meta(fx("meta.jev.json")).effort_src is c.EffortSrc.JEV
-    lines = c.parse_err(fx("metaline.txt"))
+    lines = errs("metaline.txt")
     first = lines[0]
     assert isinstance(first, c.MetaLine)
     assert first.accept == c.Accept(passed=True, rc=None)
@@ -136,9 +145,9 @@ def test_fixture_values() -> None:
     assert lines[8] == c.AskLine(sid=SID, q="Should the default be 3 or 5?")
     assert lines[9] == c.PermLine(sid=SID, req="Bash(npm test) -- needs the network")
     assert lines[10] == c.DeniedLine(tool="Bash", tool_input='{"command":"npm test"}')
-    note = c.parse_err(fx("err.fleet.txt"))[1]
+    note = errs("err.fleet.txt")[1]
     assert note == c.TurnLimitNote(seconds=900, sid=SID, left=1)
-    assert c.parse_err(fx("err.fleet.txt"))[0] == c.Note(text="cw: provider=codex")
+    assert errs("err.fleet.txt")[0] == c.Note(text="cw: provider=codex")
 
 
 def test_result_fixture_values() -> None:
@@ -169,7 +178,6 @@ def test_codex_models_array_and_wrapped_forms() -> None:
     bare = c.parse_codex_models('[{"slug":"x","visibility":"hide"}]')
     assert not bare.wrapped
     assert bare.models[0].context_window is None
-    assert c.serialize_codex_models(bare) == '[{"slug":"x","visibility":"hide"}]\n'
 
 
 def test_agy_usage_values() -> None:
@@ -178,7 +186,6 @@ def test_agy_usage_values() -> None:
     assert u.rows[1].remaining == 97
     short = c.parse_agy_usage("Gemini Models\tFive\t5%\n")
     assert short.rows[0].reset is None
-    assert c.serialize_agy_usage(short) == "Gemini Models\tFive\t5%\n"
 
 
 # --- tolerated variants (reader forms) -----------------------------------------------------------------------------
@@ -255,9 +262,8 @@ def test_events_keep_unknown_fields_and_kinds() -> None:
 
 
 def test_err_free_text_and_blank_lines() -> None:
-    lines = c.parse_err("cw: using sonnet\n\n[cw ASK sid= q=?]\n")
-    assert lines == (c.Note("cw: using sonnet"), c.AskLine(sid="", q="?"))
-    assert c.serialize_err(lines) == "cw: using sonnet\n[cw ASK sid= q=?]\n"
+    assert c.parse_err_line("cw: using sonnet") == c.Note("cw: using sonnet")
+    assert c.parse_err_line("[cw ASK sid= q=?]") == c.AskLine(sid="", q="?")
 
 
 def test_denied_line_may_contain_closing_bracket() -> None:
@@ -333,19 +339,10 @@ def test_bad_event_raises(text: str) -> None:
         (c.parse_done, "-1\n"),
         (c.parse_pid, "x\n"),
         (c.parse_pid, ""),
-        (c.parse_lead, ""),
-        (c.parse_lead, "12x"),
         (c.parse_ask, ""),
         (c.parse_ask, "\n"),
         (c.parse_ask, "QUESTION:  \n"),
         (c.parse_ask, "a\nb\n"),
-        (c.parse_one_line, ""),
-        (c.parse_one_line, "\n"),
-        (c.parse_one_line, "a\nb\n"),
-        (c.parse_marker, "x"),
-        (c.parse_verdict, "{}"),
-        (c.parse_verdict, '{"ok":"yes"}'),
-        (c.parse_verdict, "x"),
         (c.parse_codex_limits, "{}"),
         (c.parse_codex_limits, '{"five":"x","week":null,"plan":"p"}'),
         (c.parse_codex_limits, '{"five":1,"week":"x","plan":"p"}'),
@@ -403,8 +400,6 @@ def test_serialize_rejects_unwritable_values() -> None:
         _ = c.serialize_done(c.Done(rc=300))
     with pytest.raises(c.ContractError):
         _ = c.serialize_ask(c.Ask(kind=c.AskKind.QUESTION, text=""))
-    with pytest.raises(c.ContractError):
-        _ = c.serialize_one_line(c.OneLine(value="a\nb"))
     with pytest.raises(c.ContractError):
         _ = c.serialize_meta(
             c.Meta(role=c.Role.CODER, model="m", provider=c.Provider.CLAUDE, start=1, extra=(("name", 1),))
@@ -545,28 +540,6 @@ def test_done_round_trip(rc: int) -> None:
     assert c.parse_done(c.serialize_done(c.Done(rc=rc))) == c.Done(rc=rc)
 
 
-@given(small)
-def test_pid_and_lead_round_trip(n: int) -> None:
-    assert c.parse_pid(c.serialize_pid(c.Pid(n))) == c.Pid(n)
-    assert c.parse_lead(c.serialize_lead(c.Lead(epoch_ms=n))) == c.Lead(epoch_ms=n)
-
-
-@given(text_nl.filter(bool))
-def test_one_line_round_trip(v: str) -> None:
-    assert c.parse_one_line(c.serialize_one_line(c.OneLine(v))) == c.OneLine(v)
-
-
-@given(st.text(alphabet=st.characters(exclude_categories=("Cs",))))
-def test_text_round_trip(v: str) -> None:
-    assert c.parse_text(c.serialize_text(c.TextFile(v))) == c.TextFile(v)
-
-
-@given(st.booleans(), small)
-def test_verdict_round_trip(ok: bool, t: int) -> None:  # noqa: FBT001
-    v = c.Verdict(ok=ok, note="n", t=t)
-    assert c.parse_verdict(c.serialize_verdict(v)) == v
-
-
 num = st.integers(0, 100) | st.floats(0, 100, allow_nan=False)
 
 
@@ -574,34 +547,6 @@ num = st.integers(0, 100) | st.floats(0, 100, allow_nan=False)
 def test_codex_limits_round_trip(five: float, week: float | None, plan: str) -> None:
     lim = c.CodexLimits(five=five, week=week, plan=plan)
     assert c.parse_codex_limits(c.serialize_codex_limits(lim)) == lim
-
-
-model_s = st.builds(
-    c.CodexModel,
-    slug=text_nl,
-    visibility=opt_str,
-    context_window=opt_int,
-    effective_context_window_percent=opt_int,
-    extra=_extra(c.CODEX_MODEL_KEYS),
-)
-
-
-@given(st.lists(model_s, max_size=3), st.booleans())
-def test_codex_models_round_trip(models: list[c.CodexModel], wrapped: bool) -> None:  # noqa: FBT001
-    m = c.CodexModels(models=tuple(models), wrapped=wrapped)
-    assert c.parse_codex_models(c.serialize_codex_models(m)) == m
-
-
-tsv_word = st.text(alphabet=st.characters(exclude_characters="\t\n", exclude_categories=("Cs",)), min_size=1)
-row_s = st.builds(
-    c.AgyUsageRow, bucket=tsv_word, label=tsv_word, remaining=st.integers(0, 100), reset=st.none() | tsv_word
-)
-
-
-@given(st.lists(row_s, max_size=4))
-def test_agy_usage_round_trip(rows: list[c.AgyUsageRow]) -> None:
-    u = c.AgyUsage(rows=tuple(rows))
-    assert c.parse_agy_usage(c.serialize_agy_usage(u)) == u
 
 
 accept_s = (
@@ -660,12 +605,6 @@ cw_line_s = st.one_of(
 def test_cw_line_round_trip(line: c.ErrLine) -> None:
     text = c.serialize_err_line(line)
     assert c.parse_err_line(text) == line
-
-
-@given(st.lists(cw_line_s, max_size=5))
-def test_err_file_round_trip(lines: list[c.ErrLine]) -> None:
-    text = c.serialize_err(tuple(lines))
-    assert c.parse_err(text) == tuple(lines)
 
 
 @given(extras)
