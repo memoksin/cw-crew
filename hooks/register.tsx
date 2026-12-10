@@ -262,7 +262,11 @@ async function poll($: EngineInterface) {
     // The person can close the pane by hand: ask the engine, at most once a second, so the band comes back.
     if ((active || asking) && now - paneKick >= 1000) {
       paneKick = now
-      const is = (await $.ui.panes()).find((p) => p.id === PANE)?.isPlaced ?? false
+      // A host without panes() keeps the last answer rather than failing the whole poll.
+      const is = await $.ui.panes().then(
+        (ps) => ps.find((p) => p.id === PANE)?.isPlaced ?? false,
+        () => placed,
+      )
       if (is !== placed) {
         placed = is
         $.ui.invalidate('ui.render')
@@ -513,10 +517,6 @@ export const register: Register = (on) => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    if (!placed) {
-      placed = true
-      $.ui.invalidate('ui.render')
-    }
     await read($, slots)
     // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- `read` from the engine types resolves to an error type for linting (tsc types it fine)
     const sel = await read($, selected)

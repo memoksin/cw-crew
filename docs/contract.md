@@ -30,7 +30,7 @@ Conventions
 
 ### `.meta` (JSON object, one line)
 
-Written with `jq -nc`. Fixtures: `meta.coder.json`, `meta.scout.codex.json`, `meta.coder.agy.json`, `meta.resume.json`.
+One compact JSON object (`cwcrew/contract.py`). Fixtures: `meta.coder.json`, `meta.scout.codex.json`, `meta.coder.agy.json`, `meta.resume.json`.
 
 | Field | Type | Req | Notes |
 |---|---|---|---|

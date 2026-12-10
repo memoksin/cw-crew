@@ -93,7 +93,7 @@ List values are separated like `PATH`: `:`, or `;` on Windows.
 | `CW_API_KEY` | — | Anthropic API key for the `api` provider; billed per token |
 | `CW_API_KEYCHAIN` | — | macOS keychain item name to read the API key from |
 | `CW_DENY` | none | list of extra absolute paths and globs (an entry with `*` is a glob) denied to every worker, on top of the default credential dirs and secret globs (Claude: Read deny rules, plus Edit/Write for coders, kept under `-a`; Codex: filesystem deny) |
-| `CW_CODEX_ONLY_DENY` | none | list of absolute paths and globs denied only to Codex workers (data kept Claude-only) |
+| `CW_CODEX_ONLY_DENY` | none | list of absolute paths and globs denied only to Codex workers (data kept Claude-only). The removed `CW_CODEX_DENY` / `CW_CODEX_DENY_GLOBS` (and `CW_DENY_GLOBS` into `CW_DENY`) still apply; `cw doctor` warns |
 | `CW_CODEX_LUNA`, `CW_CODEX_SOL`, `CW_CODEX_ASTRA` | newest listed version of each family | pin the model behind each tier; defaults resolve from `codex debug models` (no tokens) |
 | `CW_MAX_TURNS` | 80 | coder turn limit |
 | `CW_TIMEOUT` | 3600 coder / 1200 scout, reviewer | seconds |
