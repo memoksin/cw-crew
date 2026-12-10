@@ -175,6 +175,32 @@ def _str_list(val: object, where: str) -> list[str]:
     return cast("list[str]", val)
 
 
+# Removed deny knobs still add to the list that replaced them: dropping them would silently widen access.
+LEGACY_ENV: Final = {
+    "CW_DENY_GLOBS": "deny",
+    "CW_CODEX_DENY": "codex_only_deny",
+    "CW_CODEX_DENY_GLOBS": "codex_only_deny",
+}
+LEGACY_KEYS: Final = {k.removeprefix("CW_").lower(): v for k, v in LEGACY_ENV.items()}
+# Removed knobs with nothing to carry: a cw.json that still names one keeps working.
+GONE_KEYS: Final = frozenset((
+    "jev", "jev_model", "jev_url", "jev_keychain", "jev_sure", "entrypoint", "exit_grace", "api_retry",
+    "codex_ttl", "agy_ttl", "codex_models_ttl", "wait_report", "rules_max", "accept_tmo", "apply_lines",
+    "apply_files",
+))  # fmt: skip
+
+
+def _legacy(key: str, val: tuple[str, ...]) -> tuple[str, ...]:
+    if not key.lower().endswith("_globs"):
+        return val
+    # a glob with no wildcard would read as a path now: keep it a glob, wider
+    return tuple(e if e.startswith("/") or any(c in e for c in "*?[") else f"**/{e}" for e in val)
+
+
+def _add(out: dict[str, object], name: str, val: object) -> None:
+    out[name] = cast("tuple[str, ...]", out[name]) + cast("tuple[str, ...]", val) if name in out else val
+
+
 def _read_doc(text: str | None, source: str) -> dict[str, object]:
     if text is None:
         return {}
@@ -187,18 +213,20 @@ def _read_doc(text: str | None, source: str) -> dict[str, object]:
     known = set(field_names(Config))
     out: dict[str, object] = {}
     for key, val in cast("dict[str, object]", doc).items():
+        if key in GONE_KEYS:
+            continue
+        if key in LEGACY_KEYS:
+            name = LEGACY_KEYS[key]
+            _add(
+                out,
+                name,
+                _legacy(key, cast("tuple[str, ...]", _from_json(_SPECS[name], val, f"{source}: {key}"))),
+            )
+            continue
         if key not in known:
             raise _err(source, f"unknown key {key!r}")
-        out[key] = _from_json(_SPECS[key], val, f"{source}: {key}")
+        _add(out, key, _from_json(_SPECS[key], val, f"{source}: {key}"))
     return out
-
-
-# Removed deny knobs still add to the list that replaced them: dropping them would silently widen access.
-LEGACY_ENV: Final = {
-    "CW_DENY_GLOBS": "deny",
-    "CW_CODEX_DENY": "codex_only_deny",
-    "CW_CODEX_DENY_GLOBS": "codex_only_deny",
-}
 
 
 def _read_env(env: Mapping[str, str]) -> dict[str, object]:
@@ -206,19 +234,14 @@ def _read_env(env: Mapping[str, str]) -> dict[str, object]:
     for var, name in LEGACY_ENV.items():
         raw = env.get(var)
         if raw:
-            old = cast("tuple[str, ...]", out.get(name, ()))
-            new = cast("tuple[str, ...]", _from_env(_SPECS[name], raw, f"env {var}"))
-            if var.endswith("_GLOBS"):  # a glob with no wildcard would read as a path now: keep it a glob, wider
-                new = tuple(e if any(c in e for c in "*?[") else f"**/{e}" for e in new)
-            out[name] = old + new
+            _add(out, name, _legacy(var, cast("tuple[str, ...]", _from_env(_SPECS[name], raw, f"env {var}"))))
     for name in field_names(Config):
         spec = _SPECS[name]
         var = ENV_PREFIX + name.upper()
         raw = env.get(var)
         if raw is None or (raw == "" and not spec.keep_empty):
             continue
-        val = _from_env(spec, raw, f"env {var}")
-        out[name] = cast("tuple[str, ...]", out[name]) + cast("tuple[str, ...]", val) if name in out else val
+        _add(out, name, _from_env(spec, raw, f"env {var}"))
     return out
 
 

@@ -683,7 +683,8 @@ def backfill_ledger(logdir: Path, archive: Path, doomed: list[Path]) -> bool:
             if verdict is not None and base not in marks and (ok := contract.parse_stats_verdict(verdict)) is not None:
                 platform.append_line(ledger, contract.serialize_ledger_mark(contract.LedgerMark(base, ok)))
     except OSError as e:
-        err(f"cw: stats ledger: {e}. Check that $CW_LOG_DIR is writable; the run goes on")
+        err(f"cw: stats ledger: {e}. Check that $CW_LOG_DIR is writable; old runs are kept until it is")
+        return False
     return True
 
 

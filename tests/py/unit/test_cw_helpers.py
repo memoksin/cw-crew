@@ -275,3 +275,15 @@ def test_sweep_never_moves_or_deletes_the_stats_ledger(tmp_path: Path) -> None:
     cw.sweep(logdir, 1)
     assert ledger.exists()
     assert not (tmp_path / "runs-archive" / "stats.jsonl").exists()
+
+
+def test_sweep_keeps_old_runs_when_the_ledger_cannot_be_written(tmp_path: Path) -> None:
+    logdir = tmp_path / "runs"
+    (logdir / "dirs").mkdir(parents=True)
+    (logdir / "stats.jsonl").mkdir()  # a directory: every append fails
+    old = _aged(tmp_path / "runs-archive" / "20250101-000000-scout-1.meta", 60)
+    t = old.stat().st_mtime
+    _ = old.write_text('{"role":"scout","model":"haiku","start":1}')
+    os.utime(old, (t, t))
+    cw.sweep(logdir, 30)
+    assert old.exists()

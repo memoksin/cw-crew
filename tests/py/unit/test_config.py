@@ -260,3 +260,10 @@ def test_removed_deny_names_still_deny() -> None:
     )
     assert set(cfg.deny) == {"/a", "**/*.sec"}
     assert set(cfg.codex_only_deny) == {"/b", "**/*.x", "**/secret.json"}
+
+
+def test_old_cw_json_keys_keep_working() -> None:
+    doc = '{"deny_globs": ["secret.json"], "codex_deny": ["/b"], "codex_deny_globs": ["/abs/x"], "jev": true}'
+    cfg = load({}, doc, None)
+    assert cfg.deny == ("**/secret.json",)
+    assert set(cfg.codex_only_deny) == {"/b", "/abs/x"}
