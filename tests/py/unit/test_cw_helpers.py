@@ -252,3 +252,35 @@ def test_project_rules_walks_up_from_a_subdir_to_the_git_root(tmp_path: Path) ->
     top = runner.git_out(sub, "rev-parse", "--show-toplevel")
     why = f"top={top!r} realpath(sub)={os.path.realpath(sub)!r} realpath(top)={os.path.realpath(top)!r}"
     assert "RULES-XYZ" in got, why
+
+
+def _aged(path: Path, days: float) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _ = path.write_text("x")
+    t = path.stat().st_mtime - days * 86400
+    os.utime(path, (t, t))
+    return path
+
+
+def test_sweep_archives_old_runs_and_drops_archived_past_keep(tmp_path: Path) -> None:
+    logdir = tmp_path / "runs"
+    (logdir / "dirs").mkdir(parents=True)
+    fresh = _aged(logdir / "a.json", 1)
+    old = _aged(logdir / "b.json", 3)
+    archive = tmp_path / "runs-archive"
+    kept = _aged(archive / "c.json", 10)
+    gone = _aged(archive / "d.json", 31)
+    cw.sweep(logdir, 30)
+    assert fresh.exists()
+    assert not old.exists()
+    assert (archive / "b.json").exists()
+    assert kept.exists()
+    assert not gone.exists()
+
+
+def test_sweep_keep_zero_never_deletes_the_archive(tmp_path: Path) -> None:
+    logdir = tmp_path / "runs"
+    (logdir / "dirs").mkdir(parents=True)
+    old = _aged(tmp_path / "runs-archive" / "d.json", 400)
+    cw.sweep(logdir, 0)
+    assert old.exists()

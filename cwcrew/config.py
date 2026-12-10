@@ -96,6 +96,7 @@ class Config:
     apply_lines: int = _int(150)
     apply_files: int = _int(4)
     api_retry: int = _int(3600)
+    log_keep: int = _int(30)
     codex_max: int | None = _opt_int(0, 100)
     codex_ttl: int = _int(60)
     codex_models_ttl: int = _int(86400)

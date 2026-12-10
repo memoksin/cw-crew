@@ -613,8 +613,9 @@ def run_file(log: Path, ext: str) -> Path:
     return Path(f"{log}.{ext}")
 
 
-def sweep(logdir: Path) -> None:
-    """The crew pane lists the log dir on every poll: once a day, move run files older than 2 days aside."""
+def sweep(logdir: Path, keep_days: int = 30) -> None:
+    """The crew pane lists the log dir on every poll: once a day, move run files older than 2 days aside
+    and delete archived ones older than keep_days (0 keeps them forever)."""
     stamp = logdir / "dirs" / ".archived"
     age = platform.age_seconds(stamp)
     if age is not None and age < DAY:
@@ -627,6 +628,10 @@ def sweep(logdir: Path) -> None:
         if f.is_file() and not f.is_symlink() and a is not None and a >= 2 * DAY:
             with contextlib.suppress(FileNotFoundError):  # a parallel cw start moved it first
                 _ = shutil.move(f, archive / f.name)
+    for f in archive.iterdir() if keep_days > 0 else ():
+        a = platform.age_seconds(f)
+        if f.is_file() and not f.is_symlink() and a is not None and a >= keep_days * DAY:
+            f.unlink(missing_ok=True)
     live = logdir / "live"
     for f in live.iterdir() if live.is_dir() else ():
         a = platform.age_seconds(f)
@@ -1192,7 +1197,7 @@ def build_plan(argv: Sequence[str]) -> tuple[Plan, Prober]:
     task = read_task(o)
     logdir = config.log_dir(cfg)
     (logdir / "dirs").mkdir(parents=True, exist_ok=True)
-    sweep(logdir)
+    sweep(logdir, cfg.log_keep)
     workdir = work_dir(o, logdir)
     o = replace(o, dir=workdir)
     spec = task
