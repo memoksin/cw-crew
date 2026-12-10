@@ -281,6 +281,8 @@ cw ROLE -n [--json]   (--dry-run)
     Run the whole routing and print the decision (provider, model, effort,
     work dir, allowed tools, deny lists) without starting a worker. Use it to
     check a plan before spending tokens. Task still comes on stdin.
+    Codex/agy quota comes from the last cached reading, not a live query:
+    a limit hit since then can route the real run elsewhere.
 Smoke test: cw scout <<< "Reply ok. No tools."  -> meta line rc=0
 """
 
