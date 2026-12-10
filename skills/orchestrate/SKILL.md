@@ -190,7 +190,7 @@ cw reviewer <<< "Focus: the migration."                         # uncommitted ch
 - Delegate: reading more than ~3 files or ~500 lines, web research, any feature or multi-file change, test-fix loops.
 - Workers start without skills or MCP. cw inlines the repo's AGENTS.md (else CLAUDE.md) as project rules (`CW_RULES=0` turns it off). Put task facts in the spec.
 - Workers may read the whole repo; name the files they may write. Your file guesses can be wrong, and callers must be seen.
-- Contract text scales with the level: level 1 gets the most explicit steps, level 3 the least. Write level-1 specs with exact paths and checks.
+- Detail scales with the level: level 1 gets the most exact facts (paths, checks, a sample of the wanted report), level 3 the least. Every level gets the goal and its reason, not a method to follow.
 - A project rule that tells the lead to do a task itself (e.g. a quality gate) wins.
 
 ## Task spec
@@ -198,13 +198,14 @@ cw reviewer <<< "Focus: the migration."                         # uncommitted ch
 1. Goal: one sentence, plus why it matters (the reason lets the worker pick between valid options).
 2. Context: stack in one line + verified facts (names, paths, API quirks) so it does not rediscover them.
 3. Scope: exact files (`-f`) or paths/URLs.
-4. Task: behavior, interfaces it must keep or expose, what must not change. Give tasks, not code.
+4. Outcome: the behavior wanted, interfaces it must keep or expose, what must not change. Describe the result, not the steps; the worker plans how. Give tasks, not code.
 5. Acceptance: exact commands that must pass.
 6. Report: what to return. Ask for measured numbers, not guesses.
 
 - One ask per coder run. Specs that bundled 2-5 fixes or a whole level mostly ended in `error_max_turns` or a timeout with no report. Split them and run them in a fleet.
 - A look or feel goal ("too far", "should flinch", a camera angle) needs a measurable check (a number, a pixel or luminance test, a reference shot) or a QUESTION gate. Without one, workers loop to the turn limit or pick the wrong target.
 - Never ask a worker to commit, merge or write where its role cannot (scouts and reviewers have no Write). Those calls are denied and the run ends blocked.
+- Constraints carry their reason and scope ("no network: the sandbox blocks it", not a bare "NEVER"). Models read an unexplained "never" as absolute, and a reason lets the worker handle the edge case.
 - Reports start with `DONE`, `PARTIAL` or `BLOCKED`. Treat anything but `DONE` as not done, whatever rc says.
 
 ## Effort
