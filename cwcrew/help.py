@@ -50,6 +50,14 @@ MEANING: Final[dict[str, str]] = {
     "deny": "extra absolute paths and globs (with *) denied to every worker, on top of the defaults",
     "codex_only_deny": "absolute paths and globs denied only to Codex workers (data kept Claude-only)",
     "kill_allow": "command prefixes cwkill may also stop (env only; cw.json cannot widen it)",
+    "shunt": "0 = turn off the shunt hook (the lead's whole reads of big files go to cwshunt)",
+    "shunt_min_lines": "lines from which the shunt hook denies a whole-file Read or cat/head/tail/less/more/bat",
+    "local_cmd": "command that answers cwshunt questions (prompt on stdin, answer on stdout); empty = scout",
+    "local_timeout": "seconds before cwshunt drops the local model for a level-1 scout",
+    "local_max_load": "percent of cores (1-min load) from which cwshunt skips the local model",
+    "game_names": "app names that count as a game (macOS); a running game makes cwshunt use a scout",
+    "game_paths": "bundle path parts that count as a game; apps in the games category count too",
+    "game_ignore": "bundle IDs that never count as a game",
     "sandbox_write": "extra paths Claude workers' sandbox may write",
     "sandbox_exclude": "Bash command patterns that run outside the sandbox; empty = none",
 }
@@ -464,6 +472,18 @@ COMMANDS: Final[dict[str, str]] = {
         "options:\n  -h, --help   this text\n\n"
         "exit codes: 0 printed, 2 codex not on PATH, 4 no answer from codex\nfiles: none\n\n"
         "example:\n  cwcodex\n" + _SEE.format("providers")
+    ),
+    "cwshunt": (
+        "usage: cwshunt FILE < question\n       cwshunt --hook < PreToolUse event\n\n"
+        "Answer one question about a big file without the lead reading it. A local model answers "
+        "(CW_LOCAL_CMD); a running game, a busy machine or a failed local run send it to a level-1 cw scout, "
+        "and the first stdout line says why. --hook is the plugin's PreToolUse hook: it denies the lead's "
+        "whole-file Read or cat of CW_SHUNT_MIN_LINES+ lines and names this command.\n\n"
+        "options:\n  --hook       read a hook event on stdin, print a deny decision or nothing\n"
+        "  -h, --help   this text\n\n"
+        "exit codes: 0 answered, 2 usage or unreadable file; a scout's own exit code after a fallback\n"
+        "files: reads FILE and cw.json\n\n"
+        "example:\n  cwshunt src/big.py <<< 'Which function parses the config?'\n" + _SEE.format("config")
     ),
 }
 

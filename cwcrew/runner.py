@@ -116,6 +116,7 @@ def scrubbed_env(base: dict[str, str], extra_unset: tuple[str, ...] = ()) -> dic
     out = {k: v for k, v in base.items() if k not in SCRUB and k not in extra_unset}
     path = out.get("PATH", "")
     out["PATH"] = os.pathsep.join(p for p in path.split(os.pathsep) if "cmux-cli-shims" not in p)
+    out["CW_WORKER"] = "1"  # the shunt hook lets workers read whole files
     return out
 
 

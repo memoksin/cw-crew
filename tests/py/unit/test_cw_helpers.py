@@ -188,7 +188,7 @@ def test_runner_env_and_result_line() -> None:
         {"CLAUDECODE": "1", "CW_API_KEY": "k", "PATH": os.pathsep.join(["/a", "/x/cmux-cli-shims", "/b"])},
         ("CW_API_KEY",),
     )
-    assert env == {"PATH": os.pathsep.join(["/a", "/b"])}
+    assert env == {"PATH": os.pathsep.join(["/a", "/b"]), "CW_WORKER": "1"}
     assert runner._result_line('{"type": "result", "x": 1}') == '{"type":"result","x":1}'  # pyright: ignore[reportPrivateUsage]  # noqa: SLF001
     assert runner._result_line('{"type":"assistant"}') is None  # pyright: ignore[reportPrivateUsage]  # noqa: SLF001
     assert runner._redact("a SECRET b", "SECRET") == "a [api-key] b"  # pyright: ignore[reportPrivateUsage]  # noqa: SLF001

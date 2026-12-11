@@ -1,0 +1,8 @@
+#!/bin/sh
+# Shim: run the Python port (cwcrew) through bin/cwpy; follows symlinks such as ~/bin/cw.
+self=$0
+while [ -L "${self}" ]; do
+	link=$(readlink "${self}")
+	case ${link} in /*) self=${link} ;; *) self=$(dirname "${self}")/${link} ;; esac
+done
+exec "$(dirname "${self}")/cwpy" cwshunt "$@"

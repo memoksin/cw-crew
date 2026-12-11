@@ -68,6 +68,7 @@ class Config:
     codex: bool = _bool(default=False)
     escalate: bool = _bool(default=False)
     rules: bool = _bool(default=True)
+    shunt: bool = _bool(default=True)
 
     scout_model: str = _str("haiku")
     coder_model: str = _str("sonnet")
@@ -92,6 +93,14 @@ class Config:
     log_keep: int = _int(30)
     codex_max: int | None = _opt_int(0, 100)
     agy_min: int = _int(2, 0, 100)
+    shunt_min_lines: int = _int(350, 1)
+    local_timeout: int = _int(180, 1)
+    local_max_load: int = _int(75, 1)
+    local_cmd: str = _str(
+        "uvx --offline --from mlx-lm mlx_lm.generate --model Qwen/Qwen3-8B"
+        " --max-tokens 2048 --verbose False --prompt -",
+        keep_empty=True,
+    )
 
     apply_risky: str = _str(r"auth|secret|token|passw|credential|permission|migrat|deny|security|\.env")
     accept_fail_re: str = _str(r"^\s*(FAIL\b(?!:? *0\b)|SCRIPT ERROR)", keep_empty=True)
@@ -103,6 +112,11 @@ class Config:
     sandbox_exclude: tuple[str, ...] = _list(
         ("swift build", "swift build *", "swift test", "swift test *"), keep_empty=True
     )
+    game_names: tuple[str, ...] = _list(("java", "Minecraft", "MuMuPlayer"), keep_empty=True)
+    game_paths: tuple[str, ...] = _list(
+        ("steamapps", "io.playcover.PlayCover", "/Applications/Sikarugir/", "Epic Games"), keep_empty=True
+    )
+    game_ignore: tuple[str, ...] = _list(("org.prismlauncher.PrismLauncher",), keep_empty=True)
 
 
 def field_names(cls: type[Config]) -> tuple[str, ...]:

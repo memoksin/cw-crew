@@ -73,6 +73,8 @@ cwgo api.rv reviewer -W api -- specs/api.md   # review worktree api's changes
 cw reviewer -B main <<< "Focus: auth."          # review this branch since main
 ```
 
+Shunt hook: the lead's whole-file `Read` (or `cat`) of a file with 350+ lines is denied and pointed to `cwshunt FILE <<< 'question'`. A local model answers; a running game, a busy machine or a failed local run fall back to a level-1 `cw scout`. Workers (`CW_WORKER=1`) are never shunted. Settings: `CW_SHUNT*`, `CW_LOCAL_*`, `CW_GAME_*` below.
+
 ## Telemetry
 
 `cwstats [--days N]` reads the run logs in `$CW_LOG_DIR` and prints success, timeout, escalation and cost per role, model and effort. It is local only: nothing leaves your machine. `cwstats --export` prints a numbers-only JSON summary (no tasks, paths or ids) that you can share by hand.
@@ -112,6 +114,14 @@ List values are separated like `PATH`: `:`, or `;` on Windows.
 | `CW_SANDBOX_EXCLUDE` | `swift build:swift build *:swift test:swift test *` | list of Bash commands that run outside the sandbox (SwiftPM nests its own sandbox); set empty for none |
 | `CW_KILL_ALLOW` | — | list of command prefixes `cwkill` may also stop |
 | `CW_ACCEPT_FAIL_RE` | `^\s*(FAIL\b(?!:? *0\b)\|SCRIPT ERROR)` | Perl regex: a `-T` run that exits 0 but prints a matching line is `accept=FAIL(output)`. Empty turns it off |
+| `CW_SHUNT` | 1 | `0` = turn off the shunt hook (the lead's whole-file reads of big files go to `cwshunt`) |
+| `CW_SHUNT_MIN_LINES` | 350 | lines from which the shunt hook denies a whole-file Read or `cat`/`head`/`tail`/`less`/`more`/`bat` |
+| `CW_LOCAL_CMD` | `uvx --offline --from mlx-lm mlx_lm.generate --model Qwen/Qwen3-8B …` | command that answers `cwshunt` questions: prompt on stdin, answer on stdout; runs with `HF_HUB_OFFLINE=1`. Empty = always a scout |
+| `CW_LOCAL_TIMEOUT` | 180 | seconds before `cwshunt` drops the local model for a scout |
+| `CW_LOCAL_MAX_LOAD` | 75 | percent of cores (1-min load) from which `cwshunt` skips the local model; memory pressure warn skips it too |
+| `CW_GAME_NAMES` | `java:Minecraft:MuMuPlayer` | list of app names that count as a game (macOS); a running game skips the local model |
+| `CW_GAME_PATHS` | `steamapps:io.playcover.PlayCover:/Applications/Sikarugir/:Epic Games` | list of bundle path parts that count as a game; apps in the `games` category count too |
+| `CW_GAME_IGNORE` | `org.prismlauncher.PrismLauncher` | list of bundle IDs that never count as a game |
 
 Claude workers: the deny rules cover the Read/Edit/Write tools, and Bash runs in Claude Code's OS sandbox: the deny list (and files matching the secret globs under the work dir) cannot be read, the network is off, and writes outside the work dir fail, as for Codex. Where the sandbox is unavailable (native Windows, Linux without `bubblewrap`), the worker stops instead of running Bash unsandboxed. A worker that needs one blocked command ends with `PERMISSION: Bash(<cmd>)`; `-a 'Bash(<cmd>)'` runs that exact command outside the sandbox. Temp dirs and build caches (`/tmp`, `$TMPDIR`, `~/Library/Caches`, `~/.cache`, `~/Library/Developer`, Godot's app data) stay writable; `CW_SANDBOX_WRITE` adds paths. `swift build` and `swift test` run outside the sandbox by default, since SwiftPM nests its own sandbox and signs entitlements (`CW_SANDBOX_EXCLUDE`, list of command patterns; empty turns it off).
 
