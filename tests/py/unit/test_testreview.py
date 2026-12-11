@@ -173,7 +173,7 @@ def test_clean_review_of_a_test_commit_writes_a_marker(
     assert testreview.main([]) == 0
     assert len(reviewer.calls) == 1
     args, task = reviewer.calls[0]
-    assert pair(args, "-B") in (["@{u}"], ["origin/main"])
+    assert pair(args, "-B") == ["@{u}"]
     assert pair(args, "-e") == ["medium"]
     assert "tests/test_a.py" in task
     assert CLEAN in capsys.readouterr().out
@@ -239,6 +239,16 @@ def test_files_mode_inlines_spec_and_tests_and_keys_on_content(
     _ = new.write_text("def test_b():\n    assert 1 == 1\n", encoding="utf-8")
     assert testreview.main(["-f", str(spec), "tests"]) == 0
     assert len(reviewer.calls) == len(markers(logs)) == 2  # noqa: PLR2004 - two contents, two reviews
+
+
+def test_files_mode_with_a_missing_file_is_a_usage_error(
+    repo: Path, logs: Path, reviewer: FakeReviewer, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(repo)
+    assert testreview.main(["tests/nope.py"]) == 2  # noqa: PLR2004 - usage error
+    assert "tests/nope.py" in capsys.readouterr().err
+    assert reviewer.calls == []
+    assert markers(logs) == []
 
 
 # --- push hook ----------------------------------------------------------------------------------------------------

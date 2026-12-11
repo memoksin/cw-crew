@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import re
-from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import pytest
@@ -15,10 +14,18 @@ from cwcrew.providers.claude import deny_rules
 from tests.py.harness import OK, USAGE, Result, write, write_launcher
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from tests.py.harness import Env
 
 pytestmark = pytest.mark.cmd("cw")
-HOME = str(Path.home())  # the harness keeps the real home; Windows has no HOME var
+
+
+def home(env: Env) -> str:
+    """The harness gives every test its own home (HOME and USERPROFILE)."""
+    return env.vars["HOME"]
+
+
 HOME_DENY = (".ssh", ".aws", ".azure", ".config/gcloud", ".gnupg", ".netrc", ".config/gh")
 GLOB_DENY = (
     "**/.env",
@@ -91,13 +98,13 @@ def string_list(obj: object) -> list[str]:
 
 
 def assert_default_denies(env: Env) -> None:
-    text, home = cxargs(env), HOME
+    text, home_dir = cxargs(env), home(env)
     assert text
     for p in HOME_DENY:
-        assert f'"{home}/{p}"="deny"' in text
+        assert f'"{home_dir}/{p}"="deny"' in text
     for g in GLOB_DENY:
         assert f'"{g}"="deny"' in text
-    assert f'"{home}/.codex"="deny"' not in text
+    assert f'"{home_dir}/.codex"="deny"' not in text
 
 
 def test_sol_runs_codex_with_report_and_meta_line(env: Env) -> None:
@@ -253,7 +260,7 @@ def test_cwcodex_error_reply_exits_non_zero(env: Env) -> None:
 
 def test_codex_scout_defaults_to_luna_read_only_and_web_flag_turns_web_on(env: Env) -> None:
     deny = {
-        "CW_DENY": os.pathsep.join([f"{env.root}/private", f"{HOME}/.ssh", "**/secret.json", "**/.env"]),
+        "CW_DENY": os.pathsep.join([f"{env.root}/private", f"{home(env)}/.ssh", "**/secret.json", "**/.env"]),
     }
     _ = env.run("cw", "scout", "-w", stdin="x", env=codex_env(**deny))
     text = cxargs(env)
@@ -264,14 +271,14 @@ def test_codex_scout_defaults_to_luna_read_only_and_web_flag_turns_web_on(env: E
 
 def test_codex_env_denies_add_to_defaults_without_duplicate_keys(env: Env) -> None:
     deny = {
-        "CW_DENY": os.pathsep.join([f"{env.root}/private", f"{HOME}/.ssh", "**/secret.json", "**/.env"]),
+        "CW_DENY": os.pathsep.join([f"{env.root}/private", f"{home(env)}/.ssh", "**/secret.json", "**/.env"]),
     }
     _ = env.run("cw", "scout", "-w", stdin="x", env=codex_env(**deny))
     assert_default_denies(env)
     text = cxargs(env)
     assert f'"{env.root}/private"="deny"' in text
     assert '"**/secret.json"="deny"' in text
-    assert text.count(f'"{HOME}/.ssh"="deny"') == 1
+    assert text.count(f'"{home(env)}/.ssh"="deny"') == 1
     assert text.count('"**/.env"="deny"') == 1
 
 
@@ -300,7 +307,7 @@ def test_claude_settings_deny_ssh_and_cw_deny_paths_even_with_a(env: Env) -> Non
         "Read(~/.ssh/**)",
         "Write(~/.ssh/**)",
         # under home on Windows (temp lives in the profile), so the rule may be ~/...; build it like cw does
-        *deny_rules([f"{env.root}/shared"], [], HOME, coder=False),
+        *deny_rules([f"{env.root}/shared"], [], home(env), coder=False),
         "Read(**/.env)",
         "Read(**/shared.json)",
     ):
@@ -320,20 +327,20 @@ def test_claude_sandbox_denies_reads_and_grants_excluded_commands(env: Env) -> N
     }
     _ = env.run("cw", "coder", "-C", str(sbx), "-a", "Bash(curl -s https://x.test)", stdin="x", env=extra)
     box = get(settings(env), "sandbox")
-    home = HOME
+    home_dir = home(env)
     assert get(box, "enabled") is True
     assert get(box, "failIfUnavailable") is True
     assert get(box, "autoAllowBashIfSandboxed") is True
     assert get(box, "allowUnsandboxedCommands") is False
     read = string_list(get(box, "filesystem", "denyRead"))
-    assert f"{home}/.ssh" in read
+    assert f"{home_dir}/.ssh" in read
     assert f"{env.root}/shared" in read
     assert any(p.replace("\\", "/").endswith("sbx/fake.secret") for p in read)
     assert any(p.replace("\\", "/").endswith("a/fake.secret") for p in read)
     assert not any(re.search("node_modules|ok.txt|cxonly", p) for p in read)
     write_ok = string_list(get(box, "filesystem", "allowWrite"))
     assert TMP in write_ok
-    assert f"{home}/Library/Caches" in write_ok
+    assert f"{home_dir}/Library/Caches" in write_ok
     excluded = string_list(get(box, "excludedCommands"))
     assert excluded[0] == "curl -s https://x.test"
     assert "swift test *" in excluded

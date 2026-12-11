@@ -136,6 +136,9 @@ class Env:
         base.update(
             PATH=f"{env.bin}{os.pathsep}{base.get('PATH', '')}",
             FAKE=str(env.fake),
+            # the machine user's ~/.claude/cw.json must not change what a test sees
+            HOME=str(root / "home"),
+            USERPROFILE=str(root / "home"),
             CW_LOG_DIR=str(env.logs),
             CW_WT_ROOT=str(root / "wt"),
             CW_CODEX="0",
