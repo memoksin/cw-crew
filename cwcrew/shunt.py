@@ -127,7 +127,7 @@ def skip_reason(cmd: str) -> str:
     if not cmd.strip():
         return ""
     try:
-        r = platform.run(shlex.split(cmd), capture_output=True, text=True, timeout=10, check=False)
+        r = platform.run(platform.split_command(cmd), capture_output=True, text=True, timeout=10, check=False)
     except (OSError, ValueError, subprocess.TimeoutExpired) as e:
         err(f"cwshunt: CW_LOCAL_SKIP did not run ({e}); judging by load alone")
         return ""
@@ -166,7 +166,9 @@ def run_local(cmd: str, prompt: str, timeout: int) -> tuple[str | None, str]:
     pipe = subprocess.PIPE
     try:
         # own process group: a timeout stops the model too, not only a wrapper such as uvx
-        proc = platform.spawn(shlex.split(cmd), env=env, stdin=pipe, stdout=pipe, stderr=pipe, errors="replace")
+        proc = platform.spawn(
+            platform.split_command(cmd), env=env, stdin=pipe, stdout=pipe, stderr=pipe, errors="replace"
+        )
     except OSError as e:
         return None, f"local model did not start: {e}"
     try:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -18,6 +19,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 ROOT_ENV = {"PATH": "/usr/bin"}
+# a child Python needs the OS env (Windows: SYSTEMROOT); no CW_* setting of the machine running the tests
+CHILD_ENV = {k: v for k, v in os.environ.items() if not k.startswith("CW_")}
 
 
 @pytest.fixture
@@ -35,7 +38,7 @@ def run(tmp_path: Path, tool: str, inp: dict[str, object], env: dict[str, str] |
 def test_big_whole_read_is_denied_with_a_scout_command(tmp_path: Path, big: Path) -> None:
     reason = run(tmp_path, "Read", {"file_path": str(big)})
     assert reason is not None
-    assert f"cwshunt {big}" in reason
+    assert f"cwshunt {shlex.quote(str(big))}" in reason
     assert "offset" in reason
 
 
@@ -96,7 +99,7 @@ def test_bad_setting_never_blocks(tmp_path: Path, big: Path) -> None:
         input=event,
         capture_output=True,
         text=True,
-        env={**ROOT_ENV, "HOME": str(tmp_path), "CW_SHUNT_MIN_LINES": "x"},
+        env={**CHILD_ENV, "HOME": str(tmp_path), "CW_SHUNT_MIN_LINES": "x"},
         check=False,
     )
     assert p.returncode == 1
@@ -110,7 +113,7 @@ def test_hook_prints_a_deny_decision(tmp_path: Path, big: Path) -> None:
         input=event,
         capture_output=True,
         text=True,
-        env={**ROOT_ENV, "HOME": str(tmp_path)},
+        env={**CHILD_ENV, "HOME": str(tmp_path)},
         check=True,
     )
     out = json.loads(p.stdout)["hookSpecificOutput"]
@@ -219,7 +222,7 @@ def test_local_timeout_stops_the_whole_process_tree(tmp_path: Path) -> None:
         f"p = subprocess.Popen([sys.executable, '-c', {child!r}]); "
         f"pathlib.Path({str(pidfile)!r}).write_text(str(p.pid)); p.wait()"
     )
-    answer, why = shunt.run_local(f"{sys.executable} -c {shlex.quote(code)}", "q", timeout=2)
+    answer, why = shunt.run_local(f'{sys.executable} -c "{code}"', "q", timeout=2)
     assert answer is None
     assert "timed out after 2s" in why
     pid = int(pidfile.read_text())

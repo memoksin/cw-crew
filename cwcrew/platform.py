@@ -4,6 +4,7 @@ import contextlib
 import ctypes
 import os
 import re
+import shlex
 import shutil
 import signal
 import stat
@@ -46,6 +47,13 @@ def exe(name: str, env: Mapping[str, str] | None = None) -> str:
     if found is None:
         raise FileNotFoundError(2, f"{name}: not found on PATH")
     return found
+
+
+def split_command(cmd: str) -> list[str]:
+    """argv from a command-line setting: POSIX shell quoting; on Windows "..." quoting with backslashes kept."""
+    if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
+        return [w[1:-1] if len(w) > 1 and w[0] == w[-1] == '"' else w for w in shlex.split(cmd, posix=False)]
+    return shlex.split(cmd)
 
 
 def run(argv: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[Any]:  # noqa: ANN401
