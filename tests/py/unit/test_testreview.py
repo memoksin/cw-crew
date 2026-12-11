@@ -321,6 +321,8 @@ def test_push_forms_are_recognized(repo: Path, logs: Path, tmp_path: Path) -> No
     assert testreview.decide(chained, hook_env(logs), home=tmp_path) is not None
     for command in ("git status; git push", "git fetch || git push", "git add -A\ngit push"):
         assert testreview.decide(push_event(repo, command), hook_env(logs), home=tmp_path) is not None, command
+    from_parent = {**push_event(repo, f"cd {repo.name} && git push"), "cwd": str(repo.parent)}
+    assert testreview.decide(from_parent, hook_env(logs), home=tmp_path) is not None
     elsewhere = {**push_event(repo, f'git -C "{repo}" push'), "cwd": str(tmp_path)}
     assert testreview.decide(elsewhere, hook_env(logs), home=tmp_path) is not None
 
