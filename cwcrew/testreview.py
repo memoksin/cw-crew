@@ -178,9 +178,9 @@ def files_key(files: Sequence[Path], cwd: Path) -> str:
 
 def review_files(paths: Sequence[str], specs: Sequence[str], cfg: config.Config, cwd: Path) -> int:
     files = expand(paths, cwd)
-    missing = [str(p) for p in files if not p.is_file()]
+    missing = [p for p in paths if not (cwd / p).exists()]  # as given: the user's spelling on every OS
     if missing or not files:
-        err(f"cwtestreview: no such test file: {', '.join(missing) or ', '.join(paths)}. Fix it; see: cw help tests")
+        err(f"cwtestreview: no such test file: {', '.join(missing or paths)}. Fix it; see: cw help tests")
         return 2
     key = files_key(files, cwd)
     if marker_path(cfg, key).is_file():

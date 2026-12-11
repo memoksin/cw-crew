@@ -66,7 +66,10 @@ def test_resume_switch_and_dry_run_skip_the_test_review(env: Env) -> None:
 
 
 def test_reviewer_with_no_diff_reviews_the_inlined_files(env: Env) -> None:
-    r = env.run("cw", "reviewer", "-f", "a.txt", stdin="x")
+    _ = (env.repo / "lf.txt").write_bytes(b"one\ntwo\n")  # LF on every OS: the harness writes CRLF on Windows
+    env.git("add", "lf.txt")
+    env.git("commit", "-qm", "lf")
+    r = env.run("cw", "reviewer", "-f", "lf.txt", stdin="x")
     assert r.rc == OK
     assert len(env.calls()) == 1
     assert "one\ntwo" in env.prompt()
