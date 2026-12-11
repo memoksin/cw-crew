@@ -144,9 +144,11 @@ def too_busy(load1: float, cores: int, pressure: int, max_pct: int) -> str | Non
 
 
 def busy(cfg: config.Config) -> str | None:
+    if sys.platform == "win32":  # pragma: no cover - no load average on Windows
+        return None
     try:
         load1 = os.getloadavg()[0]
-    except (AttributeError, OSError):  # no load average on Windows
+    except OSError:
         return None
     pressure = 1
     if sys.platform == "darwin":
