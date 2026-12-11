@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import plistlib
 import subprocess
 import sys
 from typing import TYPE_CHECKING
@@ -118,7 +117,7 @@ def test_hook_prints_a_deny_decision(tmp_path: Path, big: Path) -> None:
     assert "cwshunt" in out["permissionDecisionReason"]
 
 
-# --- routing: local model unless a game runs, the machine is busy or the local run fails ---------------------------
+# --- routing: local model unless CW_LOCAL_SKIP says no, the machine is busy or the local run fails ------------
 
 ANSWER = "import sys; sys.stdin.read(); print('<think>hm</think>line 3')"
 FAIL = "import sys; sys.stdin.read(); sys.exit('boom')"
@@ -133,7 +132,6 @@ def scout(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         return 0
 
     monkeypatch.setattr(shunt, "run_scout", fake)
-    monkeypatch.setattr(shunt, "running_game", returns(None))
     monkeypatch.setattr(shunt, "busy", returns(None))
     return calls
 
@@ -155,13 +153,21 @@ def test_idle_machine_asks_the_local_model(big: Path, scout: list[str], capsys: 
     assert scout == []
 
 
-def test_game_sends_the_question_to_a_scout(
-    big: Path, scout: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(("printed", "local"), [("game running: Minecraft", False), ("", True)])
+def test_local_skip_command_decides(
+    big: Path,
+    scout: list[str],
+    capsys: pytest.CaptureFixture[str],
+    printed: str,
+    local: bool,  # noqa: FBT001
 ) -> None:
-    monkeypatch.setattr(shunt, "running_game", returns("Minecraft"))
-    assert shunt.ask(str(big), "where?", cfg_with(ANSWER)) == 0
-    assert "game running: Minecraft" in capsys.readouterr().out
-    assert scout == [f"{big}: where?"]
+    skip = f"{sys.executable} -c \"print('{printed}')\""
+    cfg = config.load({"CW_LOCAL_CMD": cfg_with(ANSWER).local_cmd, "CW_LOCAL_SKIP": skip}, None, None)
+    assert shunt.ask(str(big), "where?", cfg) == 0
+    out = capsys.readouterr().out
+    assert (out == "line 3\n") is local
+    assert ("[cwshunt] game running: Minecraft; answer from a cw scout" in out) is not local
+    assert len(scout) == (0 if local else 1)
 
 
 def test_busy_machine_sends_the_question_to_a_scout(
@@ -192,31 +198,3 @@ def test_empty_local_cmd_means_scout(big: Path, scout: list[str], capsys: pytest
 )
 def test_busy_signal(load: float, pressure: int, busy: bool) -> None:  # noqa: FBT001
     assert (shunt.too_busy(load, 14, pressure, 75) is not None) is busy
-
-
-LSAPPINFO = """ 1) "Finder" ASN:0x0-0x1001:
-    bundleID="com.apple.finder"
-    bundle path="/System/Library/CoreServices/Finder.app"
- 2) "java" ASN:0x0-0x2002:
-    bundleID=[ NULL ]
- 3) "PrismLauncher" ASN:0x0-0x3003:
-    bundleID="org.prismlauncher.PrismLauncher"
-    bundle path="/Applications/PrismLauncher.app"
-"""
-
-
-def test_game_rules_follow_the_hammerspoon_port(tmp_path: Path) -> None:
-    cfg = config.load({}, None, None)
-    finder, java, prism = shunt.apps(LSAPPINFO)
-    assert java == {"name": "java"}
-    assert shunt.is_game(java, cfg)
-    assert not shunt.is_game(finder, cfg)
-    assert not shunt.is_game({**prism, "name": "Minecraft"}, cfg)  # never a game, even by name
-    assert shunt.is_game({"name": "x", "bundle path": "/Users/a/steamapps/common/X/X.app"}, cfg)
-    app = tmp_path / "Chess.app" / "Contents"
-    app.mkdir(parents=True)
-    _ = (app / "Info.plist").write_bytes(
-        plistlib.dumps({"LSApplicationCategoryType": "public.app-category.board-games"})
-    )
-    assert shunt.is_game({"name": "Chess", "bundle path": str(tmp_path / "Chess.app")}, cfg)
-    assert not shunt.is_game(java, config.load({"CW_GAME_NAMES": ""}, None, None))

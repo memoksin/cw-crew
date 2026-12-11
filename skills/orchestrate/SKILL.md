@@ -99,7 +99,7 @@ Everything else stays Sonnet: verifiable features, test-backed fixes, UI/2D work
 ## The loop
 
 1. Not enough facts for the spec? A scout (default `haiku`) investigates first: files, call sites, docs, research. Skip it when the lead would read under ~3 files: reading them yourself is cheaper than reading a report and then the files anyway.
-   The shunt hook denies your whole-file Read or `cat` of a 350+ line file: ask `cwshunt FILE <<< 'narrow question'` (local model; a level-1 scout when a game runs, the machine is busy or the local run fails), or Read only the section with offset/limit before an Edit.
+   The shunt hook denies your whole-file Read or `cat` of a 350+ line file: ask `cwshunt FILE <<< 'narrow question'` (local model; a level-1 scout when your `CW_LOCAL_SKIP` check says so, the machine is busy or the local run fails), or Read only the section with offset/limit before an Edit.
 2. Lead writes the spec from what it knows.
 3. Coder (tier by task size, see Tiers) does the work. Strict: tests first and locked, see Mode.
 4. Reviewer (read-only) reads the diff with a clean context, only when "Reviewer" below says so.

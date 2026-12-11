@@ -55,9 +55,7 @@ MEANING: Final[dict[str, str]] = {
     "local_cmd": "command that answers cwshunt questions (prompt on stdin, answer on stdout); empty = scout",
     "local_timeout": "seconds before cwshunt drops the local model for a level-1 scout",
     "local_max_load": "percent of cores (1-min load) from which cwshunt skips the local model",
-    "game_names": "app names that count as a game (macOS); a running game makes cwshunt use a scout",
-    "game_paths": "bundle path parts that count as a game; apps in the games category count too",
-    "game_ignore": "bundle IDs that never count as a game",
+    "local_skip": "command run before the local model; any stdout = use a scout, and that text says why",
     "sandbox_write": "extra paths Claude workers' sandbox may write",
     "sandbox_exclude": "Bash command patterns that run outside the sandbox; empty = none",
 }
@@ -476,7 +474,7 @@ COMMANDS: Final[dict[str, str]] = {
     "cwshunt": (
         "usage: cwshunt FILE < question\n       cwshunt --hook < PreToolUse event\n\n"
         "Answer one question about a big file without the lead reading it. A local model answers "
-        "(CW_LOCAL_CMD); a running game, a busy machine or a failed local run send it to a level-1 cw scout, "
+        "(CW_LOCAL_CMD); a CW_LOCAL_SKIP reason, a busy machine or a failed local run send it to a level-1 cw scout, "
         "and the first stdout line says why. --hook is the plugin's PreToolUse hook: it denies the lead's "
         "whole-file Read or cat of CW_SHUNT_MIN_LINES+ lines and names this command.\n\n"
         "options:\n  --hook       read a hook event on stdin, print a deny decision or nothing\n"

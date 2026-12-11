@@ -2,7 +2,7 @@
 
 `cwshunt --hook` is the PreToolUse hook: it denies the read and names `cwshunt FILE`. Spotify measured that a
 delegation rule in CLAUDE.md was skipped; only a hook made it stick.
-`cwshunt FILE < question` answers with a local model; a running game, a busy machine or a failed local run
+`cwshunt FILE < question` answers with a local model; a CW_LOCAL_SKIP reason, a busy machine or a failed local run
 send the question to a level-1 cw scout instead.
 """
 
@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import os
-import plistlib
 import re
 import shlex
 import subprocess
@@ -124,40 +123,16 @@ def hook() -> int:
 # --- routing -------------------------------------------------------------------------------------------------------
 
 
-def apps(lsappinfo: str) -> list[dict[str, str]]:
-    """Running apps (name, bundleID, bundle path) from `lsappinfo list`."""
-    found: list[dict[str, str]] = []
-    for line in lsappinfo.splitlines():
-        if m := re.match(r'\s*\d+\) "(.*)" ASN:', line):
-            found.append({"name": m.group(1)})
-        elif found and (m := re.match(r'\s*(bundleID|bundle path)="(.*)"', line)):
-            found[-1][m.group(1)] = m.group(2)
-    return found
-
-
-def is_game(app: Mapping[str, str], cfg: config.Config) -> bool:
-    """Port of Memo's Hammerspoon isGame: name, bundle path, or the Info.plist games category."""
-    if app.get("bundleID") in cfg.game_ignore:
-        return False  # launchers are tagged as games but stay open after the game exits
-    path = app.get("bundle path", "")
-    if app.get("name") in cfg.game_names or any(p in path for p in cfg.game_paths if p):
-        return True
+def skip_reason(cmd: str) -> str:
+    """First stdout line of the user's CW_LOCAL_SKIP command (e.g. a game check); '' = go local."""
+    if not cmd.strip():
+        return ""
     try:
-        with (Path(path) / "Contents" / "Info.plist").open("rb") as f:
-            info: object = plistlib.load(f)
-    except (OSError, ValueError, plistlib.InvalidFileException):
-        return False
-    return isinstance(info, dict) and "games" in str(cast("dict[str, object]", info).get("LSApplicationCategoryType"))
-
-
-def running_game(cfg: config.Config) -> str | None:
-    if sys.platform != "darwin":
-        return None
-    try:
-        text = platform.run(["lsappinfo", "list"], capture_output=True, text=True, timeout=10, check=False).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return next((a["name"] for a in apps(text) if is_game(a, cfg)), None)
+        r = platform.run(shlex.split(cmd), capture_output=True, text=True, timeout=10, check=False)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+        err(f"cwshunt: CW_LOCAL_SKIP did not run ({e}); judging by load alone")
+        return ""
+    return (r.stdout.strip().splitlines() or [""])[0]
 
 
 def too_busy(load1: float, cores: int, pressure: int, max_pct: int) -> str | None:
@@ -214,8 +189,7 @@ def run_scout(path: str, question: str) -> int:
 
 
 def ask(path: str, question: str, cfg: config.Config) -> int:
-    game = running_game(cfg)
-    why = f"game running: {game}" if game else busy(cfg) or ""
+    why = skip_reason(cfg.local_skip) or busy(cfg) or ""
     if not why:
         try:
             text = Path(path).read_text(encoding="utf-8", errors="replace")

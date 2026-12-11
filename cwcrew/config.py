@@ -96,6 +96,7 @@ class Config:
     shunt_min_lines: int = _int(350, 1)
     local_timeout: int = _int(180, 1)
     local_max_load: int = _int(75, 1)
+    local_skip: str = _str()
     local_cmd: str = _str(
         "uvx --offline --from mlx-lm mlx_lm.generate --model Qwen/Qwen3-8B"
         " --max-tokens 2048 --verbose False --prompt -",
@@ -112,11 +113,6 @@ class Config:
     sandbox_exclude: tuple[str, ...] = _list(
         ("swift build", "swift build *", "swift test", "swift test *"), keep_empty=True
     )
-    game_names: tuple[str, ...] = _list(("java", "Minecraft", "MuMuPlayer"), keep_empty=True)
-    game_paths: tuple[str, ...] = _list(
-        ("steamapps", "io.playcover.PlayCover", "/Applications/Sikarugir/", "Epic Games"), keep_empty=True
-    )
-    game_ignore: tuple[str, ...] = _list(("org.prismlauncher.PrismLauncher",), keep_empty=True)
 
 
 def field_names(cls: type[Config]) -> tuple[str, ...]:
