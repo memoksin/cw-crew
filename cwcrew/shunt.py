@@ -163,19 +163,23 @@ def busy(cfg: config.Config) -> str | None:
 def run_local(cmd: str, prompt: str, timeout: int) -> tuple[str | None, str]:
     """(answer, '') or (None, why it failed). Offline: the local run never downloads a model."""
     env = {**os.environ, "HF_HUB_OFFLINE": "1"}
+    pipe = subprocess.PIPE
     try:
-        r = platform.run(
-            shlex.split(cmd), input=prompt, capture_output=True, text=True, timeout=timeout, env=env, check=False
-        )
-    except subprocess.TimeoutExpired:
-        return None, f"local model timed out after {timeout}s"
+        # own process group: a timeout stops the model too, not only a wrapper such as uvx
+        proc = platform.spawn(shlex.split(cmd), env=env, stdin=pipe, stdout=pipe, stderr=pipe, errors="replace")
     except OSError as e:
         return None, f"local model did not start: {e}"
-    if r.returncode != 0:
-        lines = [ln.strip() for ln in r.stderr.splitlines() if ln.strip() and not ln.startswith("hint:")]
+    try:
+        stdout, stderr = proc.communicate(prompt, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _ = platform.kill_tree(proc.pid)
+        _ = proc.communicate()
+        return None, f"local model timed out after {timeout}s"
+    if proc.returncode != 0:
+        lines = [ln.strip() for ln in stderr.splitlines() if ln.strip() and not ln.startswith("hint:")]
         tail = lines[-1] if lines else ""  # uv ends with hints; the cause is the last line before them
-        return None, f"local model failed rc={r.returncode}: {tail}"
-    answer = THINK.sub("", r.stdout).strip()
+        return None, f"local model failed rc={proc.returncode}: {tail}"
+    answer = THINK.sub("", stdout).strip()
     return (answer, "") if answer else (None, "local model gave an empty answer")
 
 

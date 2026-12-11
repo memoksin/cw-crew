@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import json
+import shlex
 import subprocess
 import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
-from cwcrew import config, runner, shunt
+from cwcrew import config, platform, runner, shunt
+from tests.py.harness import wait_for
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -206,3 +208,19 @@ def test_readers_list_is_a_setting(tmp_path: Path, big: Path) -> None:
 )
 def test_busy_signal(load: float, pressure: int, busy: bool) -> None:  # noqa: FBT001
     assert (shunt.too_busy(load, 14, pressure, 75) is not None) is busy
+
+
+def test_local_timeout_stops_the_whole_process_tree(tmp_path: Path) -> None:
+    # a wrapper (uvx, a script) that starts the model: on timeout the model must not keep the GPU busy
+    pidfile = tmp_path / "pid"
+    child = "import time; time.sleep(60)"
+    code = (
+        "import subprocess, sys, pathlib; "
+        f"p = subprocess.Popen([sys.executable, '-c', {child!r}]); "
+        f"pathlib.Path({str(pidfile)!r}).write_text(str(p.pid)); p.wait()"
+    )
+    answer, why = shunt.run_local(f"{sys.executable} -c {shlex.quote(code)}", "q", timeout=2)
+    assert answer is None
+    assert "timed out after 2s" in why
+    pid = int(pidfile.read_text())
+    wait_for(lambda: not platform.is_alive(pid), what="the model process to stop")
