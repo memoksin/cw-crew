@@ -97,11 +97,7 @@ class Config:
     local_timeout: int = _int(180, 1)
     local_max_load: int = _int(75, 1)
     local_skip: str = _str()
-    local_cmd: str = _str(
-        "uvx --offline --from mlx-lm mlx_lm.generate --model Qwen/Qwen3-8B"
-        " --max-tokens 2048 --verbose False --prompt -",
-        keep_empty=True,
-    )
+    local_cmd: str = _str()
 
     apply_risky: str = _str(r"auth|secret|token|passw|credential|permission|migrat|deny|security|\.env")
     accept_fail_re: str = _str(r"^\s*(FAIL\b(?!:? *0\b)|SCRIPT ERROR)", keep_empty=True)
@@ -110,6 +106,7 @@ class Config:
     codex_only_deny: tuple[str, ...] = _list()
     kill_allow: tuple[str, ...] = _list()
     sandbox_write: tuple[str, ...] = _list()
+    shunt_readers: tuple[str, ...] = _list(("cat", "head", "tail", "less", "more", "bat"), keep_empty=True)
     sandbox_exclude: tuple[str, ...] = _list(
         ("swift build", "swift build *", "swift test", "swift test *"), keep_empty=True
     )

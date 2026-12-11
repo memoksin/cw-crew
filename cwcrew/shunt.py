@@ -24,7 +24,6 @@ from cwcrew.out import err, out
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-READERS = frozenset({"cat", "head", "tail", "less", "more", "bat"})
 SEGMENT = re.compile(r"&&|\|\||;|\n")
 THINK = re.compile(r"<think>.*?</think>", re.DOTALL)
 CHUNK = 1 << 16
@@ -54,7 +53,7 @@ def count_lines(path: Path, cap: int) -> int:
     return n
 
 
-def bash_files(command: str) -> list[str]:
+def bash_files(command: str, readers: Sequence[str]) -> list[str]:
     """Files a plain reader (cat, head ...) prints whole; a pipe or redirect sends the output elsewhere."""
     if "|" in command or ">" in command:
         return []
@@ -64,7 +63,7 @@ def bash_files(command: str) -> list[str]:
             words = shlex.split(seg)
         except ValueError:
             continue
-        if words and Path(words[0]).name in READERS:
+        if words and Path(words[0]).name in readers:
             files += [w for w in words[1:] if not w.startswith("-")]
     return files
 
@@ -77,7 +76,7 @@ def message(path: str, lines: int, cap: int) -> str:
     )
 
 
-def targets(event: Mapping[str, object]) -> list[str]:
+def targets(event: Mapping[str, object], readers: Sequence[str]) -> list[str]:
     """Files the call would print whole."""
     raw = event.get("tool_input")
     if not isinstance(raw, dict):
@@ -87,7 +86,7 @@ def targets(event: Mapping[str, object]) -> list[str]:
     if tool == "Read" and all(inp.get(k) is None for k in ("offset", "limit", "pages")):
         return [str(inp.get("file_path") or "")]
     if tool == "Bash":
-        return bash_files(str(inp.get("command") or ""))
+        return bash_files(str(inp.get("command") or ""), readers)
     return []
 
 
@@ -99,7 +98,7 @@ def decide(event: Mapping[str, object], env: Mapping[str, str], home: Path | Non
     cfg = config.current(env, cwd, home)
     if not cfg.shunt:
         return None
-    for p in filter(None, targets(event)):
+    for p in filter(None, targets(event, cfg.shunt_readers)):
         n = count_lines(cwd / Path(p).expanduser(), cfg.shunt_min_lines)
         if n >= cfg.shunt_min_lines:
             return message(p, n, cfg.shunt_min_lines)
@@ -163,8 +162,6 @@ def busy(cfg: config.Config) -> str | None:
 
 def run_local(cmd: str, prompt: str, timeout: int) -> tuple[str | None, str]:
     """(answer, '') or (None, why it failed). Offline: the local run never downloads a model."""
-    if not cmd.strip():
-        return None, "no local model set (CW_LOCAL_CMD)"
     env = {**os.environ, "HF_HUB_OFFLINE": "1"}
     try:
         r = platform.run(
@@ -189,6 +186,8 @@ def run_scout(path: str, question: str) -> int:
 
 
 def ask(path: str, question: str, cfg: config.Config) -> int:
+    if not cfg.local_cmd.strip():
+        return run_scout(path, question)  # no local model set: the scout is the plan, not a fallback
     why = skip_reason(cfg.local_skip) or busy(cfg) or ""
     if not why:
         try:

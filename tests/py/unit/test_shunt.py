@@ -187,10 +187,18 @@ def test_local_failure_falls_back_to_a_scout_and_says_why(
     assert len(scout) == 1
 
 
-def test_empty_local_cmd_means_scout(big: Path, scout: list[str], capsys: pytest.CaptureFixture[str]) -> None:
-    assert shunt.ask(str(big), "where?", config.load({"CW_LOCAL_CMD": ""}, None, None)) == 0
-    assert "no local model set" in capsys.readouterr().out
+def test_no_local_model_by_default_goes_straight_to_a_scout(
+    big: Path, scout: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert shunt.ask(str(big), "where?", config.load({}, None, None)) == 0
+    assert capsys.readouterr().out == ""  # not a fallback: nothing to explain
     assert len(scout) == 1
+
+
+def test_readers_list_is_a_setting(tmp_path: Path, big: Path) -> None:
+    assert big.exists()
+    assert run(tmp_path, "Bash", {"command": "bat big.py"}, {"CW_SHUNT_READERS": "cat"}) is None
+    assert run(tmp_path, "Bash", {"command": "view big.py"}, {"CW_SHUNT_READERS": "view"}) is not None
 
 
 @pytest.mark.parametrize(

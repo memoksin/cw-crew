@@ -73,7 +73,7 @@ cwgo api.rv reviewer -W api -- specs/api.md   # review worktree api's changes
 cw reviewer -B main <<< "Focus: auth."          # review this branch since main
 ```
 
-Shunt hook: the lead's whole-file `Read` (or `cat`) of a file with 350+ lines is denied and pointed to `cwshunt FILE <<< 'question'`. A local model answers; a `CW_LOCAL_SKIP` reason (your own check, e.g. a game is running), a busy machine or a failed local run fall back to a level-1 `cw scout`. Workers (`CW_WORKER=1`) are never shunted. Settings: `CW_SHUNT*`, `CW_LOCAL_*` below.
+Shunt hook: the lead's whole-file `Read` (or `cat`) of a file with 350+ lines is denied and pointed to `cwshunt FILE <<< 'question'`. A local model answers when you set `CW_LOCAL_CMD` (else a scout); a `CW_LOCAL_SKIP` reason (your own check, e.g. a game is running), a busy machine or a failed local run fall back to a level-1 `cw scout`. Workers (`CW_WORKER=1`) are never shunted. Settings: `CW_SHUNT*`, `CW_LOCAL_*` below.
 
 ## Telemetry
 
@@ -115,10 +115,11 @@ List values are separated like `PATH`: `:`, or `;` on Windows.
 | `CW_KILL_ALLOW` | — | list of command prefixes `cwkill` may also stop |
 | `CW_ACCEPT_FAIL_RE` | `^\s*(FAIL\b(?!:? *0\b)\|SCRIPT ERROR)` | Perl regex: a `-T` run that exits 0 but prints a matching line is `accept=FAIL(output)`. Empty turns it off |
 | `CW_SHUNT` | 1 | `0` = turn off the shunt hook (the lead's whole-file reads of big files go to `cwshunt`) |
-| `CW_SHUNT_MIN_LINES` | 350 | lines from which the shunt hook denies a whole-file Read or `cat`/`head`/`tail`/`less`/`more`/`bat` |
-| `CW_LOCAL_CMD` | `uvx --offline --from mlx-lm mlx_lm.generate --model Qwen/Qwen3-8B …` | command that answers `cwshunt` questions: prompt on stdin, answer on stdout; runs with `HF_HUB_OFFLINE=1`. Empty = always a scout |
+| `CW_SHUNT_MIN_LINES` | 350 | lines from which the shunt hook denies a whole-file Read or reader command (`CW_SHUNT_READERS`) |
+| `CW_SHUNT_READERS` | `cat:head:tail:less:more:bat` | list of Bash commands the shunt hook treats as whole-file readers (a pipe or `>` always passes) |
+| `CW_LOCAL_CMD` | — | local model for `cwshunt`: a command that reads the prompt on stdin and prints the answer, e.g. `mlx_lm.generate --model <dir> --verbose False --prompt -` or `ollama run <model>`. Runs with `HF_HUB_OFFLINE=1`; `<think>` blocks are dropped. Unset = a scout answers |
 | `CW_LOCAL_TIMEOUT` | 180 | seconds before `cwshunt` drops the local model for a scout |
-| `CW_LOCAL_MAX_LOAD` | 75 | percent of cores (1-min load) from which `cwshunt` skips the local model; memory pressure warn skips it too |
+| `CW_LOCAL_MAX_LOAD` | 75 | percent of cores (1-min load) from which `cwshunt` skips the local model; on macOS, memory pressure warn skips it too |
 | `CW_LOCAL_SKIP` | — | command `cwshunt` runs first: any stdout (e.g. `game running: X`) sends the question to a scout, and that text is the reason. Runs without a shell |
 
 Claude workers: the deny rules cover the Read/Edit/Write tools, and Bash runs in Claude Code's OS sandbox: the deny list (and files matching the secret globs under the work dir) cannot be read, the network is off, and writes outside the work dir fail, as for Codex. Where the sandbox is unavailable (native Windows, Linux without `bubblewrap`), the worker stops instead of running Bash unsandboxed. A worker that needs one blocked command ends with `PERMISSION: Bash(<cmd>)`; `-a 'Bash(<cmd>)'` runs that exact command outside the sandbox. Temp dirs and build caches (`/tmp`, `$TMPDIR`, `~/Library/Caches`, `~/.cache`, `~/Library/Developer`, Godot's app data) stay writable; `CW_SANDBOX_WRITE` adds paths. `swift build` and `swift test` run outside the sandbox by default, since SwiftPM nests its own sandbox and signs entitlements (`CW_SANDBOX_EXCLUDE`, list of command patterns; empty turns it off).
