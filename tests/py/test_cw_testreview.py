@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.py.harness import FAIL, OK, write
+from tests.py.harness import FAIL, OK, USAGE, write
 
 if TYPE_CHECKING:
     from tests.py.harness import Env
@@ -70,3 +70,11 @@ def test_reviewer_with_no_diff_reviews_the_inlined_files(env: Env) -> None:
     assert r.rc == OK
     assert len(env.calls()) == 1
     assert "one\ntwo" in env.prompt()
+
+
+def test_bad_reviewer_effort_stops_the_locked_coder_before_any_call(env: Env) -> None:
+    setup(env)
+    r = env.run("cw", "coder", "-L", "tests", stdin="x", env={"CW_REVIEWER_EFFORT": "fast"})
+    assert r.rc == USAGE
+    assert "CW_REVIEWER_EFFORT" in r.err
+    assert env.calls() == []

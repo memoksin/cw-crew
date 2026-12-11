@@ -251,6 +251,26 @@ def test_files_mode_with_a_missing_file_is_a_usage_error(
     assert markers(logs) == []
 
 
+def test_base_without_a_merge_base_is_a_usage_error(
+    repo: Path, logs: Path, reviewer: FakeReviewer, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _ = logs
+    monkeypatch.chdir(repo)
+    assert testreview.main(["-B", "no-such-ref"]) == 2  # noqa: PLR2004 - usage error
+    assert "no merge base with no-such-ref" in capsys.readouterr().err
+    assert reviewer.calls == []
+
+
+@pytest.mark.parametrize("argv", [["-B"], ["-f"], ["--nope"]])
+def test_bad_options_are_usage_errors(
+    repo: Path, logs: Path, reviewer: FakeReviewer, monkeypatch: pytest.MonkeyPatch, argv: list[str]
+) -> None:
+    _ = logs
+    monkeypatch.chdir(repo)
+    assert testreview.main(argv) == 2  # noqa: PLR2004 - usage error
+    assert reviewer.calls == []
+
+
 # --- push hook ----------------------------------------------------------------------------------------------------
 
 
@@ -342,6 +362,15 @@ def test_repo_config_cannot_narrow_the_test_paths(repo: Path, logs: Path, tmp_pa
     commit(repo, ".claude/cw.json", json.dumps({"test_paths": "nothing/"}))
     commit(repo, "tests/test_a.py", "def test_f():\n    pass\n")
     assert testreview.decide(push_event(repo), hook_env(logs), home=tmp_path) is not None
+
+
+def test_test_paths_env_setting_decides_what_the_hook_guards(repo: Path, logs: Path, tmp_path: Path) -> None:
+    commit(repo, "qa/check.py", "def test_q():\n    pass\n")
+    custom = hook_env(logs, CW_TEST_PATHS=os.pathsep.join(["qa/", "nothing/"]))
+    assert testreview.decide(push_event(repo), custom, home=tmp_path) is not None
+    commit(repo, "tests/test_a.py", "def test_f():\n    pass\n")
+    _ = git(repo, "push", "-q")  # qa/ is pushed; only tests/ is new now, and qa/ patterns do not cover it
+    assert testreview.decide(push_event(repo), custom, home=tmp_path) is None
 
 
 def test_repo_without_upstream_or_origin_passes(tmp_path: Path, logs: Path) -> None:
