@@ -36,8 +36,8 @@ The rules below are gates the work must pass, not steps to dictate to workers. D
 ### Test first (strict, behavior changes)
 
 1. The lead writes a case table in the spec: input, expected output, case class (normal, edge, error). Format and edge-case list: `references/testing.md`. Every bug fix starts with a case that reproduces it.
-2. A coder writes the tests from the table. The lead reads them against the table and runs them: they must fail, for the right reason.
-3. A fresh coder implements with the tests locked: `-L <test paths>`. Changing or deleting a locked file ends the run with `accept=FAIL(locked)`. Never the same session as step 2. Do not commit red tests: `-W` carries uncommitted and untracked files into the worktree, and the lock compares file hashes, not git.
+2. The lead writes the tests from the table itself: the gates come from the strongest model, never from a worker. Run them: they must fail, for the right reason.
+3. A fresh coder implements with the tests locked: `-L <test paths>`. cw first sends the locked tests and the task to a fresh test reviewer (`cwtestreview`); a blocked review stops the coder before it starts: fix the tests, then start it again. Changing or deleting a locked file ends the run with `accept=FAIL(locked)`. Never the same session as step 2. Do not commit red tests: `-W` carries uncommitted and untracked files into the worktree, and the lock compares file hashes, not git.
 4. Skip steps 1-2 for docs, config, renames and refactors that existing tests cover: lock those tests with `-L` instead. Look-and-feel work needs a measurable check (see Task spec).
 
 ## Provider priority (`CW_PRIORITY` or `priority` in cw.json)
@@ -164,7 +164,7 @@ cw reviewer -B main -f specs/api.md <<< "Focus: error paths."   # a branch since
 cw reviewer <<< "Focus: the migration."                         # uncommitted changes in this tree
 ```
 
-- cw puts the diff in the prompt (cut at `CW_REVIEW_MAX`, 60k chars). An empty diff exits 2 before any model call. `-W` never creates a worktree.
+- cw puts the diff in the prompt (cut at `CW_REVIEW_MAX`, 60k chars). An empty diff exits 2 before any model call, unless `-f` files are given: then it reviews those files. `-W` never creates a worktree.
 - Strict: also call it for any behavior change that was not built against locked tests (`-L`). Tests check what they cover; the reviewer checks the rest.
 - Call it after a coder ends `DONE` with `accept=pass`, and when the diff is risky: auth, permissions, secrets or input validation; money; deleting or migrating data; concurrency or caching; a public API or file format others parse; 3+ files or ~150+ changed lines; or a spec with a rules file (security list, project standards).
 - Skip it: one-line fixes, docs, renames, tests-only changes, a diff you read fully in under a minute, and any run whose tests still fail (fix first; review last).
@@ -174,6 +174,7 @@ cw reviewer <<< "Focus: the migration."                         # uncommitted ch
 - `BLOCKER` → resume the coder with those lines (`-r <sid>`), then verify yourself. Do not re-review a small fix; a second review only when the fix rewrote the change.
 - `SUGGEST` → take what is cheap and right, drop the rest. `UNSURE` → check it yourself before acting.
 - Cost: one reviewer per diff, ~3k cold start plus the diff, usually under 5 turns (limit 20). Never resume a reviewer for a new diff: a fresh one is cheaper and keeps its context clean. Default effort `low`; `-e medium` for a risky diff in strict mode, and always for security or data-loss risk.
+- Test changes: any test change in a CI fix gets `cwtestreview -B @{u}` before `git push`. A hook denies the push until it ran clean; never bypass it (`CW_TEST_REVIEW=0` is the user's switch), revert the test change instead. `cw coder -L` runs the same review on locked tests first; see `cw help tests`.
 - Haiku (`CW_REVIEWER_MODEL=haiku`) only for mechanical checks against an explicit list.
 
 ## Cost model (measured)
@@ -211,7 +212,8 @@ cw reviewer <<< "Focus: the migration."                         # uncommitted ch
 
 ## Effort
 
-- Default `-e auto`: role default (scout and reviewer `low`, coder `medium`), A resume keeps the effort of the run it continues.
+- Default `-e auto`: the role defaults come from `CW_SCOUT_EFFORT`, `CW_CODER_EFFORT` and `CW_REVIEWER_EFFORT` (built in: scout and reviewer `low`, coder `medium`). A resume keeps the effort of the run it continues.
+- Pick `-e` by the task's importance as well as its size: `low` only for mechanical lookups and trivial edits, `high` for risky or hard-to-verify work.
 - Override with `-e low|medium|high` only for a known reason: a fix-up after a failed attempt → `-e high`.
 - `-X` (or `CW_ESCALATE=1`): a coder whose `-T` fails is resumed once at effort +1 (max high) with the failure output. Cheap default for test-backed work: start low or medium, let failures climb.
 - Never xhigh/max for workers: work that needs it, Opus does itself.

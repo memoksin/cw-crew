@@ -11,6 +11,8 @@ if TYPE_CHECKING:
 
 ENV_PREFIX = "CW_"
 PROVIDERS = ("agy", "codex", "api", "claude")
+EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
+TEST_PATHS = ("tests/", "test/", "__tests__/", "spec/", "test_*", "*_test.*", "*.test.*", "*.spec.*")
 
 
 class ConfigError(ValueError):
@@ -69,10 +71,14 @@ class Config:
     escalate: bool = _bool(default=False)
     rules: bool = _bool(default=True)
     shunt: bool = _bool(default=True)
+    test_review: bool = _bool(default=True)  # read from the environment only: see testreview.enabled
 
     scout_model: str = _str("haiku")
     coder_model: str = _str("sonnet")
     reviewer_model: str = _str("sonnet")
+    scout_effort: str = _choice("low", *EFFORT_LEVELS)
+    coder_effort: str = _choice("medium", *EFFORT_LEVELS)
+    reviewer_effort: str = _choice("low", *EFFORT_LEVELS)
     codex_luna: str = _str()
     codex_sol: str = _str()
     codex_astra: str = _str()
@@ -105,6 +111,7 @@ class Config:
     deny: tuple[str, ...] = _list()
     codex_only_deny: tuple[str, ...] = _list()
     kill_allow: tuple[str, ...] = _list()
+    test_paths: tuple[str, ...] = _list(TEST_PATHS)
     sandbox_write: tuple[str, ...] = _list()
     shunt_readers: tuple[str, ...] = _list(("cat", "head", "tail", "less", "more", "bat"), keep_empty=True)
     sandbox_exclude: tuple[str, ...] = _list(

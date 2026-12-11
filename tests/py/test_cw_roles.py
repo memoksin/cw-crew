@@ -174,3 +174,48 @@ def test_unknown_tier_flash_rejects_without_a_model_call(env: Env) -> None:
     assert r.rc == USAGE
     assert "cw: -M takes " in r.err
     assert env.args() == []
+
+
+def effort_of(env: Env) -> str:
+    args = env.args()
+    return args[args.index("--effort") + 1]
+
+
+def test_role_efforts_default_to_low_low_medium(env: Env) -> None:
+    got: list[str] = []
+    for role in ("scout", "reviewer", "coder"):
+        if role == "reviewer":
+            write(env.repo / "a.txt", "changed\n")
+        assert env.run("cw", role, stdin="x").rc == OK
+        got.append(effort_of(env))
+    assert got == ["low", "low", "medium"]
+
+
+def test_role_effort_settings_set_each_role_default(env: Env) -> None:
+    efforts = {"CW_SCOUT_EFFORT": "medium", "CW_REVIEWER_EFFORT": "medium", "CW_CODER_EFFORT": "high"}
+    write(env.repo / "a.txt", "changed\n")
+    got: list[str] = []
+    for role in ("scout", "reviewer", "coder"):
+        assert env.run("cw", role, stdin="x", env=efforts).rc == OK
+        got.append(effort_of(env))
+    assert got == ["medium", "medium", "high"]
+
+
+def test_effort_flag_wins_over_the_role_setting(env: Env) -> None:
+    write(env.repo / "a.txt", "changed\n")
+    assert env.run("cw", "reviewer", "-e", "high", stdin="x", env={"CW_REVIEWER_EFFORT": "medium"}).rc == OK
+    assert effort_of(env) == "high"
+
+
+def test_resume_keeps_its_effort_over_the_role_setting(env: Env) -> None:
+    assert env.run("cw", "coder", "-e", "low", stdin="x").rc == OK
+    assert env.run("cw", "coder", "-r", "sid-1", stdin="x", env={"CW_CODER_EFFORT": "high"}).rc == OK
+    assert "--resume" in env.args()
+    assert effort_of(env) == "low"
+
+
+def test_bad_role_effort_setting_is_a_config_error(env: Env) -> None:
+    r = env.run("cw", "scout", stdin="x", env={"CW_SCOUT_EFFORT": "fast"})
+    assert r.rc == USAGE
+    assert "CW_SCOUT_EFFORT" in r.err
+    assert env.args() == []

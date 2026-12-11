@@ -23,6 +23,9 @@ MEANING: Final[dict[str, str]] = {
     "codex": "1 = shorthand for priority codex:claude when no order is set. Sends tasks to OpenAI",
     "escalate": "1 = a coder whose acceptance fails is resumed once with effort raised one level (-X)",
     "rules": "0 = do not inject the repo's AGENTS.md / CLAUDE.md into the worker prompt",
+    "scout_effort": "default effort of scouts (low|medium|high|xhigh|max); -e and a resumed run win",
+    "coder_effort": "default effort of coders (low|medium|high|xhigh|max); -e and a resumed run win",
+    "reviewer_effort": "default effort of reviewers (low|medium|high|xhigh|max); -e and a resumed run win",
     "scout_model": "Claude model alias or full ID for scouts",
     "coder_model": "Claude model alias or full ID for coders",
     "reviewer_model": "Claude model alias or full ID for reviewers",
@@ -50,6 +53,8 @@ MEANING: Final[dict[str, str]] = {
     "deny": "extra absolute paths and globs (with *) denied to every worker, on top of the defaults",
     "codex_only_deny": "absolute paths and globs denied only to Codex workers (data kept Claude-only)",
     "kill_allow": "command prefixes cwkill may also stop (env only; cw.json cannot widen it)",
+    "test_review": "0 = turn off the test review gates (push hook, cw coder -L); env only, cw.json cannot turn it off",
+    "test_paths": "test file patterns (`dir/` = any segment, no `/` = basename, else path); env or user cw.json only",
     "shunt": "0 = turn off the shunt hook (the lead's whole reads of big files go to cwshunt)",
     "shunt_min_lines": "lines from which the shunt hook denies a whole-file Read or cat/head/tail/less/more/bat",
     "local_cmd": "local model command for cwshunt (prompt on stdin, answer on stdout); unset = a scout answers",
@@ -293,6 +298,36 @@ cw ROLE -n [--json]   (--dry-run)
 Smoke test: cw scout <<< "Reply ok. No tools."  -> meta line rc=0
 """
 
+TESTS: Final = """\
+Test review: tests are the gate, so a fresh reviewer checks every test change.
+What it checks: BLOCKER for a change that weakens what a test proves (assert
+loosened or removed, expected value bent to the current output, case or OS
+skipped, xfail, timeout or threshold raised, a mock that bypasses the code,
+broad except, sleep timing) and for a new test that passes without the
+feature; SUGGEST for missing edge and error cases. A test change that follows
+an explained behavior change in the code diff is fine.
+Gate 1, git push: the plugin's PreToolUse hook denies `git push` while the
+committed test changes since the upstream have no clean review. Run
+`cwtestreview -B @{u}`, fix or revert what it blocks, run it again, push.
+Gate 2, cw coder -L PATH: before the coder starts (not on -r, not on -n), the
+locked files get the same review with the coder's task as context. Not clean:
+the report is printed and the coder does not start; fix the tests, run again.
+cwtestreview [-B REF] [-f FILE]... [PATH...]
+    No PATH: reviews the test files changed since the merge base with REF
+    (default @{u}, committed changes only). PATH...: reviews those test files
+    or every file in those dirs as they are on disk. -f adds spec files.
+    Effort: CW_REVIEWER_EFFORT, at least medium. rc 0 clean, 1 not clean.
+Marker: a clean report is saved as $CW_LOG_DIR/test-reviews/<sha256 of the
+test diff, or of the files' paths and contents>; the same changes are not
+reviewed twice, any other change is.
+CW_TEST_REVIEW=0 (environment only; cw.json cannot) turns both gates off;
+only the user sets it. CW_TEST_PATHS: os.pathsep list of patterns for what
+counts as a test file (default tests/ test/ __tests__/ spec/ test_* *_test.*
+*.test.* *.spec.*): `dir/` matches any directory segment, a pattern without
+`/` is a glob on the basename, any other is a glob on the whole path. Read
+from the environment and ~/.claude/cw.json only: a repo cannot narrow it.
+"""
+
 TOPICS: Final[dict[str, tuple[str, Callable[[], str] | str]]] = {
     "roles": ("scout, coder, reviewer", ROLES),
     "options": ("every cw flag", OPTIONS),
@@ -303,6 +338,7 @@ TOPICS: Final[dict[str, tuple[str, Callable[[], str] | str]]] = {
     "safety": ("deny/ask/allow, PERMISSION/QUESTION flow", SAFETY),
     "fleet": ("cwgo cwwait cwls cwopen cwwt cwmark cwstats cwkill cwcodex", FLEET),
     "doctor": ("cw doctor and --dry-run", DOCTOR),
+    "tests": ("test review: cwtestreview, the push hook, cw coder -L", TESTS),
 }
 
 
@@ -471,6 +507,20 @@ COMMANDS: Final[dict[str, str]] = {
         "options:\n  -h, --help   this text\n\n"
         "exit codes: 0 printed, 2 codex not on PATH, 4 no answer from codex\nfiles: none\n\n"
         "example:\n  cwcodex\n" + _SEE.format("providers")
+    ),
+    "cwtestreview": (
+        "usage: cwtestreview [-B REF] [-f FILE]... [PATH...]\n       cwtestreview --hook < PreToolUse event\n\n"
+        "A fresh reviewer checks test changes (see: cw help tests). No PATH: the test files changed since the merge "
+        "base with REF (default @{u}). PATH...: those test files or dirs as they are on disk. A clean report writes "
+        "a marker, so the same changes are reviewed once. --hook is the plugin's PreToolUse hook: it denies "
+        "`git push` while committed test changes have no clean review.\n\n"
+        "options:\n  -B REF       base of the diff (default @{u})\n"
+        "  -f FILE      spec file the reviewer reads too (repeatable)\n"
+        "  --hook       read a hook event on stdin, print a deny decision or nothing\n"
+        "  -h, --help   this text\n\n"
+        "exit codes: 0 clean or nothing to review, 1 not clean, 2 usage\n"
+        "files: $CW_LOG_DIR/test-reviews/<key>\n\n"
+        "example:\n  cwtestreview -B @{u}\n" + _SEE.format("tests")
     ),
     "cwshunt": (
         "usage: cwshunt FILE < question\n       cwshunt --hook < PreToolUse event\n\n"

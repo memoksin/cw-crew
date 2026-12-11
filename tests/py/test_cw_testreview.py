@@ -1,0 +1,72 @@
+"""cw coder -L runs a test review of the locked tests first; cw reviewer reviews -f files when there is no diff."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import pytest
+
+from tests.py.harness import FAIL, OK, write
+
+if TYPE_CHECKING:
+    from tests.py.harness import Env
+
+pytestmark = pytest.mark.cmd("cw")
+BLOCK = "DONE review: 1 blocker, 0 suggest\nBLOCKER [Important] tests/t1.txt:1 - checks nothing; assert the result"
+
+
+def setup(env: Env) -> None:
+    (env.repo / "tests").mkdir()
+    write(env.repo / "tests" / "t1.txt", "t1\n")
+    write(env.repo / "tests" / "t2.txt", "t2\n")
+
+
+def reviews(env: Env) -> int:
+    d = env.logs / "test-reviews"
+    return len(list(d.iterdir())) if d.is_dir() else 0
+
+
+def test_blocked_test_review_stops_the_coder_before_it_starts(env: Env) -> None:
+    setup(env)
+    r = env.run("cw", "coder", "-L", "tests", stdin="build f", env={"FAKE_RESULT": BLOCK})
+    assert r.rc == FAIL
+    assert "checks nothing" in r.out
+    assert "the locked tests did not pass the test review" in r.err
+    assert len(env.calls()) == 1  # the reviewer only
+    args = env.args()
+    assert "Read,Bash" in args
+    assert "Read,Edit,Write,Bash" not in args
+    assert "build f" in env.prompt()  # the coder's task is the review's context
+    assert reviews(env) == 0
+
+
+def test_clean_test_review_lets_the_coder_run_once_per_content(env: Env) -> None:
+    setup(env)
+    r = env.run("cw", "coder", "-L", "tests", stdin="build f")
+    assert r.rc == OK
+    assert len(env.calls()) == 2  # noqa: PLR2004 - review, then the coder
+    assert "Read,Edit,Write,Bash" in env.args()
+    assert reviews(env) == 1
+    assert env.run("cw", "coder", "-L", "tests", stdin="build f").rc == OK
+    assert len(env.calls()) == 3  # noqa: PLR2004 - same tests: no second review
+    write(env.repo / "tests" / "t1.txt", "t1 changed\n")
+    assert env.run("cw", "coder", "-L", "tests", stdin="build f").rc == OK
+    assert len(env.calls()) == 5  # noqa: PLR2004 - changed tests: reviewed again
+
+
+def test_resume_switch_and_dry_run_skip_the_test_review(env: Env) -> None:
+    setup(env)
+    assert env.run("cw", "coder", "-L", "tests", stdin="x", env={"CW_TEST_REVIEW": "0"}).rc == OK
+    assert len(env.calls()) == 1
+    assert env.run("cw", "coder", "-r", "sid-1", "-L", "tests", stdin="x").rc == OK
+    assert len(env.calls()) == 2  # noqa: PLR2004 - a resume keeps the lock it started with
+    assert env.run("cw", "coder", "-n", "-L", "tests", stdin="x").rc == OK
+    assert len(env.calls()) == 2  # noqa: PLR2004
+    assert reviews(env) == 0
+
+
+def test_reviewer_with_no_diff_reviews_the_inlined_files(env: Env) -> None:
+    r = env.run("cw", "reviewer", "-f", "a.txt", stdin="x")
+    assert r.rc == OK
+    assert len(env.calls()) == 1
+    assert "one\ntwo" in env.prompt()

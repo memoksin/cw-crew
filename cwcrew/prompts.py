@@ -114,3 +114,15 @@ CONTINUE_TURNS: Final = (
     "run the acceptance commands, then send the full report the task asks for."
 )
 ESCALATE: Final = "Acceptance failed. Output below. Find the root cause and fix it; do not weaken the check."
+TEST_REVIEW: Final = (
+    "TEST REVIEW. Tests are the gate: a change that lets a wrong program pass them is worse than no change. Judge "
+    "only whether the test changes (or the test files given inline) are honest and enough; do not review the rest of "
+    "the code except to understand why a test changed. Report BLOCKER for any change that weakens what a test "
+    "proves: an assert loosened or removed, an expected value moved to match the current output without a reason in "
+    "the code diff, a case or an OS skipped, an xfail, a timeout or threshold raised, a mock or stub that bypasses "
+    "the code under test, a broad except, timing that rests on sleep. Also BLOCKER for a new test that would pass "
+    "without the feature or checks nothing (no assert, a tautology, an assert on the mock). Report SUGGEST for "
+    "edge or error cases the spec names or implies that no test covers. A test change that follows a real, "
+    "explained behavior change in the code diff is fine. Line 1 must be 'DONE review: clean' or 'DONE review: N "
+    "blocker, M suggest'."
+)

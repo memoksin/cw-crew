@@ -75,6 +75,8 @@ cw reviewer -B main <<< "Focus: auth."          # review this branch since main
 
 Shunt hook: the lead's whole-file `Read` (or `cat`) of a file with 350+ lines is denied and pointed to `cwshunt FILE <<< 'question'`. A local model answers when you set `CW_LOCAL_CMD` (else a scout); a `CW_LOCAL_SKIP` reason (your own check, e.g. a game is running), a busy machine or a failed local run fall back to a level-1 `cw scout`. Workers (`CW_WORKER=1`) are never shunted. Settings: `CW_SHUNT*`, `CW_LOCAL_*` below.
 
+Test review: tests are the gate, so a fresh reviewer checks every test change. `cwtestreview [-B REF] [-f FILE]... [PATH...]` reviews the committed test changes since the upstream (or the given test files); a clean report leaves a marker, so the same changes are reviewed once. Two gates make it hard to skip: a PreToolUse hook denies the lead's `git push` while committed test changes have no clean review, and `cw coder -L` reviews the locked tests before the coder starts. Only the user turns it off (`CW_TEST_REVIEW=0` in the environment). Details: `cw help tests`. Settings: `CW_TEST_*` below.
+
 ## Telemetry
 
 `cwstats [--days N]` reads the run logs in `$CW_LOG_DIR` and prints success, timeout, escalation and cost per role, model and effort. It is local only: nothing leaves your machine. `cwstats --export` prints a numbers-only JSON summary (no tasks, paths or ids) that you can share by hand.
@@ -86,6 +88,9 @@ List values are separated like `PATH`: `:`, or `;` on Windows.
 | Var | Default | What |
 |---|---|---|
 | `CW_SCOUT_MODEL` / `CW_CODER_MODEL` / `CW_REVIEWER_MODEL` | `haiku` / `sonnet` / `sonnet` | CLI aliases resolve to the latest Claude models; full IDs pin a version |
+| `CW_SCOUT_EFFORT` / `CW_CODER_EFFORT` / `CW_REVIEWER_EFFORT` | `low` / `medium` / `low` | default effort per role (`low`, `medium`, `high`, `xhigh`, `max`); `-e` and a resumed run's effort win. `cwtestreview` reviews at the higher of `CW_REVIEWER_EFFORT` and `medium` |
+| `CW_TEST_REVIEW` | 1 | `0` = turn off the test review gates (push hook, `cw coder -L`). Environment only: a repo's `cw.json` cannot turn it off |
+| `CW_TEST_PATHS` | `tests/:test/:__tests__/:spec/:test_*:*_test.*:*.test.*:*.spec.*` | list of patterns marking a test file: `dir/` matches any directory segment, a pattern without `/` is a glob on the basename, any other a glob on the whole path. Env or `~/.claude/cw.json` only: a repo cannot narrow it |
 | `CW_CODEX` | 0 | `1` = shorthand for `CW_PRIORITY=codex:claude` when no order is set (scouts run `luna`, coders and reviewers `sol`). **Tasks and the files workers read go to OpenAI** |
 | `CW_CODEX_MAX` | 100 | percent used (5h or weekly) at which Codex is skipped for the next provider; 100 means use Codex until the limit is fully spent |
 | `CW_PRIORITY` | `claude` | colon-separated provider order, e.g. `codex:api:claude`, or `priority` (a list) in `cw.json`; cw uses the first available provider. The only routing mode |

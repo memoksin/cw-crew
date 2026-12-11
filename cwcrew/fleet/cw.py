@@ -45,12 +45,13 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
-from cwcrew import accept, classify, config, contract, platform, prompts, rerun, routing, runner, selfcall
+from cwcrew import accept, classify, config, contract, platform, prompts, rerun, routing, runner, selfcall, testreview
 from cwcrew import help as help_
 from cwcrew.failure import Failure
 from cwcrew.fleet import doctor
@@ -362,6 +363,8 @@ def review_diff(o: Opts, workdir: str, cfg: config.Config) -> str:
             src = f"changes since {o.base}"
         d = runner.git_out(wd, "diff", start, runner.tree_snapshot(wd))
     d = cmdsub(d)
+    if not d and o.files:
+        return "\n\nNo diff (nothing changed): review the inlined files as they are."
     if not d:
         raise Stop(
             USAGE_RC,
@@ -556,13 +559,14 @@ class Effort:
     src: contract.EffortSrc
 
 
-def pick_effort(o: Opts, meta: contract.StatsMeta | None) -> Effort:
-    """-e wins; a resume keeps its run's effort; otherwise the role default."""
+def pick_effort(o: Opts, meta: contract.StatsMeta | None, cfg: config.Config) -> Effort:
+    """-e wins; a resume keeps its run's effort; otherwise the role's setting."""
     if o.effort != "auto":
         return Effort(o.effort, contract.EffortSrc.FLAG)
     if meta is not None and meta.effort:
         return Effort(meta.effort, contract.EffortSrc.RESUME)
-    return Effort("medium" if o.role == "coder" else "low", contract.EffortSrc.DEFAULT)
+    by_role = {"scout": cfg.scout_effort, "coder": cfg.coder_effort, "reviewer": cfg.reviewer_effort}
+    return Effort(by_role[o.role], contract.EffortSrc.DEFAULT)
 
 
 # --- the run ------------------------------------------------------------------------------------------------------
@@ -934,6 +938,23 @@ def show_paths(workdir: str, names: Sequence[str]) -> str:
     return ", ".join(Path(os.path.relpath(n, base) if Path(n).is_relative_to(base) else n).as_posix() for n in names)
 
 
+def test_gate(o: Opts, cfg: config.Config, task: str) -> None:
+    """The locked tests get a test review before the coder starts (a marker answers an unchanged set)."""
+    fd, name = tempfile.mkstemp(suffix=".md", prefix="cw-task-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            _ = f.write(task)
+        rc = testreview.review_files(o.lock, [name], cfg, Path(o.dir))
+    finally:
+        Path(name).unlink(missing_ok=True)
+    if rc != 0:
+        raise Stop(
+            FAIL,
+            "cw: the locked tests did not pass the test review (report above); fix the tests, then start the coder "
+            "again; see: cw help tests",
+        )
+
+
 def lock_setup(o: Opts, cfg: config.Config, task: str, logdir: Path) -> tuple[Opts, str, tuple[tuple[str, str], ...]]:
     """-L (coder only), the CW_ACCEPT default for -T, and the -X warning: (options, task, lock baseline)."""
     lock: tuple[tuple[str, str], ...] = ()
@@ -946,6 +967,8 @@ def lock_setup(o: Opts, cfg: config.Config, task: str, logdir: Path) -> tuple[Op
         err("cw: -X is ignored without -T on a coder. Add -T 'CMD' (or set CW_ACCEPT), or drop -X")
     if o.lock:
         lock = lock_baseline(o, o.dir, logdir)
+        if not o.resume and not o.dry and testreview.enabled(os.environ):
+            test_gate(o, cfg, task)
         task += f"\n\nLocked: {', '.join(o.lock)}: tests the lead wrote; make them pass, do not edit them."
     return o, task, lock
 
@@ -1339,7 +1362,7 @@ def build_plan(argv: Sequence[str]) -> tuple[Plan, Prober]:
     if saved and route.keep_saved:
         route = replace(route, model=saved)
     level = contract_level(route.model, route.level)
-    effort = pick_effort(o, meta)
+    effort = pick_effort(o, meta, cfg)
     args += ("--effort", effort.value, *(x for d in o.adddirs for x in ("--add-dir", d)))
     if route.provider is routing.Provider.AGY:
         route = replace(route, model=f"{route.model}-{'xhigh' if effort.value == 'max' else effort.value}")
