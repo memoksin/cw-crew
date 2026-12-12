@@ -30,7 +30,7 @@ Claude Code plugin: `orchestrate` skill + `cw` worker CLI + crew pane (hooks mod
 - Stdlib only at runtime. No `jq`/`perl`/`rg`/`fd` in code (scouts may use `rg`/`fd`).
 - No lazy imports (Ruff PLC0415): a running worker never loads code edited after it started.
 - Roles: scout, coder, reviewer. A new role touches `Role` in `cwcrew/routing.py`, `fleet/cw.py`, the role regexes in `cwcrew/contract.py`, `Role` in `scene.ts`, `creatures.ts` + `tools/dump.ts` (then `tools/gen_frames.sh`).
-- Claude workers' Bash sandbox fails closed (`failIfUnavailable`): no sandbox (native Windows) = no run. Never turn it off.
+- One OS box for every provider, from `sandbox` (cw.json / `CW_SANDBOX`, resolved by `config.box`). Default on and fail closed (`failIfUnavailable`: no sandbox on native Windows = no Claude run). Only the user turns it off or opens the network, in their own config; code never weakens the default.
 - Worker safety tiers live in `cwcrew/` (deny / ask / allow). Never widen deny; `cwkill` only stops the worker's own tree or `CW_KILL_ALLOW` prefixes.
 - UI text in English.
 - Bump `version` in `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json` on each release (a test checks they match).

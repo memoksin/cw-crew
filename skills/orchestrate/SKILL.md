@@ -50,9 +50,9 @@ Check once per session: `[ -n "${CW_PRIORITY:-}" ] && echo set`, and `.claude/cw
 | 2 | `sonnet` / `sol` |
 | 3 | `opus` / `astra` |
 
-Never choose or avoid a provider to save a limit; limits are spent in order until empty. Use `-P provider` only for a technical need (images or visual review → `claude` or `api`; network or `-a` → not `codex`) and tell the user why. When a provider runs dry, cw moves on by itself. A Codex coder with file changes stops: hand its tree to a fresh worker.
+Never choose or avoid a provider to save a limit; limits are spent in order until empty. Use `-P provider` only for a technical need (images or visual review → `claude` or `api`; `-a` → not `codex` or `agy`) and tell the user why. When a provider runs dry, cw moves on by itself. A Codex coder with file changes stops: hand its tree to a fresh worker.
 
-`agy` (Gemini 4 Hydrogen, Google AI plan) counts as level 2 and takes scouts and coders at level 1 or 2; it skips reviewers, level 3, `-a` and `-S`. It runs in a macOS `sandbox-exec` box: work-dir-only writes (scouts none), `.git` and the deny list blocked for files and shell. **Its network stays open, and tasks plus the files it reads go to Google.**
+`agy` (Gemini 4 Hydrogen, Google AI plan) counts as level 2 and takes scouts and coders at level 1 or 2; it skips reviewers, level 3, `-a` and `-S`. It runs in a macOS `sandbox-exec` box: work-dir-only writes (scouts none), `.git` and the deny list blocked for files and shell. **Its network stays open (its model traffic shares the box; `sandbox.agy.network: false` skips agy), and tasks plus the files it reads go to Google.**
 
 ## Codex tiers (`CW_CODEX=1`): spend the ChatGPT plan first
 
@@ -67,10 +67,10 @@ Check once per session: `echo ${CW_CODEX:-0}`. On: scouts default to `luna`, cod
 Models, windows and env knobs (`CW_CODEX_MAX`, model pins): README. `cwcodex` prints percent used (5h, week) with no model call.
 
 - A limit, full context or unusable model with no file changes: cw reruns on the next provider. A coder with file changes stops with `usage_limit`, `context_limit` or `model_unavailable`: give that tree to a fresh Sonnet worker.
-- Send these to a Claude tier: more than the Codex window (huge logs, whole-repo reads), network or `-a` (its sandbox blocks network, `.git` and other processes, and a blocked call cannot be approved), images.
+- Send these to a Claude tier: more than the Codex window (huge logs, whole-repo reads), `-a` (Codex cannot run one command outside its box, and a blocked call cannot be approved), images.
 - `rm -rf` inside the work dir is not blocked: use `-W` on an important repo. No turn limit: only `-t` stops a loop.
 - Reads: one shared deny list for all providers (`CW_DENY`: paths and globs); `CW_CODEX_ONLY_DENY` keeps paths away from Codex only. Tasks and the files workers read go to OpenAI.
-- Claude workers run Bash in the OS sandbox too (no network, writes only in the work dir). A blocked command comes back as `PERMISSION: Bash(cmd)`; grant it with `-a 'Bash(cmd)'` and it runs outside the sandbox.
+- Every provider gets the same OS box from the user's `sandbox` setting (default: network off, writes only in the work dir plus temp and caches; per-provider overrides). The setting is the user's; never change it to make a task pass. On a Claude worker a blocked command comes back as `PERMISSION: Bash(cmd)`; grant it with `-a 'Bash(cmd)'` and it runs outside the box.
 
 ## Claude tiers (`-M`)
 
