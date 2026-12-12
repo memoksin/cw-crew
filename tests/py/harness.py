@@ -27,6 +27,7 @@ SCRUB = (
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "GIT_CONFIG_",
+    "CODEX_SANDBOX",  # a Codex worker running these tests must not trip the in-sandbox refusal
 )
 
 

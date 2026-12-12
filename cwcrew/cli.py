@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import difflib
 import io
+import os
 import sys
 from typing import TYPE_CHECKING
 
@@ -37,6 +38,19 @@ def unknown_command(name: str) -> str:
     return f"cwcrew: unknown command {name}.{hint} Commands: {', '.join(sorted(COMMANDS))}; see: cw help"
 
 
+SANDBOX_OK = frozenset({"cwkill", "cwls", "cwopen", "cwstats"})
+SANDBOX_FLAGS = frozenset({"-n", "--dry-run", "--hook"})
+
+
+def codex_sandbox_refusal(name: str, rest: Sequence[str]) -> str | None:
+    if not os.environ.get("CODEX_SANDBOX") or name in SANDBOX_OK or SANDBOX_FLAGS.intersection(rest):
+        return None
+    return (
+        f"{name}: cannot run inside the Codex sandbox (no network, no write to the run log, no nested sandbox); "
+        "rerun this command outside the sandbox (escalated permissions). Dry runs (-n) still work here."
+    )
+
+
 def main(argv: Sequence[str]) -> int:
     # Windows pipes default to the ANSI code page and CRLF; the contract (task text, [cw ...] lines) is UTF-8 + LF.
     for stream, newline in ((sys.stdin, None), (sys.stdout, "\n"), (sys.stderr, "\n")):
@@ -53,8 +67,9 @@ def main(argv: Sequence[str]) -> int:
         out(text)
         return 0
     entry = COMMANDS.get(name)
-    if entry is None:
-        err(unknown_command(name))
+    refusal = unknown_command(name) if entry is None else codex_sandbox_refusal(name, rest)
+    if entry is None or refusal is not None:
+        err(refusal or "")
         return 2
     try:
         return entry(rest)
