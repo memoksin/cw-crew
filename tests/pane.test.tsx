@@ -2,7 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 
 const DIR = '/runs'
 // The repo's own bin/cw: the plugin under test is loaded from this checkout.
-const CW = new URL('../bin/cw', (import.meta as unknown as { url: string }).url).pathname
+const CW = decodeURIComponent(new URL('../bin/cw', (import.meta as unknown as { url: string }).url).pathname)
 const NOW = 1_791_800_000_000
 const meta = (name: string) =>
   JSON.stringify({
@@ -702,4 +702,30 @@ test('/cw-crew:priority and sandbox run cw config themselves, with no model turn
   expect(calls[0]!.argv.slice(0, 2)).toEqual(['sh', CW])
   expect(calls[0]!.sid).toBe('s')
   expect(failed.text).toBe('cw config: sandbox.netwrk is not a setting')
+
+  calls.length = 0
+  replies.push(
+    { exitCode: 0, stdout: 'cw config: sandbox.network = true in the session cw.json (/x)\n', stderr: '' },
+    { exitCode: 0, stdout: 'sandbox = {"network":true}  [session+user]\n', stderr: '' },
+  )
+  const opened = await $.command.run({ command: 'cw-crew:sandbox', args: 'network true' } as never)
+  expect(calls.map((c) => c.argv.slice(2))).toEqual([
+    ['config', 'set', '--session', 'sandbox.network', 'true'],
+    ['config', 'get', 'sandbox'],
+  ])
+  expect(opened.text).toBe('Sandbox: {"network":true} (this session)')
+
+  calls.length = 0
+  replies.push({ exitCode: 0, stdout: 'sandbox = {}  [default]\n', stderr: '' })
+  const bare = await $.command.run({ command: 'cw-crew:sandbox', args: '' } as never)
+  expect(calls.map((c) => c.argv.slice(2))).toEqual([['config', 'get', 'sandbox']])
+  expect(bare.text).toBe('Sandbox: on, network off (default)')
+
+  // /cw-crew:config passes its words through and keeps cw's own output.
+  calls.length = 0
+  replies.push({ exitCode: 0, stdout: 'mode = lean  [project]\n', stderr: '' })
+  const raw = await $.command.run({ command: 'cw-crew:config', args: 'get mode' } as never)
+  expect(calls.map((c) => c.argv.slice(2))).toEqual([['config', 'get', 'mode']])
+  expect(raw.text).toBe('mode = lean  [project]')
+  for (const c of calls) expect(c.argv.slice(0, 2)).toEqual(['sh', CW])
 })
