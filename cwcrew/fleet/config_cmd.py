@@ -206,7 +206,8 @@ def _sandbox_dict(setting: config.SandboxSetting) -> dict[str, object]:
 def _get_one(cfg: config.Config, layers: dict[str, str], key: str) -> str:
     top, *rest = key.split(".")
     layer = layers.get(top)
-    if top == "sandbox" and layer:
+    if top == "sandbox":
+        layer = layer or "default"
         node: object = _sandbox_dict(cfg.sandbox)
         for part in rest:
             node = cast("dict[str, object]", node).get(part) if isinstance(node, dict) else None  # pyright: ignore[reportUnnecessaryCast]

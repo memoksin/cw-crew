@@ -8,6 +8,7 @@ Case table (command -> result), class:
 - set --session with CLAUDE_CODE_SESSION_ID (or CODEX_THREAD_ID) -> only that session sees it,
   and it beats env CW_PRIORITY                                                                      normal
 - get priority -> effective value and the layer it came from                                       normal
+- get sandbox with nothing set -> {}  [default], not the internal object                            edge
 - unset priority -> key gone, default back                                                          normal
 - set --session with no session id -> rc 2, nothing written                                         error
 - session id with path characters -> rc 2, nothing written                                          error
@@ -154,3 +155,9 @@ def test_project_scope_refuses_sandbox(env: Env) -> None:
     assert r.rc == USAGE
     assert "sandbox" in r.err
     assert not project_json(env).exists()
+
+
+def test_get_sandbox_at_its_default_prints_json(env: Env) -> None:
+    r = cfg(env, "get", "sandbox")
+    assert r.rc == OK
+    assert r.out.strip() == "sandbox = {}  [default]"

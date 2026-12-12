@@ -672,7 +672,13 @@ test('/cw-crew:priority runs cw config itself, with no model turn', async ($, on
   on('process.run', async (_$, e) => {
     calls.push({ argv: e.argv, sid: e.init?.env?.['CLAUDE_CODE_SESSION_ID'] })
     return {
-      value: { exitCode: 0, stdout: 'api:codex:claude [session]\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+      value: {
+        exitCode: 0,
+        stdout: 'priority = api:codex:claude  [session]\n',
+        stderr: '',
+        isStdoutTruncated: false,
+        isStderrTruncated: false,
+      },
     }
   })
   await $.session.start({ cwd: '/w' } as never)
@@ -683,5 +689,5 @@ test('/cw-crew:priority runs cw config itself, with no model turn', async ($, on
   ])
   expect(calls[0]!.argv[1]!.endsWith('/bin/cw')).toBe(true)
   expect(calls[0]!.sid).toBe('s')
-  expect(text).toBe('api:codex:claude [session]\napi:codex:claude [session]')
+  expect(text).toBe('Worker order: api → codex → claude (this session)')
 })

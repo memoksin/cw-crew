@@ -439,6 +439,25 @@ async function paint($: EngineInterface) {
   }
 }
 
+const FROM: Record<string, string> = {
+  session: 'this session',
+  user: 'your cw.json',
+  project: 'the project cw.json',
+  env: 'the CW_* env',
+  default: 'default',
+}
+
+// `cw config get` prints `priority = a:b  [session]`; the settings commands show it as one plain sentence.
+const settingLine = (got: string): string => {
+  const m = /^(\S+) = (.*?) {2}\[([^\]]+)\]$/.exec(got)
+  if (!m) return got
+  const [, key, value, layer] = m as unknown as [string, string, string, string]
+  const from = layer.split(/[+,]/)[0]?.trim() ?? layer
+  const shown =
+    key === 'priority' ? `Worker order: ${value.split(':').join(' → ')}` : `Sandbox: ${value === '{}' ? 'on, network off' : value}`
+  return `${shown} (${FROM[from] ?? layer})`
+}
+
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     session = await $.session.id()
@@ -504,10 +523,11 @@ export const register: Register = (on) => {
         const r = await $.process.run(['sh', `${$.plugin.root}/bin/cw`, 'config', ...args], {
           env: { CLAUDE_CODE_SESSION_ID: session },
         })
-        out.push(`${r.stdout}${r.stderr}`.trim())
-        if (r.exitCode !== 0) break
+        const text = `${r.stdout}${r.stderr}`.trim()
+        if (r.exitCode !== 0) return { text }
+        out.push(text)
       }
-      return { text: out.filter(Boolean).join('\n') }
+      return { text: kind === 'config' ? out.filter(Boolean).join('\n') : settingLine(out.at(-1) ?? '') }
     } catch (err: unknown) {
       $.ui.log(`cw-crew ${e.command}: ${String(err)}`)
       return next(e)
