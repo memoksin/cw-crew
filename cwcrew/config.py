@@ -62,6 +62,36 @@ def _list(default: tuple[str, ...] = (), *, keep_empty: bool = False) -> tuple[s
 
 
 @dataclass(frozen=True)
+class _Layer:
+    """One `sandbox` object (the global one or one provider's): None / () = not given."""
+
+    enabled: bool | None = None
+    network: bool | None = None
+    write: tuple[str, ...] = ()
+    exclude: tuple[str, ...] | None = None
+    deny: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class SandboxSetting:
+    """The parsed `sandbox` setting: the global layer plus one layer per provider that has one."""
+
+    base: _Layer = field(default_factory=_Layer)
+    providers: tuple[tuple[str, _Layer], ...] = ()
+
+
+@dataclass(frozen=True)
+class Box:
+    """The OS-sandbox box one provider's worker runs in."""
+
+    enabled: bool
+    network: bool
+    write: tuple[str, ...]
+    exclude: tuple[str, ...]
+    deny: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Config:
     """Every setting the cw commands read. "" / None / () mean unset: the caller derives the bash default."""
 
@@ -112,6 +142,7 @@ class Config:
     codex_only_deny: tuple[str, ...] = _list()
     kill_allow: tuple[str, ...] = _list()
     test_paths: tuple[str, ...] = _list(TEST_PATHS)
+    sandbox: SandboxSetting = field(default_factory=SandboxSetting, metadata={"spec": _Spec("sandbox")})
     sandbox_write: tuple[str, ...] = _list()
     shunt_readers: tuple[str, ...] = _list(("cat", "head", "tail", "less", "more", "bat"), keep_empty=True)
     sandbox_exclude: tuple[str, ...] = _list(
@@ -142,7 +173,57 @@ def _check_range(n: int, spec: _Spec, where: str) -> int:
     return n
 
 
+_BOX_KEYS: Final = ("enabled", "network", "write", "exclude", "deny")
+
+
+def _parse_layer(
+    val: object, where: str, path: str, *, providers: bool
+) -> tuple[_Layer, tuple[tuple[str, _Layer], ...]]:
+    if not isinstance(val, dict):
+        raise _err(where, f"{path}: expected an object")
+    raw = cast("dict[str, object]", val)
+    flags: dict[str, bool] = {}
+    lists: dict[str, tuple[str, ...]] = {}
+    subs: list[tuple[str, _Layer]] = []
+    for key, item in raw.items():
+        here = f"{path}.{key}"
+        if providers and key in PROVIDERS:
+            subs.append((key, _parse_layer(item, where, here, providers=False)[0]))
+        elif key in ("enabled", "network"):
+            if not isinstance(item, bool):
+                raise _err(where, f"{here}: expected true or false")
+            flags[key] = item
+        elif key in ("write", "exclude", "deny"):
+            lists[key] = tuple(_str_list(item, f"{where}: {here}"))
+        else:
+            known = ", ".join((*_BOX_KEYS, *(PROVIDERS if providers else ())))
+            raise _err(where, f"unknown key {here!r} (one of {known})")
+    layer = _Layer(
+        enabled=flags.get("enabled"),
+        network=flags.get("network"),
+        write=lists.get("write", ()),
+        exclude=lists.get("exclude"),
+        deny=lists.get("deny", ()),
+    )
+    return layer, tuple(subs)
+
+
+def _sandbox(val: object, where: str) -> SandboxSetting:
+    base, subs = _parse_layer(val, where, "sandbox", providers=True)
+    return SandboxSetting(base, subs)
+
+
+def _sandbox_env(raw: str, where: str) -> SandboxSetting:
+    try:
+        doc = cast("object", json.loads(raw))
+    except json.JSONDecodeError as e:
+        raise _err(where, f"not valid JSON ({e.msg} at column {e.colno})") from e
+    return _sandbox(doc, where)
+
+
 def _from_env(spec: _Spec, raw: str, where: str) -> object:
+    if spec.kind == "sandbox":
+        return _sandbox_env(raw, where)
     if spec.kind == "priority":
         parts = raw.split(":")
         if "" in parts:
@@ -164,6 +245,8 @@ def _from_env(spec: _Spec, raw: str, where: str) -> object:
 
 
 def _from_json(spec: _Spec, val: object, where: str) -> object:
+    if spec.kind == "sandbox":
+        return _sandbox(val, where.removesuffix(": sandbox"))
     if spec.kind == "priority":
         return _parse_providers(_str_list(val, where), where)
     if spec.kind == "list":
@@ -298,6 +381,21 @@ def current(env: Mapping[str, str] | None = None, cwd: Path | None = None, home:
 def current_for(*prefixes: str) -> Config:
     """`current()` seeing only the CW_* env settings a command reads: a bad unrelated one cannot break it."""
     return current(env={k: v for k, v in os.environ.items() if k.startswith(prefixes)})
+
+
+def box(cfg: Config, provider: str) -> Box:
+    """The box for one provider: its value, else the global one, else the default; lists add."""
+    base = cfg.sandbox.base
+    own = dict(cfg.sandbox.providers).get(provider, _Layer())
+    exclude = cfg.sandbox_exclude if base.exclude is None else base.exclude
+    deny = (*base.deny, *own.deny, *(cfg.codex_only_deny if provider == "codex" else ()))
+    return Box(
+        enabled=next((v for v in (own.enabled, base.enabled) if v is not None), True),
+        network=next((v for v in (own.network, base.network) if v is not None), provider == "agy"),
+        write=(*cfg.sandbox_write, *base.write, *own.write),
+        exclude=(*exclude, *(own.exclude or ())),
+        deny=deny,
+    )
 
 
 def log_dir(cfg: Config, home: Path | None = None) -> Path:

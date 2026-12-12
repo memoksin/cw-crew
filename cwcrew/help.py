@@ -62,6 +62,13 @@ MEANING: Final[dict[str, str]] = {
     "local_timeout": "seconds before cwshunt drops the local model for a level-1 scout",
     "local_max_load": "percent of cores (1-min load) at which cwshunt skips the local model (+ macOS memory pressure)",
     "local_skip": "command run before the local model; any stdout = use a scout, and that text says why",
+    "sandbox": (
+        "OS-sandbox box for every provider, a JSON object (env CW_SANDBOX holds it as JSON). Keys: enabled, network "
+        "(bool), write, exclude, deny (lists), plus one sub-object per provider (agy, codex, api, claude) with the "
+        "same keys. A provider key overrides the global one; lists add (legacy sandbox_write / sandbox_exclude / "
+        "codex_only_deny first, then global, then provider); a global exclude replaces sandbox_exclude. "
+        "Defaults: enabled, network off, but agy keeps network on (its model traffic shares the box)"
+    ),
     "sandbox_write": "extra paths Claude workers' sandbox may write",
     "sandbox_exclude": "Bash command patterns that run outside the sandbox; empty = none",
 }
@@ -72,6 +79,8 @@ def _default_text(name: str) -> str:
     d = f.default if f.default is not MISSING else f.default_factory()  # type: ignore[misc]
     if name == "api_key":
         return "unset"
+    if name == "sandbox":
+        return "enabled, network off (agy on)"
     if isinstance(d, bool):
         return "1" if d else "0"
     if isinstance(d, tuple):
