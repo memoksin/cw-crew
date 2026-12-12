@@ -27,6 +27,15 @@ SANDBOX_BASE: Final = {
 }
 
 
+def sandbox_base(*, enabled: bool, network: bool) -> dict[str, JsonValue]:
+    """The box switches. Network off: strictAllowlist blocks every host. On: no allowlist, and no TLS termination
+    (the proxy's certificate breaks HTTPS). Off: Claude Code's sandbox disabled (failIfUnavailable only counts on)."""
+    if not enabled:
+        return {**SANDBOX_BASE, "enabled": False}
+    net: dict[str, JsonValue] = {"tlsTerminate": {"enabled": False}} if network else {"strictAllowlist": True}
+    return {**SANDBOX_BASE, "network": net}
+
+
 def _covers(rule: str, grant: str) -> bool:
     """True when an approved call `grant` falls under ask `rule` (same tool; prefix rule or exact match)."""
     r, g = _RULE.match(rule), _RULE.match(grant)
@@ -90,12 +99,15 @@ def secret_files(workdir: Path, globs: Sequence[str]) -> list[str]:
     return list(_walk(workdir, 0, names)) if names else []
 
 
-def sandbox_settings(
+def sandbox_settings(  # noqa: PLR0913
     deny_read: Sequence[str],
     found: Sequence[str],
     write: Sequence[str],
     granted: Sequence[str],
     exclude: Sequence[str],
+    *,
+    enabled: bool = True,
+    network: bool = False,
 ) -> dict[str, JsonValue]:
     """Claude Code's OS sandbox for Bash: deny list unreadable, writes only in the work dir + temp/caches."""
     read: list[JsonValue] = [*sorted({_strip_slash(p) for p in (*deny_read, *found) if p})]
@@ -103,7 +115,7 @@ def sandbox_settings(
     excluded: list[JsonValue] = [g[5:-1] for g in granted if g.startswith("Bash(") and g.endswith(")")]
     excluded += [x for x in exclude if x]
     return {
-        **SANDBOX_BASE,
+        **sandbox_base(enabled=enabled, network=network),
         "filesystem": {"denyRead": read, "allowWrite": allow},
         "excludedCommands": excluded,
     }

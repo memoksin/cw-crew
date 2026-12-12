@@ -167,9 +167,13 @@ def _unique(items: Sequence[str]) -> list[str]:
     return seen
 
 
-def filesystem_config(paths: Sequence[str], globs: Sequence[str]) -> str:
-    """`permissions.cw.filesystem={...}`: reads are open disk-wide unless denied; secret globs inside the workspace."""
-    fs = "".join(f'"{p}"="deny",' for p in _unique(paths))
+def filesystem_config(paths: Sequence[str], globs: Sequence[str], write: Sequence[str] = ()) -> str:
+    """`permissions.cw.filesystem={...}`: reads are open disk-wide unless denied; secret globs inside the workspace.
+
+    `write`: extra writable paths (a deny entry beats a write entry).
+    """
+    fs = "".join(f'"{p}"="write",' for p in _unique(write))
+    fs += "".join(f'"{p}"="deny",' for p in _unique(paths))
     glob = ",".join(f'"{g}"="deny"' for g in _unique(globs))
     return f'permissions.cw.filesystem={{{fs}":workspace_roots"={{{glob}}}}}'
 
@@ -184,6 +188,8 @@ def argv(  # noqa: PLR0913
     fs_config: str,
     schema: str,
     resume: str,
+    network: bool = False,
+    sandboxed: bool = True,
 ) -> list[str]:
     """The lean start: agents.enabled=false removes the multi-agent tools; ignoring the user config drops MCP."""
     cx = ["--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "-m", slug]
@@ -194,9 +200,16 @@ def argv(  # noqa: PLR0913
         f'model_reasoning_effort="{effort}"',
         f'model_instructions_file="{sp_file}"',
         f'web_search="{"live" if web else "disabled"}"',
-        'default_permissions="cw"',
-        f'permissions.cw.extends="{":workspace" if coder else ":read-only"}"',
-        fs_config,
+        *(
+            [
+                'default_permissions="cw"',
+                f'permissions.cw.extends="{":workspace" if coder else ":read-only"}"',
+                fs_config,
+                *(["permissions.cw.network.enabled=true"] if network else []),
+            ]
+            if sandboxed
+            else ['default_permissions=":danger-full-access"']
+        ),
     ]
     for c in configs:
         cx += ["-c", c]

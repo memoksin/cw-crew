@@ -78,7 +78,9 @@ class Prober:
     def _agy(self, request: routing.Request) -> routing.AgyReading:
         installed = agy.installed()
         reading = agy.reading(self.cfg, is_installed=installed, five=None, week=None)
-        if routing.agy_precheck(request, installed=installed, sandbox_exec=reading.sandbox_exec):
+        if routing.agy_precheck(
+            request, installed=installed, sandbox_exec=reading.sandbox_exec, network=reading.network
+        ):
             return reading
         ah = agy.home_dir(self.cfg, self.home)
         if not self.dry:

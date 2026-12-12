@@ -518,12 +518,17 @@ def route_priority(o: Opts, cfg: config.Config, rs: RoleSetup, prober: Prober, s
             prober.codex_models = prober.catalog(lim.plan if lim else "")
         slug = found.model.removeprefix("codex/")
         q = codex_quota(lim)
-        return replace(base, model=found.model, slug=slug, quota=q, sp_extra=prompts.CODEX_BOX, keep_saved=False)
+        return replace(base, model=found.model, slug=slug, quota=q, sp_extra=codex_note(cfg), keep_saved=False)
     if found.provider is routing.Provider.AGY:
         five, week = prober.agy_quota
         q = contract.Quota(home="agy", bucket=agy.BUCKET, five=five, week=week)
         return replace(base, model=found.model, quota=q, keep_saved=False)
     return replace(base, model=found.model if o.tier else rs.model)
+
+
+def codex_note(cfg: config.Config) -> str:
+    b = config.box(cfg, "codex")
+    return prompts.codex_box(enabled=b.enabled, network=b.network)
 
 
 def contract_level(model: str, level: str) -> int:
@@ -757,14 +762,18 @@ def bash_path() -> str:
 def run_claude(p: Plan, live: Live, api_key: str) -> None:
     o, cfg, home = p.o, p.cfg, str(Path.home())
     coder = o.role == "coder"
-    paths, globs = deny_paths(cfg, Path.home()), deny_globs(cfg)
+    b = config.box(cfg, p.route.provider.value)
+    paths, globs = deny_paths(cfg, Path.home(), b.deny), deny_globs(cfg, b.deny)
     deny = claude.deny_rules(paths, globs, home, coder=coder)
     wd = Path(os.path.abspath(p.workdir))  # noqa: PTH100 - bash $PWD after cd: logical, not resolved
-    box: dict[str, JsonValue] = dict(claude.SANDBOX_BASE)
+    box = claude.sandbox_base(enabled=b.enabled, network=b.network)
     if wd.is_dir():
-        write = sandbox_write(cfg, Path.home(), os.environ.get("TMPDIR", ""))
-        box = claude.sandbox_settings(paths, claude.secret_files(wd, globs), write, o.granted, cfg.sandbox_exclude)
-    sp = f"{p.sp} {prompts.CLAUDE_BOX} {prompts.SECRETS}"
+        write = (*sandbox_write(cfg, Path.home(), os.environ.get("TMPDIR", "")), *b.write)
+        box = claude.sandbox_settings(
+            paths, claude.secret_files(wd, globs), write, o.granted, b.exclude, enabled=b.enabled, network=b.network
+        )
+    note = prompts.claude_box(enabled=b.enabled, network=b.network)
+    sp = " ".join(s for s in (p.sp, note, prompts.SECRETS) if s)
     env = worker_env(p)
     env["CLAUDE_CODE_SHELL"] = bash_path()
     if p.route.provider is routing.Provider.API:
@@ -803,12 +812,15 @@ def run_codex(p: Plan, live: Live, models: contract.CodexModels | None) -> None:
     o, cfg = p.o, p.cfg
     sp_file = run_file(live.log, "sp")
     _ = sp_file.write_text(p.sp + "\n", encoding="utf-8", newline="\n")
-    paths = deny_paths(cfg, Path.home(), cfg.codex_only_deny)
-    globs = deny_globs(cfg, cfg.codex_only_deny)
+    b = config.box(cfg, "codex")
+    coder = o.role == "coder"
+    paths, globs = deny_paths(cfg, Path.home(), b.deny), deny_globs(cfg, b.deny)
+    write = (*sandbox_write(cfg, Path.home(), os.environ.get("TMPDIR", "")), *b.write) if coder else ()
     uvenv = uv_sync(p)
     argv = codex.argv(
-        slug=p.route.slug, effort=p.effort.value, sp_file=sp_file, web=o.web, coder=o.role == "coder",
-        fs_config=codex.filesystem_config(paths, globs), schema=o.schema, resume=o.resume,
+        slug=p.route.slug, effort=p.effort.value, sp_file=sp_file, web=o.web, coder=coder,
+        fs_config=codex.filesystem_config(paths, globs, write), schema=o.schema, resume=o.resume,
+        network=b.network, sandboxed=b.enabled,
     )  # fmt: skip
     env = {**worker_env(p), **uvenv, "SHELL": bash_path()}
     stream = CodexStream(
@@ -826,16 +838,20 @@ def run_agy(p: Plan, live: Live, ah: Path) -> str:
     """The whole agy process runs in a sandbox-exec box: agy runs its tools in-process, not through $SHELL."""
     o, cfg, home = p.o, p.cfg, Path.home()
     coder = o.role == "coder"
+    b = config.box(cfg, "agy")
     wd = os.path.realpath(p.workdir)
     write = [str(home / ".gemini"), str(ah), "/dev", "/private/var/folders"]
-    write += sandbox_write(cfg, home, os.environ.get("TMPDIR", ""))
+    write += (*sandbox_write(cfg, home, os.environ.get("TMPDIR", "")), *b.write)
     if coder:
         write.insert(0, wd)
-    profile = run_file(live.log, "sb")
-    _ = profile.write_text(
-        agy.sandbox_profile(write, deny_paths(cfg, home), deny_globs(cfg), wd), encoding="utf-8", newline="\n"
-    )
-    sp = f"{p.sp} {prompts.AGY_BOX.replace('{coder}', prompts.AGY_CODER if coder else '')}"
+    profile = run_file(live.log, "sb") if b.enabled else None
+    if profile is not None:
+        _ = profile.write_text(
+            agy.sandbox_profile(write, deny_paths(cfg, home, b.deny), deny_globs(cfg, b.deny), wd),
+            encoding="utf-8",
+            newline="\n",
+        )
+    sp = f"{p.sp} {prompts.agy_box(enabled=b.enabled, coder=coder)}"
     name, text = agy.agent(o.role, web=o.web, system_prompt=sp)
     agy.put_agent(ah / ".gemini" / "antigravity-cli" / "agents", name, text)
     where = f"Workspace: {p.workdir}"
@@ -1395,8 +1411,8 @@ def dry_facts(p: Plan) -> dict[str, JsonValue]:
     """What a run would do, as plain data (no process, no network)."""
     o, cfg, r = p.o, p.cfg, p.route
     home = Path.home()
-    only = cfg.codex_only_deny if r.provider is routing.Provider.CODEX else ()
-    paths, globs = deny_paths(cfg, home, only), deny_globs(cfg, only)
+    b = config.box(cfg, r.provider.value)
+    paths, globs = deny_paths(cfg, home, b.deny), deny_globs(cfg, b.deny)
     claude_side = r.provider in (routing.Provider.CLAUDE, routing.Provider.API)
     d = r.decision
     skipped: dict[str, JsonValue] = {s.provider.value: s.reason for s in d.skipped} if d else {}
@@ -1419,7 +1435,8 @@ def dry_facts(p: Plan) -> dict[str, JsonValue]:
         "deny_globs": len(globs),
         "deny_tools": len(HARD) if o.role == "coder" else 0,
         "ask_rules": len(p.ask),
-        "sandbox_write": len(sandbox_write(cfg, home, os.environ.get("TMPDIR", ""))),
+        "sandbox_write": len({*sandbox_write(cfg, home, os.environ.get("TMPDIR", "")), *b.write}),
+        "sandbox": "off" if not b.enabled else f"on, network {'on' if b.network else 'off'}",
         "accept": o.accept or None,
         "prompt_chars": chars,
         "prompt_tokens_est": (chars + 3) // 4,
@@ -1450,6 +1467,7 @@ def dry_text(f: dict[str, JsonValue]) -> str:
             f"deny:     {f['deny_paths']} paths, {f['deny_globs']} globs, {f['deny_tools']} tool rules; "
             f"{f['ask_rules']} ask rules; sandbox write {f['sandbox_write']} paths"
         ),
+        f"sandbox:  {f['sandbox']}",
         f"accept:   {f['accept'] or 'none'}",
         f"prompt:   {f['prompt_chars']} chars, ~{f['prompt_tokens_est']} tokens (chars/4)",
         f"order:    {':'.join(str(x) for x in f['order']) if isinstance(f['order'], list) else ''}",

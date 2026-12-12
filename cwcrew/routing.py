@@ -111,6 +111,7 @@ class CodexReading:
 class AgyReading:
     installed: bool
     sandbox_exec: bool
+    network: bool = True  # the box leaves agy its network (its model traffic shares the box)
     five_left: float | None = None
     week_left: float | None = None
     min_left: float = 2
@@ -261,7 +262,7 @@ def _agy_quota_why(a: AgyReading) -> str:
     )
 
 
-def agy_precheck(r: Request, *, installed: bool, sandbox_exec: bool) -> str:
+def agy_precheck(r: Request, *, installed: bool, sandbox_exec: bool, network: bool = True) -> str:
     """Why agy cannot run before any quota reading; "" means the probe is worth its cost."""
     return _first(
         (
@@ -270,6 +271,7 @@ def agy_precheck(r: Request, *, installed: bool, sandbox_exec: bool) -> str:
             (r.grants, "-a grants need a Claude tier"),
             (r.schema, "-S needs another provider"),
             (not sandbox_exec, "agy runs only inside sandbox-exec (macOS)"),
+            (not network, "agy needs the network for its model: the sandbox setting turns it off for agy"),
             (not installed, "agy not on PATH"),
             (
                 bool(r.resume_id) and r.resume_kind is not SessionKind.AGY,
@@ -281,7 +283,7 @@ def agy_precheck(r: Request, *, installed: bool, sandbox_exec: bool) -> str:
 
 def _agy_why(r: Request, rd: Readings) -> str:
     a = rd.agy
-    return agy_precheck(r, installed=a.installed, sandbox_exec=a.sandbox_exec) or _agy_quota_why(a)
+    return agy_precheck(r, installed=a.installed, sandbox_exec=a.sandbox_exec, network=a.network) or _agy_quota_why(a)
 
 
 def _api_why(rd: Readings) -> str:

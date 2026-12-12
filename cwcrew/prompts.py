@@ -79,14 +79,15 @@ CODER: Final = (
     "values, @@TAIL@@"
 )
 CODEX_BOX: Final = (
-    "You run in an OS sandbox: writes outside the work dir, the network and .git are blocked, and a "
+    "You run in an OS sandbox: {net}writes outside the work dir and .git are blocked, and a "
     "blocked call cannot be approved. Use your shell tool and apply_patch. Never spawn sub-agents and "
     "never wait for the user."
 )
+CODEX_FREE: Final = "Use your shell tool and apply_patch. Never spawn sub-agents and never wait for the user."
 CLAUDE_BOX: Final = (
-    "Your shell runs in an OS sandbox: the network is off, writes outside the work dir fail, and denied "
+    "Your shell runs in an OS sandbox: {net}writes outside the work dir fail, and denied "
     'files read as "Operation not permitted". Do not work around it. If the task truly needs one blocked '
-    "command (network, a write elsewhere), stop and end with PERMISSION: Bash(<exact command>) -- why."
+    "command ({net_ask}a write elsewhere), stop and end with PERMISSION: Bash(<exact command>) -- why."
 )
 SECRETS: Final = (
     "Never read or list credential or secret files: ~/.ssh, ~/.aws, ~/.gnupg, .env files, private keys "
@@ -98,9 +99,12 @@ TAIL_1: Final = (
     "test changes with before/after values, open issues."
 )
 TAIL_2: Final = " List files changed, commands run with results, open issues."
-AGY_BOX: Final = (
+AGY_SANDBOX: Final = (
     "You run in an OS sandbox: writes outside the work dir (scouts: all writes) and .git are blocked, secret files "
-    "are unreadable, and a blocked call cannot be approved. Use run_command for shell commands (rg, git log, tests), "
+    "are unreadable, and a blocked call cannot be approved. "
+)
+AGY_BOX: Final = (
+    "{sandbox}Use run_command for shell commands (rg, git log, tests), "
     "read_file to read{coder}. Open only files inside the workspace the task names. Cite path:line as plain text, no "
     "markdown links. No preamble, no restating the task. Never spawn sub-agents and never wait for the user."
 )
@@ -126,3 +130,20 @@ TEST_REVIEW: Final = (
     "explained behavior change in the code diff is fine. Line 1 must be 'DONE review: clean' or 'DONE review: N "
     "blocker, M suggest'."
 )
+
+
+def codex_box(*, enabled: bool, network: bool) -> str:
+    """The Codex box note: only what the applied box does (no sandbox claim when it is off)."""
+    if not enabled:
+        return CODEX_FREE
+    return CODEX_BOX.format(net="" if network else "the network is off, ")
+
+
+def claude_box(*, enabled: bool, network: bool) -> str:
+    if not enabled:
+        return ""
+    return CLAUDE_BOX.format(net="" if network else "the network is off, ", net_ask="" if network else "network, ")
+
+
+def agy_box(*, enabled: bool, coder: bool) -> str:
+    return AGY_BOX.replace("{sandbox}", AGY_SANDBOX if enabled else "").replace("{coder}", AGY_CODER if coder else "")

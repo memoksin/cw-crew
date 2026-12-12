@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from cwcrew import contract, platform
+from cwcrew.config import box
 from cwcrew.providers import CODER_ASK, HARD
 from cwcrew.routing import AgyReading
 
@@ -122,9 +123,11 @@ def quota(logdir: Path, ah: Path, *, cached: bool = False) -> tuple[int | None, 
 
 
 def reading(cfg: Config, *, is_installed: bool, five: int | None, week: int | None) -> AgyReading:
+    b = box(cfg, "agy")
     return AgyReading(
         installed=is_installed,
-        sandbox_exec=platform.has_sandbox_exec(),
+        sandbox_exec=platform.has_sandbox_exec() or not b.enabled,
+        network=b.network or not b.enabled,
         five_left=five,
         week_left=week,
         min_left=cfg.agy_min,
@@ -206,7 +209,7 @@ def put_agent(agents: Path, name: str, text: str) -> None:
 
 def argv(  # noqa: PLR0913
     *,
-    profile: Path,
+    profile: Path | None,
     prompt: str,
     agent_name: str,
     model: str,
@@ -217,9 +220,7 @@ def argv(  # noqa: PLR0913
     extra = [x for d in add_dirs for x in ("--add-dir", d)]
     conv = ["--conversation", resume] if resume else []
     return [
-        "sandbox-exec",
-        "-f",
-        str(profile),
+        *(["sandbox-exec", "-f", str(profile)] if profile else []),
         "agy",
         "-p",
         prompt,
