@@ -10,3 +10,4 @@ You are the lead: read "Opus" in SKILL.md as you. The playbook holds as written;
 - Shunt: the hook denies a whole-file `cat`/`sed` of a 350+ line file in your shell, as it does for a Claude lead.
 - Crew pane and `/crew`: Claude Code only. Use `cwls` and `cwopen`.
 - Workers: the same `CW_PRIORITY` / cw.json order as a Claude lead. Your own model is not a worker; a `-M astra` worker is a separate `codex exec` process. Codex workers start with plugins and hooks off, so this plugin does not load inside them.
+- Settings: when the user asks to change one (provider order, sandbox), run `cw config set --session priority api:claude` (or `sandbox.network true`) for this thread only, or without `--session` for good. The next cw call uses it. Claude Code has `/cw-crew:priority`, `/cw-crew:sandbox` and `/cw-crew:config` for this.
