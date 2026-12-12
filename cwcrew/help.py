@@ -123,6 +123,7 @@ def config_text() -> str:
     examples = [
         "  cw config set priority api:claude --session    # this chat only",
         "  cw config set --project mode lean",
+        "  cw config migrate --dry-run",
         "  cw config set sandbox.network true",
         "  cw config get priority",
         "  cw config unset priority --session",
@@ -447,12 +448,17 @@ COMMANDS: Final[dict[str, str]] = {
     "cw config": (
         "usage: cw config get [KEY]\n"
         "       cw config set KEY VALUE [--user|--project|--session]\n"
-        "       cw config unset KEY [--user|--project|--session]\n\n"
+        "       cw config unset KEY [--user|--project|--session]\n"
+        "       cw config migrate [--dry-run]\n\n"
         "Read or change cw.json settings. Default scope is --user (~/.claude/cw.json); --project is\n"
         "<repo>/.claude/cw.json; --session is <log dir>/sessions/<id>.json, id from CLAUDE_CODE_SESSION_ID\n"
         "or CODEX_THREAD_ID, and applies to that session only (beats env). get prints the effective value\n"
         "and the layer (session, env, project, user, default). VALUE: a JSON literal when it parses, else the\n"
-        "env form. Dotted keys reach sandbox (sandbox.network).\n\n"
+        "env form. Dotted keys reach sandbox (sandbox.network).\n"
+        "migrate moves the CW_* vars of ~/.claude/settings.json env into ~/.claude/cw.json (env won before, so\n"
+        "it replaces the same key there; removed knobs are dropped; CW_KILL_ALLOW, CW_TEST_REVIEW and unknown\n"
+        "CW_* stay). It backs up settings.json first, prints one line per var (never a value), --dry-run\n"
+        "writes nothing. Open Claude Code sessions keep the old env until restart.\n\n"
         "exit codes: 0 done, 2 usage, bad value or no session id; the file is left untouched\n"
         "files: reads and writes cw.json (atomic)\n\n"
         "examples:\n"

@@ -356,6 +356,19 @@ def _read_env(env: Mapping[str, str]) -> dict[str, object]:
     return out
 
 
+def parse_env_var(var: str, raw: str) -> tuple[str, object] | None:
+    """(cw.json key, JSON value) for one CW_* var, validated like the env layer; None when env ignores it (empty)."""
+    got = _read_env({var: raw})
+    if not got:
+        return None
+    ((name, val),) = got.items()
+    if _SPECS[name].kind == "sandbox":
+        return name, cast("object", json.loads(raw))
+    if isinstance(val, tuple):
+        return name, list(cast("tuple[str, ...]", val))
+    return name, val
+
+
 ENV_ONLY: Final = ("test_review", "kill_allow")  # a cw.json (any layer) must not set these: see testreview, kill
 USER_ONLY: Final = ("test_paths",)  # env or the user's own cw.json; a repo or a session must not narrow it
 

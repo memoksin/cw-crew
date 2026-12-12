@@ -5,6 +5,8 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Final, NoReturn, cast
 
 from cwcrew import config, platform
@@ -12,11 +14,10 @@ from cwcrew.out import err, out
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from pathlib import Path
 
 USAGE: Final = (
     "usage: cw config get [KEY] | cw config set KEY VALUE [--user|--project|--session] | "
-    "cw config unset KEY [--user|--project|--session]; see: cw help config"
+    "cw config unset KEY [--user|--project|--session] | cw config migrate [--dry-run]; see: cw help config"
 )
 USAGE_RC: Final = 2
 SCOPES: Final = ("user", "project", "session")
@@ -234,7 +235,99 @@ def _get(src: config.Sources, key: str | None) -> None:
     out("\n".join(lines) + "\n" if lines else "cw config: every setting is at its default\n")
 
 
+def _var_order(env: dict[str, object]) -> list[str]:
+    """CW_* vars in the order the env layer reads them (legacy names first), so added lists keep their order."""
+    names = [*config.LEGACY_ENV, *(config.ENV_PREFIX + n.upper() for n in config.field_names(config.Config))]
+    return [v for v in names if v in env]
+
+
+def _load_settings(spath: Path) -> tuple[str, dict[str, object]] | None:
+    try:
+        stext = spath.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    try:
+        sdoc = cast("object", json.loads(stext))
+    except json.JSONDecodeError as e:
+        _fail(f"{spath} is not valid JSON ({e.msg} at line {e.lineno}); nothing changed")
+    if not isinstance(sdoc, dict):
+        _fail(f"{spath}: top level must be an object; nothing changed")
+    return stext, cast("dict[str, object]", sdoc)
+
+
+def _classify(env: dict[str, object]) -> tuple[dict[str, object], dict[str, str]]:
+    """(cw.json keys to set, what happens to each CW_* var); raises ConfigError naming a bad var."""
+    gone = {config.ENV_PREFIX + k.upper() for k in config.GONE_KEYS}
+    ordered = _var_order(env)
+    moved: dict[str, object] = {}
+    notes: dict[str, str] = {}
+    for var in (k for k in env if k.startswith(config.ENV_PREFIX)):
+        if var in gone:
+            notes[var] = "dropped: removed setting"
+        elif var.removeprefix(config.ENV_PREFIX).lower() in config.ENV_ONLY:
+            notes[var] = "kept: env-only"
+        elif var not in ordered:
+            notes[var] = "kept: unknown"
+    for var in ordered:
+        if var in notes:
+            continue
+        raw = env[var]
+        if not isinstance(raw, str):
+            _fail(f"{var}: expected a string value in settings.json env; nothing changed")
+        got = config.parse_env_var(var, raw)
+        if got is None:
+            notes[var] = "dropped: empty"
+            continue
+        name, val = got
+        if name in moved and isinstance(val, list):
+            val = cast("list[object]", moved[name]) + val
+        moved[name] = val
+        notes[var] = f"moved to {name}"
+    return moved, notes
+
+
+def _migrate(*, dry: bool) -> None:
+    home = Path.home() / ".claude"
+    spath, cpath = home / "settings.json", home / "cw.json"
+    loaded = _load_settings(spath)
+    if loaded is None:
+        out("cw config migrate: no ~/.claude/settings.json; nothing to move\n")
+        return
+    stext, settings = loaded
+    envobj = settings.get("env")
+    env = cast("dict[str, object]", envobj) if isinstance(envobj, dict) else {}
+    if not any(k.startswith(config.ENV_PREFIX) for k in env):
+        out("cw config migrate: no CW_* in ~/.claude/settings.json env; nothing to move\n")
+        return
+    moved, notes = _classify(env)
+    newdoc = {**_existing(cpath, "user"), **moved}
+    _ = config.parse_doc(json.dumps(newdoc), "user cw.json")
+    lines = [f"{v}: {what}" for v, what in notes.items()]
+    if dry:
+        out("\n".join(f"{ln} (dry run)" for ln in lines) + "\ncw config migrate: dry run, nothing written\n")
+        return
+    left = {k: v for k, v in env.items() if not notes.get(k, "").startswith(("moved", "dropped"))}
+    if left:
+        settings["env"] = left
+    else:
+        del settings["env"]
+    if moved:
+        _write(cpath, newdoc)
+    backup = spath.with_name(f"settings.json.cw-backup-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}")
+    platform.atomic_write(backup, stext)
+    platform.atomic_write(spath, json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
+    out("\n".join(lines) + "\n")
+    out(f"cw config migrate: settings.json backed up to {backup}; cw settings are in {cpath}\n")
+    out("Open Claude Code sessions keep the old env until they restart.\n")
+
+
 def run(argv: Sequence[str]) -> int:
+    if argv and argv[0] == "migrate":
+        flags = list(argv[1:])
+        if any(a != "--dry-run" for a in flags):
+            _fail(USAGE)
+        _migrate(dry=bool(flags))
+        return 0
     rest, scope = _split(argv)
     if not rest or rest[0] not in ("get", "set", "unset"):
         _fail(USAGE)

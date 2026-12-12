@@ -158,9 +158,12 @@ cw config set sandbox.network true             # dotted keys reach the sandbox o
 cw config set --session priority claude        # this session only
 cw config get priority                         # effective value and its layer
 cw config unset --session priority
+cw config migrate [--dry-run]                  # move CW_* out of ~/.claude/settings.json env into cw.json
 ```
 
 VALUE is a JSON literal when it parses (`true`, `40`, `["a"]`), else the env form (`api:claude`). The result is validated like a load; on an error nothing is written (exit 2). `--session` writes `$CW_LOG_DIR/sessions/<id>.json` (id from `CLAUDE_CODE_SESSION_ID` in Claude Code, `CODEX_THREAD_ID` in Codex): only that session sees it, and it beats env. It needs one of those ids, else exit 2. A layer's `sandbox` object replaces the lower layers' whole. `test_review` and `kill_allow` are env only, `test_paths` env or user file only: `cw config` refuses them elsewhere.
+
+`cw config migrate` moves the `CW_*` entries of `~/.claude/settings.json` `env` into `~/.claude/cw.json` in one step: known settings are validated and moved (legacy names mapped, replacing the same key already in `cw.json`, as env won before), removed knobs are dropped, `CW_KILL_ALLOW`, `CW_TEST_REVIEW` and unknown `CW_*` stay. It backs up `settings.json` (`settings.json.cw-backup-<timestamp>`), prints one line per variable and never a value; an invalid value exits 2 with nothing written. `--dry-run` only reports. Open Claude Code sessions keep the old env until restart.
 
 ```json
 { "priority": ["codex", "api", "claude"], "timeout": 1800 }
