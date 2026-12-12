@@ -1,0 +1,24 @@
+{
+  "name": "cw-crew",
+  "version": "0.21.0",
+  "description": "Orchestrate lean headless workers (Claude, Codex, Gemini tiers) from a GPT or Claude lead with the cw CLI: scouts, coders and reviewers with a strict test-first gate",
+  "author": {
+    "name": "Mehmet Yiğit Keskin"
+  },
+  "homepage": "https://github.com/memoksin/cw-crew",
+  "repository": "https://github.com/memoksin/cw-crew",
+  "license": "MIT",
+  "keywords": ["orchestration", "workers", "headless", "codex", "claude"],
+  "skills": "./skills/",
+  "hooks": "./hooks/codex-hooks.json",
+  "interface": {
+    "displayName": "cw-crew",
+    "shortDescription": "Orchestrate headless worker fleets",
+    "longDescription": "The lead plans and verifies; cw runs scouts, coders and reviewers as headless Claude, Codex or Gemini processes, with locked tests, fresh reviews and worktrees per writer.",
+    "developerName": "Mehmet Yiğit Keskin",
+    "category": "Productivity",
+    "capabilities": ["Instructions", "Lifecycle hooks"],
+    "websiteURL": "https://github.com/memoksin/cw-crew",
+    "defaultPrompt": ["Use cw workers for this task.", "Delegate this to a scout and a coder.", "Review this diff with a fresh cw reviewer."]
+  }
+}

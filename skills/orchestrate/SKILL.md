@@ -1,11 +1,11 @@
 ---
 name: orchestrate
-description: Opus orchestrates lean headless workers. Default strict mode is a quality harness: one acceptance gate per repo (format, lint, types, tests), tests written before code and locked while coders make them pass, fresh reviews for untested or risky diffs. Lean mode is plain cheap delegation. Scouts read, research and report; coders write code. With CW_CODEX=1, tiers spend the ChatGPT plan first and Claude Sonnet/Opus last. Use for any multi-file reading, research or implementation work. Trigger on /orchestrate, "delegate", "use workers", "let Haiku/Sonnet do it".
+description: The lead (Opus in Claude Code, GPT in Codex) orchestrates lean headless workers. Default strict mode is a quality harness: one acceptance gate per repo (format, lint, types, tests), tests written before code and locked while coders make them pass, fresh reviews for untested or risky diffs. Lean mode is plain cheap delegation. Scouts read, research and report; coders write code. With CW_CODEX=1, tiers spend the ChatGPT plan first and Claude Sonnet/Opus last. Use for any multi-file reading, research or implementation work. Trigger on /orchestrate, "delegate", "use workers", "let Haiku/Sonnet do it".
 ---
 
 # Orchestrate headless workers
 
-Opus = lead. Plans, writes task specs, runs workers, verifies, asks for fixes, integrates. Workers are `claude -p` processes started by `cw`. Never use the Agent tool (subagents): each one starts with a ~25–42k token context.
+Opus = lead (in Codex: the GPT model; read `references/codex.md` first). Plans, writes task specs, runs workers, verifies, asks for fixes, integrates. Workers are `claude -p` processes started by `cw`. Never use the Agent tool (subagents): each one starts with a ~25–42k token context.
 
 ## Roles
 

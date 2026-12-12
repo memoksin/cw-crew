@@ -1,0 +1,12 @@
+# Lead in Codex (GPT)
+
+You are the lead: read "Opus" in SKILL.md as you. The playbook holds as written; only these host parts change.
+
+- Commands: the plugin's `bin/` is not on PATH. Call `<skill-dir>/../../bin/<name>`, where `<skill-dir>` is the folder of this skill's SKILL.md (the path in your skills list). Resolve it to an absolute path once and reuse it.
+- Sandbox: run every `cw*` command outside the Codex sandbox (ask for escalated permissions; the user can allow the prefix once). Inside it, workers have no network, cannot write `~/.claude/cw-runs` and cannot start their own sandbox, so cw refuses with one line. Dry runs (`-n`), `cwls`, `cwopen` and `cwstats` work inside.
+- Subagents: never use Codex's own subagents (spawn_agent, multi-agent). The rule against the Agent tool means them.
+- Background runs: there is no `run_in_background` notification. Start each worker with `cwgo -d NAME <role> ...` (returns at once), then run `cwwait` in the foreground with a long timeout (it returns when any worker finishes or asks). Act on its report, then run `cwwait` again until `cwls` shows nothing running.
+- Questions to the user (AskUserQuestion in SKILL.md): ask in chat, then stop and wait.
+- Shunt: the hook denies a whole-file `cat`/`sed` of a 350+ line file in your shell, as it does for a Claude lead.
+- Crew pane and `/crew`: Claude Code only. Use `cwls` and `cwopen`.
+- Workers: the same `CW_PRIORITY` / cw.json order as a Claude lead. Your own model is not a worker; a `-M astra` worker is a separate `codex exec` process. Codex workers start with plugins and hooks off, so this plugin does not load inside them.

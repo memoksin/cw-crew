@@ -12,6 +12,7 @@ Claude Code plugin: `orchestrate` skill + `cw` worker CLI + crew pane (hooks mod
 - `cwstats`: local report over the run logs; `--export` stays numbers-only.
 - `hooks/register.tsx`: pane, `/crew`, polling of `$CW_LOG_DIR` (default `~/.claude/cw-runs`): full list once per session, then only `live/` (cw marker per running worker) + `fs.stat`.
 - `hooks/scene.ts`: card layout + text. `hooks/creatures.ts`: sprites.
+- Codex plugin: `.codex-plugin/plugin.json`, `.agents/plugins/marketplace.json`, `hooks/codex-hooks.json` (same gates as `hooks/hooks.json`, `${PLUGIN_ROOT}`). GPT-lead notes: `skills/orchestrate/references/codex.md`.
 - `frames/`: generated PNGs. Rebuild: `tools/gen_frames.sh` (bun + Pillow). Never edit by hand.
 - `types/index.d.ts`: `$.state` contract. Every state key the module uses goes here.
 
@@ -32,7 +33,7 @@ Claude Code plugin: `orchestrate` skill + `cw` worker CLI + crew pane (hooks mod
 - Claude workers' Bash sandbox fails closed (`failIfUnavailable`): no sandbox (native Windows) = no run. Never turn it off.
 - Worker safety tiers live in `cwcrew/` (deny / ask / allow). Never widen deny; `cwkill` only stops the worker's own tree or `CW_KILL_ALLOW` prefixes.
 - UI text in English.
-- Bump `version` in `.claude-plugin/plugin.json` on each release.
+- Bump `version` in `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json` on each release (a test checks they match).
 
 ## Checks
 

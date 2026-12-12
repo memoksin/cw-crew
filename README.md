@@ -22,6 +22,23 @@ Claude Code plugin. The main session (Opus) leads; cheap headless workers do the
 
 Answer `y` to add the marketplace, then pick a scope.
 
+### Codex
+
+A GPT model in Codex can be the lead too:
+
+```sh
+codex plugin marketplace add memoksin/cw-crew
+codex plugin add cw-crew@cw-crew
+```
+
+Then ask for workers (`$orchestrate`, "use workers"). What changes for a Codex lead:
+
+- `bin/` is not on PATH. The skill tells the lead to call `<skill-dir>/../../bin/cw`.
+- Run `cw*` commands outside the Codex sandbox (approve the escalation; allow the prefix to stop the prompts). Inside it workers have no network, cannot write `~/.claude/cw-runs` and cannot nest their own sandbox, so cw refuses with one line. Dry runs (`-n`), `cwls`, `cwopen` and `cwstats` work inside.
+- No background notifications: the lead starts workers with `cwgo -d` and waits with `cwwait`.
+- The shunt and test-review hooks work the same. The crew pane is Claude Code only.
+- Worker order is the same `CW_PRIORITY` / cw.json as with a Claude lead.
+
 ### Windows
 
 Claude workers run Bash only inside Claude Code's OS sandbox, which exists on macOS, Linux and WSL2 but not on native Windows. On native Windows a Claude worker stops at start (`failIfUnavailable`) instead of running Bash unsandboxed. Use WSL2 and follow the Linux steps there; the steps below install the native tools, which suits Codex workers and the fleet commands.
