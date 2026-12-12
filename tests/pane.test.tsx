@@ -660,7 +660,7 @@ test('a finished card shelves with the clock alone: the pane redraws shorter', a
   expect(await rows()).toBeLessThan(before)
 })
 
-test('/cw-crew:priority runs cw config itself, with no model turn', async ($, on) => {
+test('/cw-crew:priority and sandbox run cw config themselves, with no model turn', async ($, on) => {
   mock.clock(on, { now: NOW })
   mock.env(on, { CW_LOG_DIR: DIR, HOME: '/h' })
   on('fs.list', async () => ({ value: [] }) as never)
@@ -669,19 +669,18 @@ test('/cw-crew:priority runs cw config itself, with no model turn', async ($, on
   for (const ev of ['command.register', 'ui.status', 'ui.toast', 'ui.log', 'ui.blit'] as const)
     on(ev, async () => ({ value: undefined }) as never)
   const calls: { argv: readonly string[]; sid: string | undefined }[] = []
+  const replies: { exitCode: number; stdout: string; stderr: string }[] = []
   on('process.run', async (_$, e) => {
     calls.push({ argv: e.argv, sid: e.init?.env?.['CLAUDE_CODE_SESSION_ID'] })
-    return {
-      value: {
-        exitCode: 0,
-        stdout: 'priority = api:codex:claude  [session]\n',
-        stderr: '',
-        isStdoutTruncated: false,
-        isStderrTruncated: false,
-      },
-    }
+    const r = replies.shift() ?? { exitCode: 99, stdout: '', stderr: 'unexpected call' }
+    return { value: { ...r, isStdoutTruncated: false, isStderrTruncated: false } }
   })
   await $.session.start({ cwd: '/w' } as never)
+
+  replies.push(
+    { exitCode: 0, stdout: 'cw config: priority = ["api", "codex", "claude"] in the session cw.json (/x)\n', stderr: '' },
+    { exitCode: 0, stdout: 'priority = api:codex:claude  [session]\n', stderr: '' },
+  )
   const { text } = await $.command.run({ command: 'cw-crew:priority', args: ' api:codex:claude ' } as never)
   expect(calls.map((c) => c.argv.slice(2))).toEqual([
     ['config', 'set', '--session', 'priority', 'api:codex:claude'],
@@ -690,4 +689,11 @@ test('/cw-crew:priority runs cw config itself, with no model turn', async ($, on
   expect(calls[0]!.argv[1]!.endsWith('/bin/cw')).toBe(true)
   expect(calls[0]!.sid).toBe('s')
   expect(text).toBe('Worker order: api → codex → claude (this session)')
+
+  // A failed set shows cw's own error and reads nothing after it.
+  calls.length = 0
+  replies.push({ exitCode: 2, stdout: '', stderr: 'cw config: sandbox.netwrk is not a setting\n' })
+  const failed = await $.command.run({ command: 'cw-crew:sandbox', args: 'netwrk true' } as never)
+  expect(calls.map((c) => c.argv.slice(2))).toEqual([['config', 'set', '--session', 'sandbox.netwrk', 'true']])
+  expect(failed.text).toBe('cw config: sandbox.netwrk is not a setting')
 })
