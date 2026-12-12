@@ -84,6 +84,7 @@ RULE_FILES: Final = ("AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md")
 TITLE_RE: Final = re.compile(r"^\s*(#+\s*)?(goal|task)\s*:?\s*", re.IGNORECASE)
 TITLE_MAX: Final = 160
 DAY: Final = 86400
+SESSION_DAYS: Final = 7  # a session layer untouched this long belongs to a session that has ended
 RULES_MAX: Final = 16000  # bytes of repo rules injected into the worker prompt
 OK, FAIL, USAGE_RC, QUESTION, PERMISSION = 0, 1, 2, 3, 4
 
@@ -645,6 +646,11 @@ def sweep(logdir: Path, keep_days: int = 30) -> None:
         a = platform.age_seconds(f)
         if f.is_file() and a is not None and a >= 2 * DAY:
             f.unlink(missing_ok=True)  # markers of workers killed before .done
+    sessions = logdir / "sessions"
+    for f in sessions.glob("*.json") if sessions.is_dir() else ():
+        a = platform.age_seconds(f)
+        if a is not None and a >= SESSION_DAYS * DAY:
+            f.unlink(missing_ok=True)  # `cw config set --session` layers of sessions long gone
 
 
 def ledger_known(path: Path) -> tuple[set[str], set[str]]:

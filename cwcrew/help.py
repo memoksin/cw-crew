@@ -114,10 +114,11 @@ def config_text() -> str:
         "Change them with `cw config`: set KEY VALUE [--user|--project|--session] (default --user), "
         "unset KEY [scope], get [KEY] (effective value and the layer that set it). VALUE is a JSON literal "
         '(true, 40, ["a"]) when it parses, else the env form (priority api:claude). Dotted keys reach the '
-        "sandbox object (sandbox.network, sandbox.codex.network); a layer's sandbox object replaces the lower "
-        "ones whole. The result is validated like a load; on an error nothing is written (exit 2). "
+        "sandbox object (sandbox.network, sandbox.codex.network); sandbox merges key by key across "
+        "session, env and user. The result is validated like a load; on an error nothing is written (exit 2). "
         "--session writes <log dir>/sessions/<id>.json, id from CLAUDE_CODE_SESSION_ID or CODEX_THREAD_ID: "
-        "only that session sees it, and it beats env. test_review and kill_allow are env only; "
+        "only that session sees it, and it beats env; deleted 7 days after its last change. "
+        "test_review and kill_allow are env only; "
         "test_paths is user cw.json or env only."
     )
     examples = [

@@ -287,3 +287,13 @@ def test_sweep_keeps_old_runs_when_the_ledger_cannot_be_written(tmp_path: Path) 
     os.utime(old, (t, t))
     cw.sweep(logdir, 30)
     assert old.exists()
+
+
+def test_sweep_drops_session_settings_untouched_for_a_week(tmp_path: Path) -> None:
+    logdir = tmp_path / "runs"
+    (logdir / "dirs").mkdir(parents=True)
+    active = _aged(logdir / "sessions" / "a.json", 6)
+    stale = _aged(logdir / "sessions" / "b.json", 8)
+    cw.sweep(logdir, 0)  # keep 0 keeps run archives, not session settings
+    assert active.exists()
+    assert not stale.exists()
