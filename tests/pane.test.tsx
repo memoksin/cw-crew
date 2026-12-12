@@ -1,6 +1,8 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 const DIR = '/runs'
+// The repo's own bin/cw: the plugin under test is loaded from this checkout.
+const CW = new URL('../bin/cw', (import.meta as unknown as { url: string }).url).pathname
 const NOW = 1_791_800_000_000
 const meta = (name: string) =>
   JSON.stringify({
@@ -686,8 +688,10 @@ test('/cw-crew:priority and sandbox run cw config themselves, with no model turn
     ['config', 'set', '--session', 'priority', 'api:codex:claude'],
     ['config', 'get', 'priority'],
   ])
-  expect(calls[0]!.argv[1]!.endsWith('/bin/cw')).toBe(true)
-  expect(calls[0]!.sid).toBe('s')
+  for (const c of calls) {
+    expect(c.argv.slice(0, 2)).toEqual(['sh', CW])
+    expect(c.sid).toBe('s')
+  }
   expect(text).toBe('Worker order: api → codex → claude (this session)')
 
   // A failed set shows cw's own error and reads nothing after it.
@@ -695,5 +699,7 @@ test('/cw-crew:priority and sandbox run cw config themselves, with no model turn
   replies.push({ exitCode: 2, stdout: '', stderr: 'cw config: sandbox.netwrk is not a setting\n' })
   const failed = await $.command.run({ command: 'cw-crew:sandbox', args: 'netwrk true' } as never)
   expect(calls.map((c) => c.argv.slice(2))).toEqual([['config', 'set', '--session', 'sandbox.netwrk', 'true']])
+  expect(calls[0]!.argv.slice(0, 2)).toEqual(['sh', CW])
+  expect(calls[0]!.sid).toBe('s')
   expect(failed.text).toBe('cw config: sandbox.netwrk is not a setting')
 })
