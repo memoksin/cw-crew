@@ -179,7 +179,7 @@ def test_invalid_catalog_uses_astra_fallback(env: Env) -> None:
         stdin="go",
         env=codex_env(FAKE_CATALOG="invalid"),
     )
-    assert "gpt-6.2-astra" in cxargs(env)
+    assert "gpt-6.3-astra" in cxargs(env)
     assert catalog_calls(env) == 1
 
 

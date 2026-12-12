@@ -61,7 +61,7 @@ def test_first_available_wins_and_models_map_by_level() -> None:
     d = decided(choose(req(priority=(Provider.CODEX,), level=1), good_readings()))
     assert d.model == "codex/gpt-6-luna"
     d = decided(choose(req(priority=(Provider.CODEX,), level=3), good_readings()))
-    assert d.model == "codex/gpt-6.2-astra"
+    assert d.model == "codex/gpt-6.3-astra"
 
 
 @pytest.mark.parametrize(

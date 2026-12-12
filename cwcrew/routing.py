@@ -33,7 +33,7 @@ class SessionKind(StrEnum):
 
 
 _CODEX_FAMILY = {1: "luna", 2: "sol", 3: "astra"}
-_CODEX_FALLBACK = {"luna": "gpt-6-luna", "sol": "gpt-6.2-sol", "astra": "gpt-6.2-astra"}
+_CODEX_FALLBACK = {"luna": "gpt-6-luna", "sol": "gpt-6.2-sol", "astra": "gpt-6.3-astra"}
 _LAST_LEVEL = 3
 HANDOFF: Final = "Hand the tree to a fresh worker: rerun in the same dir with -P claude (or another provider)."
 _FAIL_NEXT = {
