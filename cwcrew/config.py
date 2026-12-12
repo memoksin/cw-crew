@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
@@ -148,6 +149,10 @@ class Config:
     sandbox_exclude: tuple[str, ...] = _list(
         ("swift build", "swift build *", "swift test", "swift test *"), keep_empty=True
     )
+
+
+def field_kind(name: str) -> str:
+    return _SPECS[name].kind
 
 
 def field_names(cls: type[Config]) -> tuple[str, ...]:
@@ -342,9 +347,59 @@ def _read_env(env: Mapping[str, str]) -> dict[str, object]:
     return out
 
 
-def load(env: Mapping[str, str], user_json: str | None, project_json: str | None) -> Config:
-    """Merge env, project cw.json, user cw.json and defaults; the first source that sets a key wins."""
-    layers = (_read_env(env), _read_doc(project_json, "project cw.json"), _read_doc(user_json, "user cw.json"))
+ENV_ONLY: Final = ("test_review", "kill_allow")  # a cw.json (any layer) must not set these: see testreview, kill
+USER_ONLY: Final = ("test_paths",)  # env or the user's own cw.json; a repo or a session must not narrow it
+
+
+def check_key(key: str, scope: str) -> None:
+    """Raise ConfigError unless `key` (dotted for the sandbox object) may be written to the `scope` cw.json."""
+    where = "cw settings" if scope == "get" else f"{scope} cw.json"
+    top, *rest = key.split(".")
+    if top not in field_names(Config):
+        raise _err(where, f"unknown key {key!r}")
+    if scope != "get" and (top in ENV_ONLY or (top in USER_ONLY and scope != "user")):
+        only = "the environment" if top in ENV_ONLY else "the environment and the user cw.json"
+        msg = f"{where}: {top} is read from {only} only. Set it there; see: cw help config"
+        raise ConfigError(msg)
+    if not rest:
+        return
+    if top != "sandbox":
+        raise _err(where, f"{key!r}: {top} has no sub-keys")
+    ok = (
+        len(rest) == 1 and rest[0] in (*_BOX_KEYS, *PROVIDERS),
+        len(rest) == 2 and rest[0] in PROVIDERS and rest[1] in _BOX_KEYS,  # noqa: PLR2004
+    )
+    if not any(ok):
+        raise _err(
+            where, f"unknown key {key!r} (sandbox.KEY or sandbox.PROVIDER.KEY, KEY one of {', '.join(_BOX_KEYS)})"
+        )
+
+
+LAYER_NAMES: Final = ("session", "env", "project", "user")
+
+
+def read_layers(
+    env: Mapping[str, str], user_json: str | None, project_json: str | None, session_json: str | None = None
+) -> tuple[tuple[str, dict[str, object]], ...]:
+    """The settings each layer gives, highest first (session, env, project, user)."""
+    return (
+        ("session", _read_doc(session_json, "session cw.json")),
+        ("env", _read_env(env)),
+        ("project", _read_doc(project_json, "project cw.json")),
+        ("user", _read_doc(user_json, "user cw.json")),
+    )
+
+
+def parse_doc(text: str | None, source: str) -> dict[str, object]:
+    """Validate one cw.json text exactly as `load` does; raises ConfigError naming source and key."""
+    return _read_doc(text, source)
+
+
+def load(
+    env: Mapping[str, str], user_json: str | None, project_json: str | None, session_json: str | None = None
+) -> Config:
+    """Merge session, env, project cw.json, user cw.json and defaults; the first source that sets a key wins."""
+    layers = [layer for _, layer in read_layers(env, user_json, project_json, session_json)]
     merged: dict[str, object] = {}
     for layer in reversed(layers):
         merged.update(layer)
@@ -369,18 +424,59 @@ def project_root(start: Path) -> Path | None:
     return None
 
 
-def current(env: Mapping[str, str] | None = None, cwd: Path | None = None, home: Path | None = None) -> Config:
-    """The settings this process runs with: env, then <repo>/.claude/cw.json, then ~/.claude/cw.json."""
+SESSION_VARS: Final = ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID")  # Claude Code, Codex: exported to the lead's shell
+_TOKEN: Final = re.compile(r"[A-Za-z0-9._-]+")
+
+
+def session_id(env: Mapping[str, str]) -> str | None:
+    """The lead's session id as given (first of SESSION_VARS that is set), safe or not."""
+    return next((raw for var in SESSION_VARS if (raw := env.get(var))), None)
+
+
+def safe_session_id(sid: str) -> bool:
+    """A plain token ([A-Za-z0-9._-], no ".."): the only kind that may become a file name."""
+    return _TOKEN.fullmatch(sid) is not None and ".." not in sid
+
+
+@dataclass(frozen=True)
+class Sources:
+    """Where the settings come from: env, the text of each cw.json layer and the path each one lives at."""
+
+    env: Mapping[str, str]
+    user: str | None
+    project: str | None
+    session: str | None
+    user_path: Path
+    project_path: Path | None  # None outside a git repo
+    session_path: Path | None  # None without a (safe) session id
+
+
+def sources(env: Mapping[str, str] | None = None, cwd: Path | None = None, home: Path | None = None) -> Sources:
     env = os.environ if env is None else env
     home = Path.home() if home is None else home
     root = project_root(Path.cwd() if cwd is None else cwd)
-    project = _text(root / ".claude" / "cw.json") if root else None
-    return load(env, _text(home / ".claude" / "cw.json"), project)
+    user_path = home / ".claude" / "cw.json"
+    project_path = root / ".claude" / "cw.json" if root else None
+    user = _text(user_path)
+    project = _text(project_path) if project_path else None
+    sid = session_id(env)
+    session_path = None
+    if sid and safe_session_id(sid):  # the session file lives in the log dir the other layers name
+        session_path = log_dir(load(env, user, project), home) / "sessions" / f"{sid}.json"
+    return Sources(
+        env, user, project, _text(session_path) if session_path else None, user_path, project_path, session_path
+    )
+
+
+def current(env: Mapping[str, str] | None = None, cwd: Path | None = None, home: Path | None = None) -> Config:
+    """The settings this process runs with: session file, env, <repo>/.claude/cw.json, ~/.claude/cw.json."""
+    s = sources(env, cwd, home)
+    return load(s.env, s.user, s.project, s.session)
 
 
 def current_for(*prefixes: str) -> Config:
     """`current()` seeing only the CW_* env settings a command reads: a bad unrelated one cannot break it."""
-    return current(env={k: v for k, v in os.environ.items() if k.startswith(prefixes)})
+    return current(env={k: v for k, v in os.environ.items() if k.startswith(prefixes) or k in SESSION_VARS})
 
 
 def box(cfg: Config, provider: str) -> Box:

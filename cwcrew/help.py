@@ -102,12 +102,33 @@ def _wrap(text: str, width: int, first: str, rest: str) -> list[str]:
 
 def config_text() -> str:
     intro = (
-        "cw settings. Precedence: env CW_*, <repo>/.claude/cw.json, ~/.claude/cw.json, default. "
+        "cw settings. Keep them in cw.json; env CW_* is an override. Precedence: session file, env CW_*, "
+        "<repo>/.claude/cw.json, ~/.claude/cw.json, default. "
         "cw.json holds the lowercase key (CW_MAX_TURNS -> max_turns). Lists are ':' separated in env "
         "(';' on Windows) and JSON arrays in cw.json. Booleans are 0/1 in env, true/false in cw.json."
     )
+    change = (
+        "Change them with `cw config`: set KEY VALUE [--user|--project|--session] (default --user), "
+        "unset KEY [scope], get [KEY] (effective value and the layer that set it). VALUE is a JSON literal "
+        '(true, 40, ["a"]) when it parses, else the env form (priority api:claude). Dotted keys reach the '
+        "sandbox object (sandbox.network, sandbox.codex.network); a layer's sandbox object replaces the lower "
+        "ones whole. The result is validated like a load; on an error nothing is written (exit 2). "
+        "--session writes <log dir>/sessions/<id>.json, id from CLAUDE_CODE_SESSION_ID or CODEX_THREAD_ID: "
+        "only that session sees it, and it beats env. test_review and kill_allow are env only; "
+        "test_paths is user cw.json or env only."
+    )
+    examples = [
+        "  cw config set priority api:claude --session    # this chat only",
+        "  cw config set --project mode lean",
+        "  cw config set sandbox.network true",
+        "  cw config get priority",
+        "  cw config unset priority --session",
+    ]
     lines = [
         *_wrap(intro, COLS, "", ""),
+        "",
+        *_wrap(change, COLS, "", ""),
+        *examples,
         "",
         "ENV VAR (cw.json key)  default VALUE, then the meaning:",
     ]
@@ -341,7 +362,7 @@ TOPICS: Final[dict[str, tuple[str, Callable[[], str] | str]]] = {
     "roles": ("scout, coder, reviewer", ROLES),
     "options": ("every cw flag", OPTIONS),
     "providers": ("order, levels, where data goes", PROVIDERS),
-    "config": ("every CW_* env knob and cw.json key", config_text),
+    "config": ("every CW_* env knob and cw.json key, `cw config`", config_text),
     "files": ("run files and fleet files", FILES),
     "exit-codes": ("every rc of cw, cwgo, cwwait, ... and what to do", EXIT_CODES),
     "safety": ("deny/ask/allow, PERMISSION/QUESTION flow", SAFETY),
@@ -410,7 +431,7 @@ _SEE: Final = "\nsee: cw help {}\n"
 COMMANDS: Final[dict[str, str]] = {
     "cw": (
         "usage: cw scout|coder|reviewer [options] < task\n"
-        "       cw doctor [--json] | cw help [topic]\n\n"
+        "       cw doctor [--json] | cw config get|set|unset ... | cw help [topic]\n\n"
         "Run one worker; the task is stdin. Report on stdout, `[cw ...]` meta line on stderr.\n\n"
         "options:\n"
         + OPTIONS.split("\n", 2)[2]
@@ -419,6 +440,22 @@ COMMANDS: Final[dict[str, str]] = {
         "examples:\n"
         '  cw scout <<< "List the public functions in src/api.py"\n'
         '  cw coder -M sonnet -W fix1 -T "make test" < spec.md\n' + _SEE.format("roles | options | exit-codes")
+    ),
+    "cw config": (
+        "usage: cw config get [KEY]\n"
+        "       cw config set KEY VALUE [--user|--project|--session]\n"
+        "       cw config unset KEY [--user|--project|--session]\n\n"
+        "Read or change cw.json settings. Default scope is --user (~/.claude/cw.json); --project is\n"
+        "<repo>/.claude/cw.json; --session is <log dir>/sessions/<id>.json, id from CLAUDE_CODE_SESSION_ID\n"
+        "or CODEX_THREAD_ID, and applies to that session only (beats env). get prints the effective value\n"
+        "and the layer (session, env, project, user, default). VALUE: a JSON literal when it parses, else the\n"
+        "env form. Dotted keys reach sandbox (sandbox.network).\n\n"
+        "exit codes: 0 done, 2 usage, bad value or no session id; the file is left untouched\n"
+        "files: reads and writes cw.json (atomic)\n\n"
+        "examples:\n"
+        "  cw config set priority api:claude --session\n"
+        "  cw config set --project mode lean\n"
+        "  cw config get priority\n" + _SEE.format("config")
     ),
     "cw doctor": (
         "usage: cw doctor [--json]\n\n"
@@ -552,6 +589,6 @@ def wants_help(name: str, argv: Sequence[str]) -> bool:
 
 
 def command_help(name: str, argv: Sequence[str]) -> str | None:
-    key = "cw doctor" if name == "cw" and argv[:1] == ["doctor"] else name
+    key = f"cw {argv[0]}" if name == "cw" and argv[:1] in (["doctor"], ["config"]) else name
     text = COMMANDS.get(key) if wants_help(name, argv) else None
     return fit(text) if text is not None else None

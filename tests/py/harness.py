@@ -28,6 +28,8 @@ SCRUB = (
     "ANTHROPIC_AUTH_TOKEN",
     "GIT_CONFIG_",
     "CODEX_SANDBOX",  # a Codex worker running these tests must not trip the in-sandbox refusal
+    "CLAUDE_CODE_SESSION_ID",  # the lead's session would pick a session cw.json layer
+    "CODEX_THREAD_ID",
 )
 
 

@@ -54,7 +54,7 @@ from typing import TYPE_CHECKING, Final, cast
 from cwcrew import accept, classify, config, contract, platform, prompts, rerun, routing, runner, selfcall, testreview
 from cwcrew import help as help_
 from cwcrew.failure import Failure
-from cwcrew.fleet import doctor
+from cwcrew.fleet import config_cmd, doctor
 from cwcrew.out import err, out
 from cwcrew.providers import CODER_ASK, HARD, RO_ALLOW, agy, claude, codex, deny_globs, deny_paths, sandbox_write
 from cwcrew.providers.probe import Prober
@@ -1499,6 +1499,8 @@ def run(argv: Sequence[str]) -> int:
 def main(argv: Sequence[str]) -> int:
     if argv[:1] == ["doctor"]:
         return doctor.main(argv[1:])
+    if argv[:1] == ["config"]:
+        return config_cmd.main(argv[1:])
     if argv[:1] == ["help"]:
         return help_.help_main(argv[1:])
     try:

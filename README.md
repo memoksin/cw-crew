@@ -147,7 +147,20 @@ List values are separated like `PATH`: `:`, or `;` on Windows.
 
 Sandbox: every provider gets the same OS box from `sandbox` (cw.json or `CW_SANDBOX`). Default: on, network off, the deny list (and files matching the secret globs under the work dir) unreadable, writes only in the work dir plus temp dirs and build caches (`/tmp`, `$TMPDIR`, `~/Library/Caches`, `~/.cache`, `~/Library/Developer`, Godot's app data). `network: true` opens it, `enabled: false` turns it off, `write`/`deny` add paths; a provider sub-object (`"codex": {...}`) overrides the global values, and lists add. How each provider applies it: Claude (and api) through Claude Code's sandbox settings (network off = `strictAllowlist`, no host allowed); Codex through its permission profile (off = `:danger-full-access`, which also drops its deny-read rules); agy through a `sandbox-exec` profile around the whole process, so its network stays on (its model traffic shares the box) and `"agy": {"network": false}` skips agy. Where the sandbox is unavailable (native Windows, Linux without `bubblewrap`), a Claude worker stops instead of running Bash unsandboxed. A Claude worker that needs one blocked command ends with `PERMISSION: Bash(<cmd>)`; `-a 'Bash(<cmd>)'` runs that exact command outside the box (Codex and agy cannot, so `-a` skips them). `exclude` (and `CW_SANDBOX_EXCLUDE`) lists commands Claude runs outside the box; by default `swift build` and `swift test`, since SwiftPM nests its own sandbox.
 
-Set them in `~/.claude/settings.json` under `env`, or in `cw.json`: project `.claude/cw.json`, user `~/.claude/cw.json`. Env wins, then the project file, then the user file. Unknown keys are an error.
+Keep settings in `cw.json`, not in `~/.claude/settings.json` `env`: project `.claude/cw.json`, user `~/.claude/cw.json`. `CW_*` env stays as an override, and it beats both files, so a value kept in `settings.json` `env` cannot be changed from a chat. Order: session file, env, project file, user file, default. Unknown keys are an error.
+
+`cw config` reads and changes them (`cw help config`):
+
+```sh
+cw config set priority api:claude              # ~/.claude/cw.json (default scope --user)
+cw config set --project mode lean              # <repo>/.claude/cw.json
+cw config set sandbox.network true             # dotted keys reach the sandbox object
+cw config set --session priority claude        # this session only
+cw config get priority                         # effective value and its layer
+cw config unset --session priority
+```
+
+VALUE is a JSON literal when it parses (`true`, `40`, `["a"]`), else the env form (`api:claude`). The result is validated like a load; on an error nothing is written (exit 2). `--session` writes `$CW_LOG_DIR/sessions/<id>.json` (id from `CLAUDE_CODE_SESSION_ID` in Claude Code, `CODEX_THREAD_ID` in Codex): only that session sees it, and it beats env. It needs one of those ids, else exit 2. A layer's `sandbox` object replaces the lower layers' whole. `test_review` and `kill_allow` are env only, `test_paths` env or user file only: `cw config` refuses them elsewhere.
 
 ```json
 { "priority": ["codex", "api", "claude"], "timeout": 1800 }
