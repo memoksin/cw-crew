@@ -659,3 +659,29 @@ test('a finished card shelves with the clock alone: the pane redraws shorter', a
   await ui.drawn()
   expect(await rows()).toBeLessThan(before)
 })
+
+test('/cw-crew:priority runs cw config itself, with no model turn', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  mock.env(on, { CW_LOG_DIR: DIR, HOME: '/h' })
+  on('fs.list', async () => ({ value: [] }) as never)
+  on('session.id', async () => ({ value: 's' }))
+  on('session.start', async (_$, e) => e as never)
+  for (const ev of ['command.register', 'ui.status', 'ui.toast', 'ui.log', 'ui.blit'] as const)
+    on(ev, async () => ({ value: undefined }) as never)
+  const calls: { argv: readonly string[]; sid: string | undefined }[] = []
+  on('process.run', async (_$, e) => {
+    calls.push({ argv: e.argv, sid: e.init?.env?.['CLAUDE_CODE_SESSION_ID'] })
+    return {
+      value: { exitCode: 0, stdout: 'api:codex:claude [session]\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+    }
+  })
+  await $.session.start({ cwd: '/w' } as never)
+  const { text } = await $.command.run({ command: 'cw-crew:priority', args: ' api:codex:claude ' } as never)
+  expect(calls.map((c) => c.argv.slice(2))).toEqual([
+    ['config', 'set', '--session', 'priority', 'api:codex:claude'],
+    ['config', 'get', 'priority'],
+  ])
+  expect(calls[0]!.argv[1]!.endsWith('/bin/cw')).toBe(true)
+  expect(calls[0]!.sid).toBe('s')
+  expect(text).toBe('api:codex:claude [session]\napi:codex:claude [session]')
+})

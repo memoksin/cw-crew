@@ -487,6 +487,33 @@ export const register: Register = (on) => {
     return { text: `Crew pane opened.${where}` }
   })
 
+  // Answers the commands/*.md settings commands without a model turn; they stay the fallback where this fails.
+  on('command.run', async ($, e, next) => {
+    const kind = /^cw-crew:(priority|sandbox|config)$/.exec(e.command)?.[1]
+    if (!kind) return next(e)
+    const words = e.args.trim().split(/\s+/).filter(Boolean)
+    const runs =
+      kind === 'priority'
+        ? [...(words.length ? [['set', '--session', 'priority', ...words]] : []), ['get', 'priority']]
+        : kind === 'sandbox'
+          ? [...(words[0] ? [['set', '--session', `sandbox.${words[0]}`, words[1] ?? '']] : []), ['get', 'sandbox']]
+          : [words.length ? words : ['get']]
+    try {
+      const out: string[] = []
+      for (const args of runs) {
+        const r = await $.process.run(['sh', `${$.plugin.root}/bin/cw`, 'config', ...args], {
+          env: { CLAUDE_CODE_SESSION_ID: session },
+        })
+        out.push(`${r.stdout}${r.stderr}`.trim())
+        if (r.exitCode !== 0) break
+      }
+      return { text: out.filter(Boolean).join('\n') }
+    } catch (err: unknown) {
+      $.ui.log(`cw-crew ${e.command}: ${String(err)}`)
+      return next(e)
+    }
+  })
+
   on('session.measure', async (_$, e, next) => {
     leadCost = e.cost?.usd ?? leadCost
     const pct = e.rateLimits.find((r) => r.kind === 'five_hour')?.percentUsed

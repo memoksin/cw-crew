@@ -13,7 +13,7 @@ Claude Code plugin: `orchestrate` skill + `cw` worker CLI + crew pane (hooks mod
 - `hooks/register.tsx`: pane, `/crew`, polling of `$CW_LOG_DIR` (default `~/.claude/cw-runs`): full list once per session, then only `live/` (cw marker per running worker) + `fs.stat`.
 - `hooks/scene.ts`: card layout + text. `hooks/creatures.ts`: sprites.
 - Codex plugin: `.codex-plugin/plugin.json`, `.agents/plugins/marketplace.json`, `hooks/codex-hooks.json` (same gates as `hooks/hooks.json`, `${PLUGIN_ROOT}`). GPT-lead notes: `skills/orchestrate/references/codex.md`.
-- `commands/`: Claude slash commands (`priority`, `sandbox`, `config`) that run `cw config` through `!` blocks, no model tool call.
+- `commands/`: Claude slash commands (`priority`, `sandbox`, `config`). `register.tsx` answers them through `cw config` with no model turn; the `!` blocks are the fallback.
 - `frames/`: generated PNGs. Rebuild: `tools/gen_frames.sh` (bun + Pillow). Never edit by hand.
 - `types/index.d.ts`: `$.state` contract. Every state key the module uses goes here.
 
