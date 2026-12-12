@@ -1,6 +1,6 @@
 {
   "name": "cw-crew",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "description": "Orchestrate lean headless workers (Claude, Codex, Gemini tiers) from a GPT or Claude lead with the cw CLI: scouts, coders and reviewers with a strict test-first gate",
   "author": {
     "name": "Mehmet Yiğit Keskin"
