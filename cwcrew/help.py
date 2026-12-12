@@ -67,7 +67,10 @@ MEANING: Final[dict[str, str]] = {
         "(bool), write, exclude, deny (lists), plus one sub-object per provider (agy, codex, api, claude) with the "
         "same keys. A provider key overrides the global one; lists add (legacy sandbox_write / sandbox_exclude / "
         "codex_only_deny first, then global, then provider); a global exclude replaces sandbox_exclude. "
-        "Defaults: enabled, network off, but agy keeps network on (its model traffic shares the box)"
+        "It merges key by key across session, env (CW_SANDBOX) and user cw.json (higher wins per scalar, lists add, "
+        "provider objects merge the same way) and is not read from project cw.json (nor sandbox_write / "
+        "sandbox_exclude there). Defaults: enabled, network off, but agy keeps network on "
+        "(its model traffic shares the box)"
     ),
     "sandbox_write": "extra paths Claude workers' sandbox may write",
     "sandbox_exclude": "Bash command patterns that run outside the sandbox; empty = none",

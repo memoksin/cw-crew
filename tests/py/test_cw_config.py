@@ -138,3 +138,19 @@ def test_broken_file_is_not_overwritten(env: Env) -> None:
     r = cfg(env, "set", "mode", "lean")
     assert r.rc == USAGE
     assert user_json(env).read_text(encoding="utf-8") == "{broken"
+
+
+def test_session_sandbox_key_keeps_the_users_other_sandbox_keys(env: Env) -> None:
+    assert cfg(env, "set", "sandbox.codex.network", "true").rc == OK
+    assert cfg(env, "set", "--session", "sandbox.network", "true", CLAUDE_CODE_SESSION_ID="s1").rc == OK
+    r = cfg(env, "get", "sandbox", CLAUDE_CODE_SESSION_ID="s1")
+    assert r.rc == OK
+    assert re.search(r'"network": ?true', r.out)
+    assert re.search(r'"codex": ?\{"network": ?true\}', r.out)
+
+
+def test_project_scope_refuses_sandbox(env: Env) -> None:
+    r = cfg(env, "set", "--project", "sandbox.network", "true")
+    assert r.rc == USAGE
+    assert "sandbox" in r.err
+    assert not project_json(env).exists()

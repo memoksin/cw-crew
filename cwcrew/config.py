@@ -63,7 +63,7 @@ def _list(default: tuple[str, ...] = (), *, keep_empty: bool = False) -> tuple[s
 
 
 @dataclass(frozen=True)
-class _Layer:
+class Layer:
     """One `sandbox` object (the global one or one provider's): None / () = not given."""
 
     enabled: bool | None = None
@@ -77,8 +77,8 @@ class _Layer:
 class SandboxSetting:
     """The parsed `sandbox` setting: the global layer plus one layer per provider that has one."""
 
-    base: _Layer = field(default_factory=_Layer)
-    providers: tuple[tuple[str, _Layer], ...] = ()
+    base: Layer = field(default_factory=Layer)
+    providers: tuple[tuple[str, Layer], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -181,15 +181,13 @@ def _check_range(n: int, spec: _Spec, where: str) -> int:
 _BOX_KEYS: Final = ("enabled", "network", "write", "exclude", "deny")
 
 
-def _parse_layer(
-    val: object, where: str, path: str, *, providers: bool
-) -> tuple[_Layer, tuple[tuple[str, _Layer], ...]]:
+def _parse_layer(val: object, where: str, path: str, *, providers: bool) -> tuple[Layer, tuple[tuple[str, Layer], ...]]:
     if not isinstance(val, dict):
         raise _err(where, f"{path}: expected an object")
     raw = cast("dict[str, object]", val)
     flags: dict[str, bool] = {}
     lists: dict[str, tuple[str, ...]] = {}
-    subs: list[tuple[str, _Layer]] = []
+    subs: list[tuple[str, Layer]] = []
     for key, item in raw.items():
         here = f"{path}.{key}"
         if providers and key in PROVIDERS:
@@ -203,7 +201,7 @@ def _parse_layer(
         else:
             known = ", ".join((*_BOX_KEYS, *(PROVIDERS if providers else ())))
             raise _err(where, f"unknown key {here!r} (one of {known})")
-    layer = _Layer(
+    layer = Layer(
         enabled=flags.get("enabled"),
         network=flags.get("network"),
         write=lists.get("write", ()),
@@ -303,6 +301,15 @@ def _add(out: dict[str, object], name: str, val: object) -> None:
     out[name] = cast("tuple[str, ...]", out[name]) + cast("tuple[str, ...]", val) if name in out else val
 
 
+PROJECT_FORBIDDEN: Final = ("sandbox", "sandbox_write", "sandbox_exclude")  # they widen the box: a repo must not
+SANDBOX_WHERE: Final = "the user cw.json, CW_SANDBOX or cw config set --session"
+
+
+def _project_refusal(where: str, key: str) -> ConfigError:
+    msg = f"{where}: {key} may not be set in a project cw.json (a repo or a worker could weaken the box)"
+    return ConfigError(f"{msg}. Set it in {SANDBOX_WHERE}; see: cw help config")
+
+
 def _read_doc(text: str | None, source: str) -> dict[str, object]:
     if text is None:
         return {}
@@ -317,6 +324,8 @@ def _read_doc(text: str | None, source: str) -> dict[str, object]:
     for key, val in cast("dict[str, object]", doc).items():
         if key in GONE_KEYS:
             continue
+        if source.startswith("project") and key in PROJECT_FORBIDDEN:
+            raise _project_refusal(source, key)
         if key in LEGACY_KEYS:
             name = LEGACY_KEYS[key]
             _add(
@@ -357,6 +366,8 @@ def check_key(key: str, scope: str) -> None:
     top, *rest = key.split(".")
     if top not in field_names(Config):
         raise _err(where, f"unknown key {key!r}")
+    if scope == "project" and top in PROJECT_FORBIDDEN:
+        raise _project_refusal(where, top)
     if scope != "get" and (top in ENV_ONLY or (top in USER_ONLY and scope != "user")):
         only = "the environment" if top in ENV_ONLY else "the environment and the user cw.json"
         msg = f"{where}: {top} is read from {only} only. Set it there; see: cw help config"
@@ -395,14 +406,38 @@ def parse_doc(text: str | None, source: str) -> dict[str, object]:
     return _read_doc(text, source)
 
 
+def _merge_layer(low: Layer, high: Layer) -> Layer:
+    exclude = None if low.exclude is None and high.exclude is None else (low.exclude or ()) + (high.exclude or ())
+    return Layer(
+        enabled=low.enabled if high.enabled is None else high.enabled,
+        network=low.network if high.network is None else high.network,
+        write=low.write + high.write,
+        exclude=exclude,
+        deny=low.deny + high.deny,
+    )
+
+
+def merge_sandbox(low: SandboxSetting, high: SandboxSetting) -> SandboxSetting:
+    """Key by key: `high` wins per scalar, lists add low then high, provider objects merge the same way."""
+    provs = dict(low.providers)
+    for name, layer in high.providers:
+        provs[name] = _merge_layer(provs[name], layer) if name in provs else layer
+    return SandboxSetting(_merge_layer(low.base, high.base), tuple(provs.items()))
+
+
 def load(
     env: Mapping[str, str], user_json: str | None, project_json: str | None, session_json: str | None = None
 ) -> Config:
-    """Merge session, env, project cw.json, user cw.json and defaults; the first source that sets a key wins."""
+    """Merge session, env, project cw.json, user cw.json and defaults; the first source that sets a key wins
+    (`sandbox` merges key by key across session, env and user)."""
     layers = [layer for _, layer in read_layers(env, user_json, project_json, session_json)]
     merged: dict[str, object] = {}
+    sandbox = SandboxSetting()
     for layer in reversed(layers):
+        if "sandbox" in layer:
+            sandbox = merge_sandbox(sandbox, cast("SandboxSetting", layer["sandbox"]))
         merged.update(layer)
+    merged["sandbox"] = sandbox
     merged["priority_set"] = any("priority" in layer for layer in layers)
     if not merged["priority_set"] and merged.get("codex") is True:
         merged["priority"] = ("codex", "claude")
@@ -482,7 +517,7 @@ def current_for(*prefixes: str) -> Config:
 def box(cfg: Config, provider: str) -> Box:
     """The box for one provider: its value, else the global one, else the default; lists add."""
     base = cfg.sandbox.base
-    own = dict(cfg.sandbox.providers).get(provider, _Layer())
+    own = dict(cfg.sandbox.providers).get(provider, Layer())
     exclude = cfg.sandbox_exclude if base.exclude is None else base.exclude
     deny = (*base.deny, *own.deny, *(cfg.codex_only_deny if provider == "codex" else ()))
     return Box(

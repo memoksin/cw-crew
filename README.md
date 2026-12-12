@@ -132,7 +132,7 @@ List values are separated like `PATH`: `:`, or `;` on Windows.
 | `CW_FLEET` | `$CW_LOG_DIR/fleet/<repo>` | fleet dir |
 | `CW_WT_ROOT` | `<repo>/.crew` | worktree root; default adds `/.crew/` to the repo's `.gitignore` |
 | `CW_RULES` | 1 | `0` = do not inject the repo's `AGENTS.md`/`CLAUDE.md` rules into the worker prompt |
-| `CW_SANDBOX` | enabled, network off (agy on) | JSON object, same as cw.json `sandbox`: `enabled`, `network` (bool), `write`, `exclude`, `deny` (lists), plus per-provider sub-objects (`agy`, `codex`, `api`, `claude`) with the same keys. Provider keys override the global ones, lists add (after `CW_SANDBOX_WRITE`/`CW_SANDBOX_EXCLUDE`/`CODEX_ONLY_DENY`); a global `exclude` replaces `CW_SANDBOX_EXCLUDE`. agy keeps network on by default |
+| `CW_SANDBOX` | enabled, network off (agy on) | JSON object, same as cw.json `sandbox`: `enabled`, `network` (bool), `write`, `exclude`, `deny` (lists), plus per-provider sub-objects (`agy`, `codex`, `api`, `claude`) with the same keys. Provider keys override the global ones, lists add (after `CW_SANDBOX_WRITE`/`CW_SANDBOX_EXCLUDE`/`CODEX_ONLY_DENY`); a global `exclude` replaces `CW_SANDBOX_EXCLUDE`. agy keeps network on by default. Merges key by key with the session and user cw.json `sandbox` (higher layer wins per scalar, lists add); not read from project cw.json |
 | `CW_SANDBOX_WRITE` | none | list of extra paths every provider's sandbox may write, on top of temp dirs and tool caches (same as `sandbox.write`) |
 | `CW_SANDBOX_EXCLUDE` | `swift build:swift build *:swift test:swift test *` | list of Bash commands that run outside the sandbox (SwiftPM nests its own sandbox); set empty for none |
 | `CW_KILL_ALLOW` | — | list of command prefixes `cwkill` may also stop |

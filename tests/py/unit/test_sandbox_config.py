@@ -125,8 +125,24 @@ def test_env_list_separator_is_unchanged_for_legacy_write() -> None:
     assert box(cfg, "codex").write == ("/a", "/b")
 
 
-def test_the_first_layer_replaces_the_whole_sandbox_key() -> None:
-    user = json.dumps({"sandbox": {"write": ["/user"]}})
-    project = json.dumps({"sandbox": {"network": True}})
-    cfg = load({}, user, project)
-    assert box(cfg, "claude") == Box(enabled=True, network=True, write=(), exclude=SWIFT, deny=())
+def test_sandbox_merges_key_by_key_across_layers() -> None:
+    # session > env > user: a higher layer wins per key, lists add, provider sub-objects merge the same way
+    user = json.dumps({"sandbox": {"network": True, "write": ["/user"], "codex": {"network": False}}})
+    env = {"CW_SANDBOX": json.dumps({"write": ["/env"], "codex": {"write": ["/cx"]}})}
+    session = json.dumps({"sandbox": {"network": False}})
+    cfg = load(env, user, None, session)
+    assert box(cfg, "claude") == Box(enabled=True, network=False, write=("/user", "/env"), exclude=SWIFT, deny=())
+    assert box(cfg, "codex").network is False
+    assert box(cfg, "codex").write == ("/user", "/env", "/cx")
+
+
+def test_project_cw_json_cannot_set_the_sandbox() -> None:
+    # a cloned repo or a worker editing <repo>/.claude/cw.json must not weaken the next run's box
+    with pytest.raises(ConfigError, match=r"project cw\.json.*sandbox"):
+        _ = load({}, None, json.dumps({"sandbox": {"enabled": False}}))
+
+
+@pytest.mark.parametrize("key", ["sandbox_write", "sandbox_exclude"])
+def test_project_cw_json_cannot_widen_the_box_with_flat_keys(key: str) -> None:
+    with pytest.raises(ConfigError, match=rf"project cw\.json.*{key}"):
+        _ = load({}, None, json.dumps({key: ["/anywhere"]}))
