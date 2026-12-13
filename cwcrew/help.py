@@ -590,6 +590,16 @@ COMMANDS: Final[dict[str, str]] = {
         "files: reads FILE and cw.json\n\n"
         "example:\n  cwshunt src/big.py <<< 'Which function parses the config?'\n" + _SEE.format("config")
     ),
+    "cwwake": (
+        "usage: cwwake --hook < Stop event\n\n"
+        "The Codex plugin's Stop hook: when a worker this lead started has finished and was not reported, it blocks "
+        "the stop once with a reason naming the worker and `cwwait`, so the lead continues. Never blocks inside a "
+        "Stop continuation, while workers only run, or twice for one worker (NAME.woke); any error prints {}.\n\n"
+        "options:\n  --hook       read a Stop event on stdin, print a block decision or {}\n"
+        "  -h, --help   this text\n\n"
+        "exit codes: 0, 2 usage\nfiles: reads $CW_FLEET/NAME.{err,pid,seen}, the run's .meta; writes NAME.woke\n\n"
+        'example:\n  echo \'{"cwd": "."}\' | cwwake --hook\n' + _SEE.format("fleet")
+    ),
 }
 
 

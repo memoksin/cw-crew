@@ -6,7 +6,7 @@ import os
 import sys
 from typing import TYPE_CHECKING
 
-from cwcrew import config, shunt, testreview
+from cwcrew import config, shunt, testreview, wake
 from cwcrew import help as help_
 from cwcrew.fleet import codex_limits, cw, go, kill, ls, mark, stats, wait, wt
 from cwcrew.fleet import open as open_
@@ -28,6 +28,7 @@ COMMANDS: dict[str, Callable[[Sequence[str]], int]] = {
     "cwwait": wait.main,
     "cwgo": go.main,
     "cwshunt": shunt.main,
+    "cwwake": wake.main,
     "cwtestreview": testreview.main,
 }
 

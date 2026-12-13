@@ -729,7 +729,7 @@ def write_meta(p: Plan, live: Live) -> None:
         role=contract.Role(o.role),
         model=r.model,
         provider=contract.Provider(r.provider.value),
-        session=os.environ.get("CLAUDE_CODE_SESSION_ID", ""),
+        session=config.session_id(os.environ) or "",
         resume=o.resume,
         task=task_title(p.task),
         start=live.start,

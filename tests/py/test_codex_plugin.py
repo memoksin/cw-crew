@@ -32,6 +32,40 @@ def test_codex_marketplace_lists_this_plugin() -> None:
 
 def test_codex_hooks_run_the_same_gates_as_claude() -> None:
     codex = hook_bins("hooks/codex-hooks.json")
-    assert codex == hook_bins("hooks/hooks.json") == {"cwshunt", "cwtestreview"}
+    assert codex - {"cwwake"} == hook_bins("hooks/hooks.json") == {"cwshunt", "cwtestreview"}  # cwwake: Codex-only Stop
+    assert list(load("hooks/codex-hooks.json")["hooks"]) == ["PreToolUse", "Stop"]
     assert all((ROOT / "bin" / name).is_file() for name in codex)
     assert "${PLUGIN_ROOT}" in (ROOT / "hooks/codex-hooks.json").read_text(encoding="utf-8")
+
+
+COMMANDS = ("priority", "sandbox", "config")
+SKILL_BODY_CAP = 4000
+
+
+def test_codex_commands_are_plain_skills_codex_will_not_skip() -> None:
+    folder = ROOT / load(".codex-plugin/plugin.json")["commands"]
+    assert folder.is_dir()
+    assert sorted(p.stem for p in folder.glob("*.md")) == sorted(COMMANDS)
+    for p in folder.glob("*.md"):
+        raw = p.read_bytes()
+        text = raw.decode("utf-8")
+        assert len(raw) < SKILL_BODY_CAP, p.name
+        front = re.match(r"---\n(.*?)\n---\n", text, re.DOTALL)
+        assert front, p.name
+        assert re.search(r"^description: \S", front[1], re.MULTILINE), p.name
+        assert "$ARGUMENTS" not in text, p.name
+        assert not re.search(r"\$\d", text), p.name
+        assert not re.search(r"^!|!`", text, re.MULTILINE), p.name
+        assert "escalated permissions" in text, p.name
+
+
+def test_codex_priority_command_sets_user_level_then_drops_the_session_override() -> None:
+    text = (ROOT / "codex-commands/priority.md").read_text(encoding="utf-8")
+    first, second = "cw config set --user priority", "cw config unset --session priority"
+    assert text.index(first) < text.index(second) < text.index("cw config get priority")
+
+
+def test_codex_sandbox_command_is_session_only() -> None:
+    text = (ROOT / "codex-commands/sandbox.md").read_text(encoding="utf-8")
+    assert "cw config set --session sandbox." in text
+    assert "--user" not in text
