@@ -2,27 +2,36 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
 from cwcrew import config, contract, platform
+from cwcrew.fleet.kill import is_worker_command
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
 Json = dict[str, object]
 
-METHOD_NOT_FOUND, INVALID_PARAMS, NOT_FOUND = -32601, -32602, -32002
+METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL, NOT_FOUND = -32601, -32602, -32603, -32002
 
 URI: Final = "ui://cw-crew/board.html"
 MIME: Final = "text/html;profile=mcp-app"
 HTML: Final = Path(__file__).resolve().parents[1] / "codex" / "board.html"
 RECENT_S: Final = 2 * 3600
 LAST_MAX: Final = 80
+DETAIL_EVENTS: Final = 40
+EVENT_MAX: Final = 200
+REPORT_MAX: Final = 2000
+JSON_MAX: Final = 4 * 1024 * 1024
+CACHE_MAX: Final = 256
+RUN_NAME: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 PROTOCOLS: Final = ("2025-06-18", "2026-01-26", "2025-03-26", "2024-11-05")
 RES_META: Final = {"ui": {"prefersBorder": True}}
 UI_META: Final = {"ui": {"resourceUri": URI}, "openai/outputTemplate": URI}
@@ -30,6 +39,12 @@ NO_ARGS: Final[Json] = {"type": "object", "properties": {}, "additionalPropertie
 THREAD_ARG: Final[Json] = {
     "type": "object",
     "properties": {"thread": {"type": "string", "description": "lead thread id; the board passes it back"}},
+    "additionalProperties": False,
+}
+RUN_ARG: Final[Json] = {
+    "type": "object",
+    "properties": {"run": {"type": "string", "description": "the worker's `run` value from crew_status"}},
+    "required": ["run"],
     "additionalProperties": False,
 }
 TOOLS: Final[tuple[Json, ...]] = (
@@ -48,7 +63,29 @@ TOOLS: Final[tuple[Json, ...]] = (
         "inputSchema": THREAD_ARG,
         "annotations": {"readOnlyHint": True},
     },
+    {
+        "name": "crew_detail",
+        "title": "Worker detail",
+        "description": "One cw worker: its last 40 steps and the tail of its report. `run` comes from crew_status.",
+        "inputSchema": RUN_ARG,
+        "annotations": {"readOnlyHint": True},
+    },
+    {
+        "name": "crew_kill",
+        "title": "Stop worker",
+        "description": "Stop one running cw worker (its own process only). Refused when it is not a live cw worker.",
+        "inputSchema": RUN_ARG,
+        "annotations": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False},
+    },
+    {
+        "name": "crew_close_ask",
+        "title": "Close ask",
+        "description": "Lower the open QUESTION/PERMISSION hand of one worker (same as `cwopen -x`).",
+        "inputSchema": RUN_ARG,
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
+    },
 )
+TOOL_NAMES: Final = frozenset(str(t["name"]) for t in TOOLS)
 
 
 def read(path: Path) -> str:
@@ -58,11 +95,39 @@ def read(path: Path) -> str:
         return ""
 
 
-def events_of(base: str) -> tuple[contract.Event, ...]:
+def read_tail(path: Path, size: int) -> str:
+    """The last `size` bytes of a text file ("" when unreadable)."""
     try:
-        return contract.parse_events(read(Path(f"{base}.events")))
-    except contract.ContractError:
+        with path.open("rb") as f:
+            _ = f.seek(0, os.SEEK_END)
+            _ = f.seek(max(0, f.tell() - size))
+            return f.read().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+# (size, mtime_ns) -> parsed events, per `.events` file: a poll re-parses only what changed.
+_EVENTS: dict[str, tuple[tuple[int, int], tuple[contract.Event, ...]]] = {}
+
+
+def events_of(base: str) -> tuple[contract.Event, ...]:
+    path = Path(f"{base}.events")
+    try:
+        st = path.stat()
+    except OSError:
         return ()
+    sig = (st.st_size, st.st_mtime_ns)
+    hit = _EVENTS.get(base)
+    if hit is not None and hit[0] == sig:
+        return hit[1]
+    try:
+        evs = contract.parse_events(read(path))
+    except contract.ContractError:
+        evs = ()
+    if len(_EVENTS) >= CACHE_MAX:
+        _EVENTS.clear()
+    _EVENTS[base] = (sig, evs)
+    return evs
 
 
 def last_step(events: Sequence[contract.Event]) -> str:
@@ -74,6 +139,24 @@ def last_step(events: Sequence[contract.Event]) -> str:
     return events[-1].kind if events else ""
 
 
+def mtime(path: Path) -> float | None:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
+
+
+def run_state(meta: contract.Meta, rc: int | None, *, asking: bool, stopped: bool) -> str:
+    if asking:
+        return "asking"
+    state = (
+        ("running" if meta.pid <= 0 or platform.is_alive(meta.pid) else "failed")
+        if rc is None
+        else ("ok" if rc == 0 else "failed")
+    )
+    return "stopped" if stopped and state in ("running", "failed") else state  # `crew_kill` leaves a `.stopped`
+
+
 def worker(meta_file: Path, now: float) -> Json | None:
     base = str(meta_file).removesuffix(".meta")
     try:
@@ -82,27 +165,27 @@ def worker(meta_file: Path, now: float) -> Json | None:
         return None
     done_file, ask_file = Path(f"{base}.done"), Path(f"{base}.ask")
     rc: int | None = None
-    if done_file.exists():
+    done_at = mtime(done_file)
+    if done_at is not None:
         try:
             rc = contract.parse_done(read(done_file)).rc
         except contract.ContractError:
             rc = 1
     ask = None
-    if ask_file.exists() and not Path(f"{base}.closed").exists():
+    ask_at = None if Path(f"{base}.closed").exists() else mtime(ask_file)
+    if ask_at is not None:
         try:
             ask = contract.parse_ask(read(ask_file))
         except contract.ContractError:
             ask = None
-    if ask is not None:
-        state = "asking"
-    elif rc is None:
-        state = "running" if meta.pid <= 0 or platform.is_alive(meta.pid) else "failed"
-    else:
-        state = "ok" if rc == 0 else "failed"
+    stopped_at = mtime(Path(f"{base}.stopped"))
+    state = run_state(meta, rc, asking=ask is not None, stopped=stopped_at is not None)
     end = now
     if state != "running":
-        marker = done_file if done_file.exists() else ask_file if ask else meta_file
-        end = marker.stat().st_mtime
+        at = stopped_at if state == "stopped" else done_at if done_at is not None else ask_at if ask else None
+        end = at if at is not None else mtime(meta_file)
+        if end is None:  # the run was archived while we looked: the next poll will not list it
+            return None
     events = events_of(base)
     name = meta.name or Path(base).name
     w: Json = {
@@ -129,11 +212,32 @@ def worker(meta_file: Path, now: float) -> Json | None:
     return w
 
 
+def stale(base: Path, live: set[str], now: float) -> bool:
+    """A finished run past the window, found by stats alone: its files need not be parsed."""
+    if base.name in live or Path(f"{base}.ask").exists():
+        return False
+    at = mtime(Path(f"{base}.done")) or mtime(Path(f"{base}.meta"))
+    return at is not None and now - at > RECENT_S
+
+
 def workers(thread: str, now: float | None = None) -> list[Json]:
     """Running/asking workers and those done in the last RECENT_S, newest first; only `thread`'s when it is known."""
     now = time.time() if now is None else now
     logs = config.log_dir(config.current_for("CW_LOG_DIR"))
-    found = [w for f in logs.glob("*.meta") if (w := worker(f, now)) is not None]
+    live: set[str] = set()
+    with contextlib.suppress(OSError):
+        live = {f.name for f in (logs / "live").iterdir()}
+    found: list[Json] = []
+    for f in logs.glob("*.meta"):
+        base = Path(str(f).removesuffix(".meta"))
+        if stale(base, live, now):
+            continue
+        try:
+            w = worker(f, now)
+        except OSError:  # a file vanished between the listing and the read: the next poll sees it whole
+            continue
+        if w is not None:
+            found.append(w)
     shown = [w for w in found if w["state"] in ("running", "asking") or now - cast("int", w["end"]) <= RECENT_S]
     shown.sort(key=lambda w: cast("int", w["start"]), reverse=True)
     return [w for w in shown if w["session"] == thread] if thread else shown
@@ -173,10 +277,143 @@ def initialize(params: Json, _env: Mapping[str, str]) -> Json:
     }
 
 
+class BadRunError(Exception):
+    """The `run` argument is not a known run."""
+
+
+def log_root() -> Path:
+    return config.log_dir(config.current_for("CW_LOG_DIR"))
+
+
+def run_base(params: Json) -> tuple[str, Path]:
+    """(run, log base path) of the call's `run` argument. It is untrusted: only a plain name of an existing
+    `.meta` in the log dir passes; it is never joined into a path before that check."""
+    args = params.get("arguments")
+    run = cast("Json", args).get("run") if isinstance(args, dict) else None
+    if not isinstance(run, str) or RUN_NAME.fullmatch(run) is None or ".." in run:
+        msg = "run must be a worker's run name from crew_status (letters, digits, . _ -)"
+        raise BadRunError(msg)
+    base = log_root() / run
+    meta = Path(f"{base}.meta")
+    if meta.is_symlink() or not meta.is_file():
+        msg = f"unknown run: {run}"
+        raise BadRunError(msg)
+    return run, base
+
+
+def reply(text: str, structured: Json) -> Json:
+    return {"content": [{"type": "text", "text": text}], "structuredContent": structured}
+
+
+def refuse(message: str) -> Json:
+    return reply(message, {"ok": False, "message": message})
+
+
+def accept(message: str) -> Json:
+    return reply(message, {"ok": True, "message": message})
+
+
+def event_text(ev: contract.Event) -> str:
+    if ev.kind == "tool":
+        return f"{ev.tool or 'tool'} {ev.arg or ''}".strip()[:EVENT_MAX]
+    if ev.kind == "result":
+        return f"{'ok' if ev.ok else 'failed'} {ev.sub or ''}".strip()
+    return (ev.note or ev.sub or "")[:EVENT_MAX]
+
+
+def report_of(base: Path) -> str:
+    """The tail of the worker's report: `.json` result, else the raw `.log`."""
+    jf = Path(f"{base}.json")
+    try:
+        if jf.stat().st_size <= JSON_MAX:
+            text = read(jf)
+            value = cast("object", json.loads(text)) if text else None
+            if isinstance(value, dict) and isinstance(res := cast("Json", value).get("result"), str):
+                return res.strip()[-REPORT_MAX:]
+    except (OSError, ValueError):
+        pass
+    return read_tail(Path(f"{base}.log"), REPORT_MAX).strip()[-REPORT_MAX:]
+
+
+def detail_result(params: Json) -> Json:
+    run, base = run_base(params)
+    w = worker(Path(f"{base}.meta"), time.time())
+    if w is None:
+        return reply(f"run {run} is unreadable", {"ok": False, "message": f"run {run} is unreadable", "worker": None,
+                                                  "events": [], "report": ""})  # fmt: skip
+    evs = [{"kind": e.kind, "text": event_text(e)} for e in events_of(str(base))[-DETAIL_EVENTS:]]
+    report = report_of(base)
+    lines = [f"{w['name']} {w['role']} {w['provider']}/{w['model']} {w['state']} {w['elapsed']}s"]
+    lines += [f"{e['kind']}: {e['text']}".rstrip(": ") for e in evs]
+    if report:
+        lines += ["", report]
+    return reply("\n".join(lines), {"ok": True, "message": "", "worker": w, "events": evs, "report": report})
+
+
+def kill_refusal(run: str, base: Path) -> tuple[int, str]:
+    """(pid, "") of a worker that may be stopped, else (0, why not)."""
+    try:
+        meta = contract.parse_meta(read(Path(f"{base}.meta")))
+    except contract.ContractError:
+        return 0, f"{run}: unreadable .meta; nothing stopped"
+    pid = meta.pid
+    if Path(f"{base}.done").exists():
+        return 0, f"{run} already finished; nothing to stop"
+    if pid <= 1 or not platform.is_alive(pid):
+        return 0, f"{run}: no live worker process (pid {pid}); nothing to stop"
+    try:
+        command = platform.command_of(pid)
+    except OSError as e:  # no `ps`: without proof that it is a worker, nothing is stopped
+        return 0, f"{run}: cannot inspect pid {pid} ({e}); refused"
+    if not is_worker_command(command):
+        return 0, f"{run}: pid {pid} is not a cw worker (stale or reused pid); refused"
+    return pid, ""
+
+
+def kill_result(params: Json) -> Json:
+    run, base = run_base(params)
+    pid, why = kill_refusal(run, base)
+    if not pid:
+        return refuse(why)
+    try:
+        stopped = platform.kill(pid)
+    except platform.PlatformError as e:
+        return refuse(f"{run}: could not stop pid {pid}: {e}")
+    if not stopped:
+        return refuse(f"{run}: process {pid} is gone; nothing to stop")
+    platform.atomic_write(Path(f"{base}.stopped"), f"{int(time.time())}\n")  # the card reads this: state "stopped"
+    return accept(f"stopped {run} (pid {pid})")
+
+
+def close_ask_result(params: Json) -> Json:
+    run, base = run_base(params)
+    ask = Path(f"{base}.ask")
+    try:
+        _ = ask.replace(Path(f"{base}.closed"))
+    except FileNotFoundError:
+        return refuse(f"{run} has no open ask")
+    return accept(f"closed the ask of {run}")
+
+
+TOOL_FNS: Final[dict[str, Callable[[Json], Json]]] = {
+    "crew_detail": detail_result,
+    "crew_kill": kill_result,
+    "crew_close_ask": close_ask_result,
+}
+
+
 def call_tool(params: Json, env: Mapping[str, str]) -> Json:
-    if params.get("name") not in ("crew_board", "crew_status"):
-        raise RpcError(INVALID_PARAMS, f"unknown tool: {params.get('name')}")
-    return status_result(thread_of(params, env))
+    name = params.get("name")
+    if name not in TOOL_NAMES:
+        raise RpcError(INVALID_PARAMS, f"unknown tool: {name}")
+    fn = TOOL_FNS.get(str(name))
+    if fn is None:
+        return status_result(thread_of(params, env))
+    try:
+        return fn(params)
+    except BadRunError as e:
+        none: Json = {"ok": False, "message": str(e)}
+        return reply(str(e), {**none, "worker": None, "events": [], "report": ""} if name == "crew_detail" else none)
 
 
 def thread_of(params: Json, env: Mapping[str, str]) -> str:
@@ -228,6 +465,8 @@ def handle(msg: Json, env: Mapping[str, str]) -> Json | None:
         return {"jsonrpc": "2.0", "id": msg["id"], "result": fn(params, env)}
     except RpcError as e:
         return {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": e.code, "message": str(e)}}
+    except Exception as e:  # noqa: BLE001 - one bad call must not end the server loop
+        return {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": INTERNAL, "message": f"internal error: {e!r}"}}
 
 
 def send(reply: Json) -> None:

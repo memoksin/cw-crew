@@ -220,7 +220,8 @@ Run files, in $CW_LOG_DIR (default ~/.claude/cw-runs), RUN = <time>-<role>-<n>:
   RUN.json       the worker's final result (session_id, usage, report)
   RUN.log        raw worker output
   RUN.ask        open QUESTION/PERMISSION text, one line
-  RUN.closed     an ask closed by `cwopen -x`
+  RUN.closed     an ask closed by `cwopen -x` (or the Codex board)
+  RUN.stopped    set by the Codex board's crew_kill: the card shows "stopped"
   RUN.done       cw's rc, set when the run ends
   RUN.verdict    lead's ok/bad mark from `cwmark`
   live/          one marker per running worker
@@ -603,9 +604,12 @@ COMMANDS: Final[dict[str, str]] = {
     "cwboard": (
         "usage: cwboard\n\n"
         "MCP server (stdio, newline-delimited JSON-RPC) of the Codex plugin: tool crew_board opens the live crew "
-        "board in the Codex app, crew_status lists the workers. The app starts it from codex/mcp.json.\n\n"
+        "board in the Codex app, crew_status lists the workers, crew_detail shows one worker's steps and report, "
+        "crew_kill stops one live cw worker, crew_close_ask closes its open ask. The app starts it from "
+        "codex/mcp.json.\n\n"
         "options:\n  -h, --help   this text\n\n"
-        "exit codes: 0 stdin closed\nfiles: reads $CW_LOG_DIR run files\n\n"
+        "exit codes: 0 stdin closed\nfiles: reads $CW_LOG_DIR run files; writes RUN.stopped (crew_kill), "
+        "RUN.closed (crew_close_ask)\n\n"
         "example:\n  cwboard < requests.jsonl\n" + _SEE.format("fleet")
     ),
 }

@@ -12,7 +12,8 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from tests.py.harness import ROOT, write
+from cwcrew import board
+from tests.py.harness import ROOT, wait_for, write
 
 if TYPE_CHECKING:
     from tests.py.harness import Env
@@ -103,7 +104,7 @@ def test_tools_list_has_both_tools_and_the_ui_meta(env: Env) -> None:
     tools = {
         cast("str", t["name"]): t for t in cast("list[Json]", result(talk(env, [req(1, "tools/list")])[0])["tools"])
     }
-    assert set(tools) == {"crew_board", "crew_status"}
+    assert {"crew_board", "crew_status"} <= set(tools)
     assert tools["crew_board"]["_meta"] == {"ui": {"resourceUri": URI}, "openai/outputTemplate": URI}
 
 
@@ -158,6 +159,215 @@ def test_thread_comes_from_codex_meta_then_the_widget_argument(env: Env) -> None
         sc = cast("Json", result(r)["structuredContent"])
         assert sc["thread"] == "thread-1"
         assert [w["name"] for w in cast("list[Json]", sc["workers"])] == ["runner"]
+
+
+RUNNER, ASKER, FINISHER = "20260101-100000-coder-1", "20260101-100100-coder-2", "20260101-100200-coder-3"
+
+
+def call(env: Env, name: str, **arguments: object) -> Json:
+    (reply,) = talk(env, [req(1, "tools/call", name=name, arguments=arguments)])
+    assert "error" not in reply, reply
+    return cast("Json", result(reply)["structuredContent"])
+
+
+WORKER_CMD = "python -m cwcrew cw coder"
+OTHER_CMD = "python -c import time; time.sleep(120)"
+
+
+def sleeper() -> subprocess.Popen[bytes]:
+    return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+
+
+def local_call(env: Env, monkeypatch: pytest.MonkeyPatch, command: str | None, name: str, run: str) -> Json:
+    """Drive the tool in-process with `ps` stubbed (the answer for any pid is `command`)."""
+    monkeypatch.setenv("CW_LOG_DIR", str(env.logs))
+
+    def fake_ps(_pid: int) -> str | None:
+        return command
+
+    monkeypatch.setattr(board.platform, "command_of", fake_ps)
+    reply = board.handle(req(1, "tools/call", name=name, arguments={"run": run}), {})
+    assert reply is not None
+    assert "error" not in reply, reply
+    return cast("Json", cast("Json", reply["result"])["structuredContent"])
+
+
+def test_tools_list_has_the_three_actions_with_schemas_and_annotations(env: Env) -> None:
+    tools = {
+        cast("str", t["name"]): t for t in cast("list[Json]", result(talk(env, [req(1, "tools/list")])[0])["tools"])
+    }
+    assert set(tools) == {"crew_board", "crew_status", "crew_detail", "crew_kill", "crew_close_ask"}
+    for name in ("crew_detail", "crew_kill", "crew_close_ask"):
+        schema = cast("Json", tools[name]["inputSchema"])
+        assert schema["required"] == ["run"]
+        assert cast("Json", cast("Json", schema["properties"])["run"])["type"] == "string"
+    assert cast("Json", tools["crew_detail"]["annotations"])["readOnlyHint"] is True
+    assert cast("Json", tools["crew_kill"]["annotations"]) == {
+        "readOnlyHint": False,
+        "destructiveHint": True,
+        "idempotentHint": False,
+    }
+    assert cast("Json", tools["crew_close_ask"]["annotations"])["readOnlyHint"] is False
+
+
+def test_crew_detail_returns_worker_events_and_report(env: Env) -> None:
+    seed(env)
+    write(env.logs / f"{FINISHER}.json", json.dumps({"result": "x" * 3000 + "END"}))
+    sc = call(env, "crew_detail", run=RUNNER)
+    assert sc["ok"] is True
+    assert cast("Json", sc["worker"])["name"] == "runner"
+    events = cast("list[Json]", sc["events"])
+    assert 0 < len(events) <= board.DETAIL_EVENTS
+    assert {"kind", "text"} == set(events[0])
+    assert any(e["text"] == "Edit /work/repo/src/main.py" for e in events)
+    assert sc["report"] == ""
+    done = call(env, "crew_detail", run=FINISHER)
+    report = cast("str", done["report"])
+    assert len(report) == board.REPORT_MAX
+    assert report.endswith("END")
+
+
+def test_crew_detail_falls_back_to_the_log_tail(env: Env) -> None:
+    seed(env)
+    write(env.logs / f"{FINISHER}.log", "first\n" + "y" * 5000 + "\nlast line")
+    report = cast("str", call(env, "crew_detail", run=FINISHER)["report"])
+    assert report.endswith("last line")
+    assert len(report) <= board.REPORT_MAX
+
+
+@pytest.mark.parametrize("run", ["../x", "a/b", "", "..", "a\\b", "/etc/passwd", ".hidden", "no-such-run", "x" * 300])
+@pytest.mark.parametrize("tool", ["crew_detail", "crew_kill", "crew_close_ask"])
+def test_bad_run_names_are_refused_without_touching_anything(env: Env, tool: str, run: str) -> None:
+    seed(env)
+    outside = env.logs.parent / "x.meta"
+    write(outside, meta("outside", int(time.time()), os.getpid()))
+    before = sorted(p.name for p in env.logs.iterdir())
+    sc = call(env, tool, run=run)
+    assert sc["ok"] is False
+    assert cast("str", sc["message"])
+    assert sorted(p.name for p in env.logs.iterdir()) == before
+    assert outside.exists()
+
+
+@pytest.mark.parametrize("tool", ["crew_detail", "crew_kill", "crew_close_ask"])
+def test_missing_or_non_string_run_is_refused(env: Env, tool: str) -> None:
+    seed(env)
+    assert call(env, tool)["ok"] is False
+    assert call(env, tool, run=7)["ok"] is False
+    assert call(env, tool, run=["a"])["ok"] is False
+
+
+def test_crew_kill_stops_a_worker_and_the_card_shows_it_stopped(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    seed(env)
+    proc = sleeper()
+    try:
+        write(env.logs / f"{RUNNER}.meta", meta("runner", int(time.time()) - 90, proc.pid))
+        sc = local_call(env, monkeypatch, WORKER_CMD, "crew_kill", RUNNER)
+        assert sc["ok"] is True, sc
+        wait_for(lambda: proc.poll() is not None, what="the worker to stop")
+        assert (env.logs / f"{RUNNER}.stopped").exists()
+        assert workers(env)["runner"]["state"] == "stopped"
+        assert local_call(env, monkeypatch, WORKER_CMD, "crew_kill", RUNNER)["ok"] is False
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        _ = proc.wait()
+
+
+def test_crew_kill_refuses_a_pid_that_is_not_a_worker(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    seed(env)
+    other = sleeper()
+    try:
+        write(env.logs / f"{RUNNER}.meta", meta("runner", int(time.time()) - 90, other.pid))
+        sc = local_call(env, monkeypatch, OTHER_CMD, "crew_kill", RUNNER)
+        assert sc["ok"] is False
+        assert "not a cw worker" in cast("str", sc["message"])
+        assert other.poll() is None
+        assert not (env.logs / f"{RUNNER}.stopped").exists()
+        assert workers(env)["runner"]["state"] == "running"
+        assert local_call(env, monkeypatch, None, "crew_kill", RUNNER)["ok"] is False  # ps finds nothing
+        assert other.poll() is None
+    finally:
+        other.kill()
+        _ = other.wait()
+
+
+def test_crew_kill_refuses_finished_dead_and_pidless_runs(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    seed(env)
+    done = local_call(env, monkeypatch, WORKER_CMD, "crew_kill", FINISHER)
+    assert "already finished" in cast("str", done["message"])
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    _ = gone.wait()
+    write(env.logs / f"{RUNNER}.meta", meta("runner", int(time.time()) - 90, gone.pid))
+    sc = local_call(env, monkeypatch, WORKER_CMD, "crew_kill", RUNNER)
+    assert sc["ok"] is False
+    assert "no live worker process" in cast("str", sc["message"])
+    write(env.logs / f"{ASKER}.meta", meta("asker", int(time.time()) - 60, 0))
+    assert local_call(env, monkeypatch, WORKER_CMD, "crew_kill", ASKER)["ok"] is False
+
+
+def test_crew_close_ask_lowers_the_hand(env: Env) -> None:
+    seed(env)
+    assert workers(env)["asker"]["state"] == "asking"
+    sc = call(env, "crew_close_ask", run=ASKER)
+    assert sc["ok"] is True
+    assert (env.logs / f"{ASKER}.closed").exists()
+    assert not (env.logs / f"{ASKER}.ask").exists()
+    after = workers(env)["asker"]
+    assert after["ask"] is None
+    assert after["state"] == "running"
+    again = call(env, "crew_close_ask", run=ASKER)
+    assert again["ok"] is False
+    assert "no open ask" in cast("str", again["message"])
+
+
+def test_a_file_that_vanishes_mid_build_does_not_crash_the_poll(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    seed(env)
+    monkeypatch.setenv("CW_LOG_DIR", str(env.logs))
+    monkeypatch.setattr(board.Path, "stat", _vanishing_stat(f"{FINISHER}.done"))
+    names = {w["name"] for w in board.workers("", time.time())}  # the old code raised FileNotFoundError here
+    assert {"runner", "asker"} <= names
+
+
+def _vanishing_stat(name: str):  # noqa: ANN202
+    real = Path.stat
+
+    def stat(self: Path, *a: object, **k: object) -> os.stat_result:
+        if self.name == name:
+            raise FileNotFoundError(str(self))
+        return real(self, *a, **k)
+
+    return stat
+
+
+def test_an_unexpected_exception_in_a_tool_is_a_jsonrpc_error_not_a_crash(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(_p: Json) -> Json:
+        msg = "boom"
+        raise RuntimeError(msg)
+
+    monkeypatch.setitem(board.TOOL_FNS, "crew_detail", boom)
+    bad = board.handle(req(1, "tools/call", name="crew_detail", arguments={"run": "x"}), {})
+    assert bad is not None
+    assert cast("Json", bad["error"])["code"] == board.INTERNAL
+    good = board.handle(req(2, "ping"), {})
+    assert good is not None
+    assert good["result"] == {}
+
+
+def test_old_finished_runs_are_not_parsed(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    seed(env)
+    parsed: list[str] = []
+    real = board.worker
+
+    def spy(meta_file: Path, now: float) -> Json | None:
+        parsed.append(meta_file.name)
+        return real(meta_file, now)
+
+    monkeypatch.setenv("CW_LOG_DIR", str(env.logs))
+    monkeypatch.setattr(board, "worker", spy)
+    _ = board.workers("")
+    assert "20200101-100000-coder-4.meta" not in parsed
+    assert f"{RUNNER}.meta" in parsed
 
 
 def test_mcp_manifest_points_at_the_shim() -> None:
