@@ -600,6 +600,14 @@ COMMANDS: Final[dict[str, str]] = {
         "exit codes: 0, 2 usage\nfiles: reads $CW_FLEET/NAME.{err,pid,seen}, the run's .meta; writes NAME.woke\n\n"
         'example:\n  echo \'{"cwd": "."}\' | cwwake --hook\n' + _SEE.format("fleet")
     ),
+    "cwboard": (
+        "usage: cwboard\n\n"
+        "MCP server (stdio, newline-delimited JSON-RPC) of the Codex plugin: tool crew_board opens the live crew "
+        "board in the Codex app, crew_status lists the workers. The app starts it from codex/mcp.json.\n\n"
+        "options:\n  -h, --help   this text\n\n"
+        "exit codes: 0 stdin closed\nfiles: reads $CW_LOG_DIR run files\n\n"
+        "example:\n  cwboard < requests.jsonl\n" + _SEE.format("fleet")
+    ),
 }
 
 

@@ -9,5 +9,6 @@ You are the lead: read "Opus" in SKILL.md as you. The playbook holds as written;
 - Questions to the user (AskUserQuestion in SKILL.md): ask in chat, then stop and wait.
 - Shunt: the hook denies a whole-file `cat`/`sed` of a 350+ line file in your shell, as it does for a Claude lead.
 - Crew pane and `/crew`: Claude Code only. Use `cwls` and `cwopen`.
+- Crew board: the plugin's MCP server `cw-crew-board` gives the Codex app a live board. After you start the first worker, call the `crew_board` tool once (it opens the widget; the user sees every worker, open questions and resume commands). `crew_status` returns the same list as text. If the tools are missing, the MCP server did not load; carry on with `cwls`.
 - Workers: the same `CW_PRIORITY` / cw.json order as a Claude lead. Your own model is not a worker; a `-M astra` worker is a separate `codex exec` process. Codex workers start with plugins and hooks off, so this plugin does not load inside them.
 - Settings: when the user asks to change one (provider order, sandbox), run `cw config set --session priority api:claude` (or `sandbox.network true`) for this thread only, or without `--session` for good. The next cw call uses it. Claude Code has `/cw-crew:priority` (writes the user cw.json), `/cw-crew:sandbox` (this session) and `/cw-crew:config` for this.

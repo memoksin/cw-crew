@@ -30,6 +30,7 @@ OPTIONS = {
     "cwmark": ["ok", "bad"],
     "cwstats": ["--days", "--export"],
     "cwcodex": [],
+    "cwboard": [],
 }
 
 

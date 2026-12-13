@@ -12,6 +12,7 @@
   "skills": "./skills/",
   "commands": "./codex-commands/",
   "hooks": "./hooks/codex-hooks.json",
+  "mcpServers": "./codex/mcp.json",
   "interface": {
     "displayName": "cw-crew",
     "shortDescription": "Orchestrate headless worker fleets",

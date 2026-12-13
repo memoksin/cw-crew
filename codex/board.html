@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>cw-crew board</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #fff;
+        --fg: #1b1f24;
+        --dim: #6a737d;
+        --card: #f6f8fa;
+        --line: #d0d7de;
+        --run: #1f6feb;
+        --ask: #bf8700;
+        --ok: #1a7f37;
+        --bad: #cf222e;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0d1117;
+          --fg: #e6edf3;
+          --dim: #8b949e;
+          --card: #161b22;
+          --line: #30363d;
+          --run: #58a6ff;
+          --ask: #e3b341;
+          --ok: #3fb950;
+          --bad: #f85149;
+        }
+      }
+      body {
+        margin: 0;
+        padding: 10px;
+        background: var(--bg);
+        color: var(--fg);
+        font: 13px/1.4 system-ui, sans-serif;
+      }
+      header {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        margin-bottom: 8px;
+      }
+      header h1 {
+        flex: 1;
+        margin: 0;
+        font-size: 14px;
+      }
+      button {
+        font: inherit;
+        color: inherit;
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 2px 8px;
+        cursor: pointer;
+      }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-left: 4px solid var(--dim);
+        border-radius: 6px;
+        padding: 6px 10px;
+        margin-bottom: 6px;
+      }
+      .card.running {
+        border-left-color: var(--run);
+      }
+      .card.asking {
+        border-left-color: var(--ask);
+      }
+      .card.ok {
+        border-left-color: var(--ok);
+      }
+      .card.failed {
+        border-left-color: var(--bad);
+      }
+      .top {
+        display: flex;
+        gap: 8px;
+        align-items: baseline;
+      }
+      .badge {
+        font-weight: 700;
+        width: 1.4em;
+        text-align: center;
+        border-radius: 4px;
+        background: var(--line);
+      }
+      .name {
+        font-weight: 600;
+      }
+      .state {
+        margin-left: auto;
+        font-weight: 600;
+      }
+      .running .state {
+        color: var(--run);
+      }
+      .asking .state {
+        color: var(--ask);
+      }
+      .ok .state {
+        color: var(--ok);
+      }
+      .failed .state {
+        color: var(--bad);
+      }
+      .dim {
+        color: var(--dim);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .ask {
+        margin-top: 4px;
+        padding: 4px 6px;
+        border: 1px solid var(--ask);
+        border-radius: 4px;
+      }
+      code {
+        display: block;
+        margin-top: 4px;
+        padding: 3px 5px;
+        background: var(--bg);
+        border-radius: 4px;
+        font: 12px ui-monospace, monospace;
+        user-select: all;
+        word-break: break-all;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Crew board</h1>
+      <button id="refresh" title="Refresh">Refresh</button>
+      <button id="mode" title="Change display mode">Fullscreen</button>
+    </header>
+    <main id="list"><p class="dim">Loading…</p></main>
+    <script>
+      const list = document.getElementById('list')
+      const BADGE = { scout: 'S', coder: 'C', reviewer: 'R' }
+      const pending = new Map()
+      let seq = 0
+      let mode = 'inline'
+
+      function rpc(method, params) {
+        return new Promise((resolve, reject) => {
+          const id = ++seq
+          pending.set(id, { resolve, reject })
+          window.parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*')
+        })
+      }
+      function notify(method, params) {
+        window.parent.postMessage({ jsonrpc: '2.0', method, params }, '*')
+      }
+
+      function el(tag, cls, text) {
+        const e = document.createElement(tag)
+        if (cls) e.className = cls
+        if (text !== undefined) e.textContent = text
+        return e
+      }
+      function dur(s) {
+        return s >= 3600 ? Math.floor(s / 3600) + 'h' + Math.floor((s % 3600) / 60) + 'm' : s >= 60 ? Math.floor(s / 60) + 'm' + (s % 60) + 's' : s + 's'
+      }
+
+      function render(data) {
+        const workers = data && Array.isArray(data.workers) ? data.workers : []
+        list.replaceChildren()
+        if (!workers.length) list.append(el('p', 'dim', 'No cw workers in the last 2 hours.'))
+        for (const w of workers) {
+          const card = el('div', 'card ' + w.state)
+          const top = el('div', 'top')
+          top.append(el('span', 'badge', BADGE[w.role] || '?'), el('span', 'name', w.name))
+          top.append(el('span', 'dim', w.role + ' · ' + w.provider + '/' + w.model))
+          top.append(el('span', 'state', w.state === 'ok' ? 'done ok' : w.state === 'failed' ? 'done failed' : w.state))
+          card.append(top)
+          const elapsed = w.state === 'running' ? Math.max(0, Math.floor(Date.now() / 1000) - w.start) : w.elapsed
+          card.append(el('div', 'dim', dur(elapsed) + (w.last ? ' · ' + w.last : '')))
+          if (w.ask) {
+            const ask = el('div', 'ask', w.ask.kind + ': ' + w.ask.text)
+            if (w.resume) {
+              const cmd = el('code', '', w.resume)
+              cmd.title = 'Click to copy'
+              cmd.onclick = () => {
+                if (navigator.clipboard) navigator.clipboard.writeText(w.resume).catch(() => undefined)
+              }
+              ask.append(cmd)
+            }
+            card.append(ask)
+          }
+          list.append(card)
+        }
+      }
+
+      async function poll() {
+        try {
+          if (window.openai && window.openai.callTool) {
+            const r = await window.openai.callTool('crew_status', {})
+            render(r.structuredContent || r)
+          } else {
+            const r = await rpc('tools/call', { name: 'crew_status', arguments: {} })
+            render(r.structuredContent)
+          }
+        } catch (e) {
+          list.replaceChildren(el('p', 'dim', 'Board unavailable: ' + (e && e.message ? e.message : e)))
+        }
+      }
+
+      window.addEventListener('message', (ev) => {
+        const m = ev.data
+        if (!m || m.jsonrpc !== '2.0') return
+        if (m.id !== undefined && !m.method && pending.has(m.id)) {
+          const p = pending.get(m.id)
+          pending.delete(m.id)
+          if (m.error) p.reject(new Error(m.error.message || 'error'))
+          else p.resolve(m.result)
+        } else if (m.method === 'ui/notifications/tool-result') {
+          const r = m.params || {}
+          render(r.structuredContent)
+        }
+      })
+
+      document.getElementById('refresh').onclick = () => void poll()
+      document.getElementById('mode').onclick = async () => {
+        const next = mode === 'fullscreen' ? 'inline' : 'fullscreen'
+        try {
+          if (window.openai && window.openai.requestDisplayMode) await window.openai.requestDisplayMode({ mode: next })
+          else await rpc('ui/request-display-mode', { mode: next })
+          mode = next
+          document.getElementById('mode').textContent = next === 'fullscreen' ? 'Inline' : 'Fullscreen'
+        } catch (e) {
+          /* host refused the mode */
+        }
+      }
+
+      if (window.openai && window.openai.toolOutput) render(window.openai.toolOutput)
+      rpc('ui/initialize', {
+        protocolVersion: '2025-06-18',
+        appInfo: { name: 'cw-crew-board', version: '1' },
+        appCapabilities: {},
+      })
+        .catch(() => undefined)
+        .then(() => {
+          notify('ui/notifications/initialized', {})
+          return poll()
+        })
+      setInterval(() => {
+        if (document.visibilityState === 'visible') void poll()
+      }, 1000)
+    </script>
+  </body>
+</html>
