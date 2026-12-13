@@ -35,9 +35,22 @@ Then ask for workers (`$orchestrate`, "use workers"). What changes for a Codex l
 
 - `bin/` is not on PATH. The skill tells the lead to call `<skill-dir>/../../bin/cw`.
 - Run `cw*` commands outside the Codex sandbox (approve the escalation; allow the prefix to stop the prompts). Inside it workers have no network, cannot write `~/.claude/cw-runs` and cannot nest their own sandbox, so cw refuses with one line. Dry runs (`-n`), `cwls`, `cwopen` and `cwstats` work inside.
-- No background notifications: the lead starts workers with `cwgo -d` and waits with `cwwait`.
-- The shunt and test-review hooks work the same. The crew pane is Claude Code only.
-- Worker order is the same `CW_PRIORITY` / cw.json as with a Claude lead.
+- No background notifications: the lead starts workers with `cwgo -d` and waits with `cwwait` (the `cwwake` Stop hook below covers turn ends).
+- The shunt and test-review hooks work the same. The Claude crew pane is Claude Code only; Codex gets a board widget instead.
+- Worker order is the same `CW_PRIORITY` / cw.json as with a Claude lead. `/cw-crew:priority` is global (user cw.json) in Claude and Codex; `sandbox` stays per session.
+- Crew board: the plugin MCP server `cwboard` (`codex/mcp.json`) has `crew_board` (live widget of worker cards, inline/fullscreen/pip, polls every 1 s) and `crew_status`. Not verified in the real app yet.
+- Settings: `codex-commands/{priority,sandbox,config}.md` become skills; the lead runs `cw config` (one model turn; Claude answers with no model turn).
+- Wake-up: the Stop hook `cwwake` blocks the lead's stop once per finished, unreported worker (last 2 h) so it continues and runs `cwwait`. It fires only at turn end: an idle lead is not woken.
+- `cw` records the lead session from `CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`.
+
+Limitations (Codex app):
+
+- No side panel API: the board is a chat widget.
+- No slash commands without a model turn (`UserPromptSubmit` can only answer as a warning-styled `systemMessage`).
+- No plugin access to the lead's usage / 5h limit (only app-server events).
+- Hooks inside nested `codex exec` workers are unconfirmed (workers start with plugins and hooks off).
+- Rendering of plugin MCP widgets and `${PLUGIN_ROOT}` in `mcp.json` are unconfirmed until tested in the app.
+- The CLI TUI is not targeted.
 
 ### Windows
 
