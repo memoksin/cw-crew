@@ -142,10 +142,22 @@ def test_failed_run_and_crew_board_result_carry_the_status(env: Env) -> None:
     assert "asker" in cast("str", cast("list[Json]", result(reply)["content"])[0]["text"])
 
 
-def test_codex_thread_prefers_its_own_workers(env: Env) -> None:
+def test_a_known_thread_shows_only_its_own_workers(env: Env) -> None:
     seed(env, session="thread-1")
     assert set(workers(env, {"CODEX_THREAD_ID": "thread-1"})) == {"runner"}
-    assert set(workers(env, {"CODEX_THREAD_ID": "other"})) == {"runner", "asker", "finisher"}
+    assert set(workers(env, {"CODEX_THREAD_ID": "other"})) == set()
+    assert set(workers(env)) == {"runner", "asker", "finisher"}
+
+
+def test_thread_comes_from_codex_meta_then_the_widget_argument(env: Env) -> None:
+    seed(env, session="thread-1")
+    board = req(1, "tools/call", name="crew_board", arguments={}, _meta={"threadId": "thread-1"})
+    poll = req(2, "tools/call", name="crew_status", arguments={"thread": "thread-1"})
+    replies = talk(env, [board, poll])
+    for r in replies:
+        sc = cast("Json", result(r)["structuredContent"])
+        assert sc["thread"] == "thread-1"
+        assert [w["name"] for w in cast("list[Json]", sc["workers"])] == ["runner"]
 
 
 def test_mcp_manifest_points_at_the_shim() -> None:

@@ -168,6 +168,7 @@
       }
 
       function render(data) {
+        if (data && typeof data.thread === 'string' && data.thread) thread = data.thread
         const workers = data && Array.isArray(data.workers) ? data.workers : []
         list.replaceChildren()
         if (!workers.length) list.append(el('p', 'dim', 'No cw workers in the last 2 hours.'))
@@ -196,13 +197,16 @@
         }
       }
 
+      // The lead's thread from crew_board's result; polls pass it back so the board shows only this thread's workers.
+      let thread = ''
+
       async function poll() {
         try {
           if (window.openai && window.openai.callTool) {
-            const r = await window.openai.callTool('crew_status', {})
+            const r = await window.openai.callTool('crew_status', thread ? { thread } : {})
             render(r.structuredContent || r)
           } else {
-            const r = await rpc('tools/call', { name: 'crew_status', arguments: {} })
+            const r = await rpc('tools/call', { name: 'crew_status', arguments: thread ? { thread } : {} })
             render(r.structuredContent)
           }
         } catch (e) {

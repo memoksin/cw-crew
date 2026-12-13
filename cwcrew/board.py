@@ -27,6 +27,11 @@ PROTOCOLS: Final = ("2025-06-18", "2026-01-26", "2025-03-26", "2024-11-05")
 RES_META: Final = {"ui": {"prefersBorder": True}}
 UI_META: Final = {"ui": {"resourceUri": URI}, "openai/outputTemplate": URI}
 NO_ARGS: Final[Json] = {"type": "object", "properties": {}, "additionalProperties": False}
+THREAD_ARG: Final[Json] = {
+    "type": "object",
+    "properties": {"thread": {"type": "string", "description": "lead thread id; the board passes it back"}},
+    "additionalProperties": False,
+}
 TOOLS: Final[tuple[Json, ...]] = (
     {
         "name": "crew_board",
@@ -40,7 +45,7 @@ TOOLS: Final[tuple[Json, ...]] = (
         "name": "crew_status",
         "title": "Crew status",
         "description": "List running cw workers and those finished in the last 2 hours (newest first).",
-        "inputSchema": NO_ARGS,
+        "inputSchema": THREAD_ARG,
         "annotations": {"readOnlyHint": True},
     },
 )
@@ -124,15 +129,14 @@ def worker(meta_file: Path, now: float) -> Json | None:
     return w
 
 
-def workers(env: Mapping[str, str], now: float | None = None) -> list[Json]:
+def workers(thread: str, now: float | None = None) -> list[Json]:
+    """Running/asking workers and those done in the last RECENT_S, newest first; only `thread`'s when it is known."""
     now = time.time() if now is None else now
     logs = config.log_dir(config.current_for("CW_LOG_DIR"))
     found = [w for f in logs.glob("*.meta") if (w := worker(f, now)) is not None]
     shown = [w for w in found if w["state"] in ("running", "asking") or now - cast("int", w["end"]) <= RECENT_S]
     shown.sort(key=lambda w: cast("int", w["start"]), reverse=True)
-    sid = config.session_id(env)
-    mine = [w for w in shown if sid and w["session"] == sid]
-    return mine or shown
+    return [w for w in shown if w["session"] == thread] if thread else shown
 
 
 def summary(ws: Sequence[Json]) -> str:
@@ -146,11 +150,11 @@ def summary(ws: Sequence[Json]) -> str:
     return "\n".join(lines)
 
 
-def status_result(env: Mapping[str, str]) -> Json:
-    ws = workers(env)
+def status_result(thread: str) -> Json:
+    ws = workers(thread)
     return {
         "content": [{"type": "text", "text": summary(ws)}],
-        "structuredContent": {"workers": ws, "now": int(time.time())},
+        "structuredContent": {"workers": ws, "now": int(time.time()), "thread": thread},
     }
 
 
@@ -172,7 +176,20 @@ def initialize(params: Json, _env: Mapping[str, str]) -> Json:
 def call_tool(params: Json, env: Mapping[str, str]) -> Json:
     if params.get("name") not in ("crew_board", "crew_status"):
         raise RpcError(INVALID_PARAMS, f"unknown tool: {params.get('name')}")
-    return status_result(env)
+    return status_result(thread_of(params, env))
+
+
+def thread_of(params: Json, env: Mapping[str, str]) -> str:
+    """The lead's thread: the widget's `thread` argument, else Codex's per-call _meta.threadId (the server process
+    itself has no CODEX_THREAD_ID), else the env."""
+    args, meta = params.get("arguments"), params.get("_meta")
+    for v in (
+        cast("Json", args).get("thread") if isinstance(args, dict) else None,
+        cast("Json", meta).get("threadId") if isinstance(meta, dict) else None,
+    ):
+        if isinstance(v, str) and v:
+            return v
+    return config.session_id(env) or ""
 
 
 def read_resource(params: Json, _env: Mapping[str, str]) -> Json:
