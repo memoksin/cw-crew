@@ -10,6 +10,8 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+import pytest
+
 from tests.py.harness import ROOT, write
 
 if TYPE_CHECKING:
@@ -153,3 +155,20 @@ def test_mcp_manifest_points_at_the_shim() -> None:
     assert "bin/cwboard" in json.dumps(cfg)
     assert Path(ROOT / "bin" / "cwboard").is_file()
     assert Path(ROOT / "bin" / "cwboard.cmd").is_file()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the Codex config launches through sh")
+def test_mcp_config_starts_the_server_from_the_plugin_root() -> None:
+    # Codex resolves a relative cwd against the plugin root and does not substitute ${PLUGIN_ROOT} here.
+    server = json.loads((ROOT / "codex" / "mcp.json").read_text(encoding="utf-8"))["mcpServers"]["cw-crew-board"]
+    init = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}
+    proc = subprocess.run(  # noqa: S603 - the repo's own config
+        [server["command"], *server["args"]],
+        cwd=ROOT / server["cwd"],
+        input=json.dumps(init) + "\n",
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert json.loads(proc.stdout.splitlines()[0])["result"]["serverInfo"]["name"] == "cw-crew-board", proc.stderr
