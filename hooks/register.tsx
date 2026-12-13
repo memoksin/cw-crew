@@ -513,7 +513,16 @@ export const register: Register = (on) => {
     const words = e.args.trim().split(/\s+/).filter(Boolean)
     const runs =
       kind === 'priority'
-        ? [...(words.length ? [['set', '--session', 'priority', ...words]] : []), ['get', 'priority']]
+        ? [
+            // Global, so new sessions get it too; drop this session's override, which would win over it.
+            ...(words.length
+              ? [
+                  ['set', '--user', 'priority', ...words],
+                  ['unset', '--session', 'priority'],
+                ]
+              : []),
+            ['get', 'priority'],
+          ]
         : kind === 'sandbox'
           ? [...(words[0] ? [['set', '--session', `sandbox.${words[0]}`, words[1] ?? '']] : []), ['get', 'sandbox']]
           : [words.length ? words : ['get']]

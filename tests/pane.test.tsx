@@ -680,19 +680,21 @@ test('/cw-crew:priority and sandbox run cw config themselves, with no model turn
   await $.session.start({ cwd: '/w' } as never)
 
   replies.push(
-    { exitCode: 0, stdout: 'cw config: priority = ["api", "codex", "claude"] in the session cw.json (/x)\n', stderr: '' },
-    { exitCode: 0, stdout: 'priority = api:codex:claude  [session]\n', stderr: '' },
+    { exitCode: 0, stdout: 'cw config: priority = ["api", "codex", "claude"] in the user cw.json (/x)\n', stderr: '' },
+    { exitCode: 0, stdout: 'cw config: priority is not set in the session cw.json (/x)\n', stderr: '' },
+    { exitCode: 0, stdout: 'priority = api:codex:claude  [user]\n', stderr: '' },
   )
   const { text } = await $.command.run({ command: 'cw-crew:priority', args: ' api:codex:claude ' } as never)
   expect(calls.map((c) => c.argv.slice(2))).toEqual([
-    ['config', 'set', '--session', 'priority', 'api:codex:claude'],
+    ['config', 'set', '--user', 'priority', 'api:codex:claude'],
+    ['config', 'unset', '--session', 'priority'],
     ['config', 'get', 'priority'],
   ])
   for (const c of calls) {
     expect(c.argv.slice(0, 2)).toEqual(['sh', CW])
     expect(c.sid).toBe('s')
   }
-  expect(text).toBe('Worker order: api → codex → claude (this session)')
+  expect(text).toBe('Worker order: api → codex → claude (your cw.json)')
 
   // A failed set shows cw's own error and reads nothing after it.
   calls.length = 0
