@@ -108,6 +108,9 @@
       .failed .state {
         color: var(--bad);
       }
+      .stopped .state {
+        color: var(--dim);
+      }
       .dim {
         color: var(--dim);
         white-space: nowrap;
@@ -129,6 +132,67 @@
         font: 12px ui-monospace, monospace;
         user-select: all;
         word-break: break-all;
+      }
+      .card.open > .top {
+        cursor: pointer;
+      }
+      .top {
+        cursor: pointer;
+      }
+      .top:focus-visible {
+        outline: 2px solid var(--run);
+        outline-offset: 2px;
+      }
+      .actions {
+        display: flex;
+        gap: 6px;
+        margin-top: 4px;
+        align-items: center;
+      }
+      .actions .dim {
+        flex: 1;
+      }
+      button.danger {
+        border-color: var(--bad);
+        color: var(--bad);
+      }
+      button.armed {
+        background: var(--bad);
+        color: #fff;
+      }
+      .reply {
+        display: flex;
+        gap: 6px;
+        margin-top: 4px;
+      }
+      .reply input {
+        flex: 1;
+        min-width: 0;
+        font: inherit;
+        color: inherit;
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 2px 6px;
+      }
+      .detail {
+        margin-top: 6px;
+        border-top: 1px solid var(--line);
+        padding-top: 4px;
+      }
+      .detail pre {
+        margin: 4px 0 0;
+        padding: 4px 6px;
+        max-height: 160px;
+        overflow: auto;
+        background: var(--bg);
+        border-radius: 4px;
+        font: 12px ui-monospace, monospace;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      .detail .kind {
+        color: var(--dim);
       }
     </style>
   </head>
@@ -167,33 +231,296 @@
         return s >= 3600 ? Math.floor(s / 3600) + 'h' + Math.floor((s % 3600) / 60) + 'm' : s >= 60 ? Math.floor(s / 60) + 'm' + (s % 60) + 's' : s + 's'
       }
 
+      // UI state survives the 1 s poll: cards are keyed by run and rebuilt only when their signature changes.
+      const expanded = new Set()
+      const details = new Map() // run -> crew_detail structuredContent (or { ok: false, message })
+      const drafts = new Map() // run -> reply text
+      const notes = new Map() // run -> last action message
+      const armed = new Map() // run -> time of the first Stop click
+      const cards = new Map() // run -> { root, sig, elapsed, w }
+      const fetching = new Set()
+      let lastWorkers = []
+
+      async function call(name, args) {
+        if (window.openai && window.openai.callTool) {
+          const r = await window.openai.callTool(name, args)
+          return r.structuredContent || r
+        }
+        const r = await rpc('tools/call', { name, arguments: args })
+        return r.structuredContent
+      }
+      function failed(e) {
+        return { ok: false, message: 'Tool call failed: ' + (e && e.message ? e.message : e) }
+      }
+      function sidOf(w) {
+        const m = typeof w.resume === 'string' ? /-r (\S+)/.exec(w.resume) : null
+        return m && m[1] !== '<sid>' ? m[1] : ''
+      }
+      function live(w) {
+        return w.state === 'running' || w.state === 'asking'
+      }
+      function elapsedOf(w) {
+        return live(w) ? Math.max(0, Math.floor(Date.now() / 1000) - w.start) : w.elapsed
+      }
+
+      async function loadDetail(w) {
+        if (fetching.has(w.run)) return
+        fetching.add(w.run)
+        try {
+          details.set(w.run, await call('crew_detail', { run: w.run }))
+        } catch (e) {
+          details.set(w.run, failed(e))
+        }
+        fetching.delete(w.run)
+        refreshCard(w.run)
+      }
+      async function stop(w) {
+        const t = armed.get(w.run)
+        if (!t || Date.now() - t > 3000) {
+          const now = Date.now()
+          armed.set(w.run, now)
+          refreshCard(w.run)
+          setTimeout(() => {
+            if (armed.get(w.run) === now) {
+              armed.delete(w.run)
+              refreshCard(w.run)
+            }
+          }, 3000)
+          return
+        }
+        armed.delete(w.run)
+        let r
+        try {
+          r = await call('crew_kill', { run: w.run })
+        } catch (e) {
+          r = failed(e)
+        }
+        notes.set(w.run, (r && r.message) || (r && r.ok ? 'Stopped.' : 'Stop failed.'))
+        refreshCard(w.run)
+        void poll()
+      }
+      async function dismiss(w) {
+        let r
+        try {
+          r = await call('crew_close_ask', { run: w.run })
+        } catch (e) {
+          r = failed(e)
+        }
+        notes.set(w.run, (r && r.message) || (r && r.ok ? 'Ask closed.' : 'Could not close the ask.'))
+        refreshCard(w.run)
+        void poll()
+      }
+      async function send(w, text) {
+        const sid = sidOf(w)
+        const prompt = 'Answer worker ' + w.name + ' (sid ' + (sid || 'unknown') + '): ' + text
+        try {
+          if (window.openai && window.openai.sendFollowUpMessage) {
+            await window.openai.sendFollowUpMessage({ prompt })
+            notes.set(w.run, 'Sent to the lead.')
+            drafts.delete(w.run)
+          } else {
+            throw new Error('no chat bridge')
+          }
+        } catch (e) {
+          let copied = false
+          try {
+            await navigator.clipboard.writeText(prompt)
+            copied = true
+          } catch (e2) {
+            /* clipboard blocked */
+          }
+          notes.set(w.run, copied ? 'Could not message the lead; prompt copied, paste it into the chat.' : 'Could not message the lead: ' + prompt)
+        }
+        refreshCard(w.run)
+      }
+
+      function toggle(w) {
+        if (expanded.has(w.run)) expanded.delete(w.run)
+        else {
+          expanded.add(w.run)
+          void loadDetail(w)
+        }
+        refreshCard(w.run)
+      }
+
+      function buildCard(w) {
+        const open = expanded.has(w.run)
+        const card = el('div', 'card ' + w.state + (open ? ' open' : ''))
+        const top = el('div', 'top')
+        top.tabIndex = 0
+        top.setAttribute('role', 'button')
+        top.setAttribute('aria-expanded', open ? 'true' : 'false')
+        top.onclick = () => toggle(w)
+        top.onkeydown = (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault()
+            toggle(w)
+          }
+        }
+        top.append(el('span', 'badge', BADGE[w.role] || '?'), el('span', 'name', w.name))
+        top.append(el('span', 'dim', w.role + ' · ' + w.provider + '/' + w.model))
+        top.append(el('span', 'state', w.state === 'ok' ? 'done ok' : w.state === 'failed' ? 'done failed' : w.state))
+        card.append(top)
+        const line = el('div', 'dim')
+        card.append(line)
+        if (w.ask) {
+          const ask = el('div', 'ask', w.ask.kind + ': ' + w.ask.text)
+          const reply = el('div', 'reply')
+          const input = el('input')
+          input.type = 'text'
+          input.placeholder = 'Your answer'
+          input.setAttribute('aria-label', 'Answer for ' + w.name)
+          input.value = drafts.get(w.run) || ''
+          input.oninput = () => drafts.set(w.run, input.value)
+          const go = el('button', '', 'Send to lead')
+          const submit = () => {
+            const t = input.value.trim()
+            if (t) void send(w, t)
+          }
+          go.onclick = submit
+          input.onkeydown = (ev) => {
+            if (ev.key === 'Enter') submit()
+          }
+          const no = el('button', '', 'Dismiss')
+          no.onclick = () => void dismiss(w)
+          reply.append(input, go, no)
+          ask.append(reply)
+          if (w.resume) {
+            const cmd = el('code', '', w.resume)
+            cmd.title = 'Click to copy'
+            cmd.onclick = () => {
+              if (navigator.clipboard) navigator.clipboard.writeText(w.resume).catch(() => undefined)
+            }
+            ask.append(cmd)
+          }
+          card.append(ask)
+        }
+        const note = notes.get(w.run)
+        if (live(w) || note) {
+          const bar = el('div', 'actions')
+          if (live(w)) {
+            const isArmed = armed.has(w.run)
+            const b = el('button', 'danger' + (isArmed ? ' armed' : ''), isArmed ? 'Click again to stop' : 'Stop')
+            b.onclick = () => void stop(w)
+            bar.append(b)
+          }
+          if (note) bar.append(el('span', 'dim', note))
+          card.append(bar)
+        }
+        if (open) {
+          const d = details.get(w.run)
+          const box = el('div', 'detail')
+          if (!d) box.append(el('div', 'dim', 'Loading…'))
+          else if (!d.ok) box.append(el('div', 'dim', d.message || 'No details available.'))
+          else {
+            const events = Array.isArray(d.events) ? d.events : []
+            const pre = el('pre')
+            pre.dataset.log = 'events'
+            for (const ev of events) {
+              pre.append(el('span', 'kind', String(ev.kind) + ' '), document.createTextNode(String(ev.text) + '\n'))
+            }
+            if (!events.length) pre.textContent = 'No steps yet.'
+            box.append(pre)
+            if (d.report) {
+              const rep = el('pre', '', String(d.report))
+              rep.dataset.log = 'report'
+              box.append(rep)
+            }
+          }
+          card.append(box)
+        }
+        return { root: card, line }
+      }
+
+      // Rebuild one card in place, keeping input focus and scroll of the detail logs.
+      function refreshCard(run) {
+        const c = cards.get(run)
+        if (!c) return
+        const w = c.w
+        const old = c.root
+        const keep = {}
+        const active = document.activeElement
+        const focus = old.contains(active) ? (active.tagName === 'INPUT' ? 'input' : active === old.firstChild ? 'top' : '') : ''
+        const caret = focus === 'input' ? active.selectionStart : 0
+        old.querySelectorAll('pre').forEach((p) => {
+          keep[p.dataset.log] = { top: p.scrollTop, end: p.scrollTop + p.clientHeight >= p.scrollHeight - 4 }
+        })
+        const built = buildCard(w)
+        built.root.querySelectorAll('pre').forEach((p) => {
+          const k = keep[p.dataset.log]
+          if (k) p.scrollTop = k.end ? p.scrollHeight : k.top
+          else p.scrollTop = p.scrollHeight
+        })
+        old.replaceWith(built.root)
+        c.root = built.root
+        c.line = built.line
+        c.sig = sigOf(w)
+        paintLine(c)
+        if (focus === 'input') {
+          const i = built.root.querySelector('input')
+          if (i) {
+            i.focus()
+            i.setSelectionRange(caret, caret)
+          }
+        } else if (focus === 'top') built.root.firstChild.focus()
+        // Scroll positions apply only once attached.
+        built.root.querySelectorAll('pre').forEach((p) => {
+          const k = keep[p.dataset.log]
+          p.scrollTop = !k || k.end ? p.scrollHeight : k.top
+        })
+      }
+      function sigOf(w) {
+        return JSON.stringify([w.name, w.role, w.provider, w.model, w.state, w.ask, w.resume])
+      }
+      function paintLine(c) {
+        c.line.textContent = dur(elapsedOf(c.w)) + (c.w.last ? ' · ' + c.w.last : '')
+      }
+
       function render(data) {
         if (data && typeof data.thread === 'string' && data.thread) thread = data.thread
-        const workers = data && Array.isArray(data.workers) ? data.workers : []
-        list.replaceChildren()
+        const workers = data && Array.isArray(data.workers) ? data.workers.slice() : []
+        // Open asks first; sort is stable so the rest keeps the server order.
+        workers.sort((a, b) => (b.ask ? 1 : 0) - (a.ask ? 1 : 0))
+        lastWorkers = workers
+        for (const p of list.querySelectorAll('p')) p.remove()
         if (!workers.length) list.append(el('p', 'dim', 'No cw workers in the last 2 hours.'))
+        const seen = new Set()
+        let prev = null
         for (const w of workers) {
-          const card = el('div', 'card ' + w.state)
-          const top = el('div', 'top')
-          top.append(el('span', 'badge', BADGE[w.role] || '?'), el('span', 'name', w.name))
-          top.append(el('span', 'dim', w.role + ' · ' + w.provider + '/' + w.model))
-          top.append(el('span', 'state', w.state === 'ok' ? 'done ok' : w.state === 'failed' ? 'done failed' : w.state))
-          card.append(top)
-          const elapsed = w.state === 'running' ? Math.max(0, Math.floor(Date.now() / 1000) - w.start) : w.elapsed
-          card.append(el('div', 'dim', dur(elapsed) + (w.last ? ' · ' + w.last : '')))
-          if (w.ask) {
-            const ask = el('div', 'ask', w.ask.kind + ': ' + w.ask.text)
-            if (w.resume) {
-              const cmd = el('code', '', w.resume)
-              cmd.title = 'Click to copy'
-              cmd.onclick = () => {
-                if (navigator.clipboard) navigator.clipboard.writeText(w.resume).catch(() => undefined)
-              }
-              ask.append(cmd)
-            }
-            card.append(ask)
+          seen.add(w.run)
+          let c = cards.get(w.run)
+          if (!c) {
+            c = { root: null, line: null, sig: '', w }
+            cards.set(w.run, c)
           }
-          list.append(card)
+          const was = c.w
+          c.w = w
+          const sig = sigOf(w)
+          if (!c.root) {
+            const b = buildCard(w)
+            c.root = b.root
+            c.line = b.line
+            c.sig = sig
+          } else if (c.sig !== sig) {
+            refreshCard(w.run)
+          }
+          c.w = w
+          // Place in order without moving cards that are already right.
+          const want = prev ? prev.nextSibling : list.firstChild
+          if (c.root !== want) list.insertBefore(c.root, want)
+          prev = c.root
+          paintLine(c)
+          if (expanded.has(w.run) && (live(w) || !details.has(w.run) || (was && was.state !== w.state))) void loadDetail(w)
+        }
+        for (const [run, c] of cards) {
+          if (seen.has(run)) continue
+          c.root.remove()
+          cards.delete(run)
+          expanded.delete(run)
+          details.delete(run)
+          drafts.delete(run)
+          notes.delete(run)
+          armed.delete(run)
         }
       }
 

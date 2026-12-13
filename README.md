@@ -38,14 +38,15 @@ Then ask for workers (`$orchestrate`, "use workers"). What changes for a Codex l
 - No background notifications: the lead starts workers with `cwgo -d` and waits with `cwwait` (the `cwwake` Stop hook below covers turn ends).
 - The shunt and test-review hooks work the same. The Claude crew pane is Claude Code only; Codex gets a board widget instead.
 - Worker order is the same `CW_PRIORITY` / cw.json as with a Claude lead. `/cw-crew:priority` is global (user cw.json) in Claude and Codex; `sandbox` stays per session.
-- Crew board: the plugin MCP server `cwboard` (`codex/mcp.json`) has `crew_board` (live widget of worker cards, inline/fullscreen/pip, polls every 1 s) and `crew_status`. Not verified in the real app yet.
+- Crew board: the plugin MCP server `cwboard` (`codex/mcp.json`) has `crew_board` (live widget of worker cards, inline/fullscreen/pip, polls every 1 s), `crew_status`, `crew_detail` (events + report tail; click a card), `crew_kill` (stops one worker) and `crew_close_ask` (lowers a QUESTION/PERMISSION hand). An ask banner sends the answer to the lead with `sendFollowUpMessage` (clipboard fallback). The widget needs the Codex feature `enable_mcp_apps` (`codex features enable enable_mcp_apps`, under development in 0.177). Whether the app lets a widget call mutating tools is untested; the lead can do the same through `cwopen`/`cwkill`/`cw -r`.
 - Settings: `codex-commands/{priority,sandbox,config}.md` become skills; the lead runs `cw config` (one model turn; Claude answers with no model turn).
 - Wake-up: the Stop hook `cwwake` blocks the lead's stop once per finished, unreported worker (last 2 h) so it continues and runs `cwwait`. It fires only at turn end: an idle lead is not woken.
 - `cw` records the lead session from `CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`.
 
 Limitations (Codex app):
 
-- No side panel API: the board is a chat widget.
+- No side panel API: the board is a chat widget; only the user can expand it to the side panel.
+- No plugin API to interrupt the lead's turn (`turn/interrupt` is app-server only) or to wake an idle thread.
 - No slash commands without a model turn (`UserPromptSubmit` can only answer as a warning-styled `systemMessage`).
 - No plugin access to the lead's usage / 5h limit (only app-server events).
 - Hooks inside nested `codex exec` workers are unconfirmed (workers start with plugins and hooks off).
