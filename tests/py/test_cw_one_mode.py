@@ -104,6 +104,11 @@ def test_codex_worker_without_claude(env: Env, priority: str) -> None:
     env.hide("claude")
     del env.vars["CW_CODEX"]
     extra = {"PATH": str(env.bin), "CODEX_THREAD_ID": "thread", "CW_PRIORITY": priority}
+    if priority:
+        extra.update(CW_API_KEY="fake-key")
     r = env.run("cw", "scout", stdin="x", env=extra)
     assert r.rc == OK, r.err
     assert LUNA in env.read("cxargs")
+    if priority:
+        assert "skipped api: claude not on PATH" in r.err
+        assert "skipped claude: claude not on PATH" in r.err

@@ -239,8 +239,11 @@ def test_local_timeout_stops_the_whole_process_tree(tmp_path: Path) -> None:
         ("Bash", {"command": "rg key '.cw-crew/cw.json'"}),
     ],
 )
-def test_settings_are_private_even_with_shunt_disabled(tmp_path: Path, tool: str, params: dict[str, object]) -> None:
-    reason = run(tmp_path, tool, params, {"CW_SHUNT": "0", "CW_WORKER": "1"})
+@pytest.mark.parametrize("env", [{"CW_SHUNT": "0", "CW_WORKER": "1"}, {"CW_SHUNT": "0"}, {}])
+def test_settings_are_private_even_with_shunt_disabled(
+    tmp_path: Path, tool: str, params: dict[str, object], env: dict[str, str]
+) -> None:
+    reason = run(tmp_path, tool, params, env)
     assert reason
     assert "cw config get" in reason
 

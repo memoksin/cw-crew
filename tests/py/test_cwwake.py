@@ -225,6 +225,23 @@ def test_detached_launch_through_collection(env: Env) -> None:
     assert env.run("cwwake", "--hook", stdin=json.dumps(ev(env.repo))).out.strip() == "{}"
 
 
+def test_async_notifies_when_completion_arrives_during_poll(
+    fleet: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    event = post(fleet)
+    _ = (fleet / "a.2.pid").write_text(str(os.getpid()), encoding="utf-8")
+    event["tool_response"] = f"started a.2 (pid {os.getpid()}) in {fleet}"
+
+    def complete(_: float) -> None:
+        assert not (fleet / "a.2.err").exists()
+        finish(fleet, "a.2")
+
+    monkeypatch.setattr(wake.time, "sleep", complete)
+    reply = json.loads(stop(monkeypatch, capsys, event)[1])
+    assert "a.2" in reply["hookSpecificOutput"]["additionalContext"]
+    assert not (fleet / "a.2.seen").exists()
+
+
 def test_async_timeout_preserves_stop_fallback(
     fleet: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
