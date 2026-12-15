@@ -117,6 +117,18 @@ def test_create_makes_an_ignored_worktree_with_the_lead_state(env: Env, proj: Pa
     assert (d.rc, d.out) == (OK, "")
 
 
+def test_create_skips_a_nested_repo_so_the_diff_stays_clean(env: Env, proj: Path) -> None:
+    nested = proj / "inner"
+    nested.mkdir()
+    env.git("init", "-q", cwd=nested)
+    write(nested / "x.txt", "x\n")
+    wt = create(env, proj, "first", "-K", ".")
+    assert not (wt / "inner").exists()
+    assert (wt / "untracked.txt").is_file()
+    d = env.run("cwwt", "diff", "first", cwd=proj)
+    assert (d.rc, d.out) == (OK, "")
+
+
 def test_apply_without_changes_says_so_and_leaves_tmpdir_empty(env: Env, proj: Path) -> None:
     _ = create(env, proj, "first", "-K", ".")
     tmp = env.root / "tmp"

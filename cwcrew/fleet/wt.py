@@ -185,8 +185,10 @@ def _carry(t: Tree) -> None:
         if patch.returncode != 0 or applied.returncode != 0:
             die("could not carry uncommitted changes. Commit or stash them, then rerun cwwt create; see: cw help fleet")
     listed = _git("-C", str(t.repo), "ls-files", "-o", "--exclude-standard", "-z", capture=True)
-    if listed.stdout:
-        _copy_untracked(t, listed.stdout)
+    # A nested repo (another worktree) is listed as "dir/"; copied, the snapshot would hold it as a gitlink.
+    files = b"\0".join(f for f in listed.stdout.split(b"\0") if f and not f.endswith(b"/"))
+    if files:
+        _copy_untracked(t, files + b"\0")
 
 
 def _copy_untracked(t: Tree, nul_list: bytes) -> None:
