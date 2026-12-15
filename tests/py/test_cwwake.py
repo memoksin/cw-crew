@@ -225,3 +225,30 @@ def test_async_timeout_preserves_stop_fallback(
     finish(fleet, "a.2")
     assert stop(monkeypatch, capsys, post(fleet))[1].strip() == "{}"
     assert json.loads(stop(monkeypatch, capsys, ev(fleet))[1])["decision"] == "block"
+
+
+@pytest.mark.parametrize("by_path", [False, True])
+def test_named_wait_acknowledges_only_the_shown_report(
+    fleet: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], *, by_path: bool
+) -> None:
+    finish(fleet, "first.rv")
+    finish(fleet, "second")
+    target = str(fleet / "first.rv.err") if by_path else "first.rv"
+    assert cli.main(["cwwait", target, "second"]) == 0
+    assert "FINISHED: first.rv" in capsys.readouterr().out
+    assert (fleet / "first.rv.seen").is_file()
+    assert not (fleet / "second.seen").exists()
+    assert cli.main(["cwwait", "second"]) == 0
+    _ = capsys.readouterr()
+    assert stop(monkeypatch, capsys, ev(fleet))[1].strip() == "{}"
+    assert cli.main(["cwwait", target]) == 0
+    assert "FINISHED: first.rv" in capsys.readouterr().out
+
+
+def test_explicit_external_log_is_read_only(fleet: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    external = fleet.parent / "other"
+    external.mkdir()
+    finish(external, "external")
+    assert cli.main(["cwwait", str(external / "external.err")]) == 0
+    assert "FINISHED: external" in capsys.readouterr().out
+    assert not (external / "external.seen").exists()

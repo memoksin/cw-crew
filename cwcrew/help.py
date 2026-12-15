@@ -501,7 +501,8 @@ COMMANDS: Final[dict[str, str]] = {
     "cwwait": (
         "usage: cwwait [NAME|FILE.err...]\n\n"
         "Block until one unreported fleet worker finishes; print its meta lines and report, then open "
-        "QUESTION/PERMISSION requests. With NAME or FILE.err args wait for those (a missing one is rc 2). "
+        "QUESTION/PERMISSION requests. With NAME or FILE.err args show the first ready report (missing file: rc 2). "
+        "Only the displayed fleet report is marked seen. You can still replay it by name. "
         "Run it in the background, "
         "never with stdout to /dev/null.\n\n"
         "options:\n  -h, --help   this text\n\n"

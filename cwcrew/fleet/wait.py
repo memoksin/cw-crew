@@ -55,13 +55,16 @@ def show(name: str, text: str, out_file: Path, limit: int) -> None:
         out("\n")
 
 
-def wait_files(files: Sequence[str], limit: int) -> int:
+def wait_files(files: Sequence[str], limit: int, fleet: Path) -> int:
     while True:
         for name in files:
             text = read_text(Path(name))
             if contract.last_result_line(text) is not None:
                 path = Path(name)
                 show(path.name.removesuffix(".err"), text, Path(str(path).removesuffix(".err") + ".out"), limit)
+                # An explicit log outside the fleet is a read-only input.
+                if path.parent.resolve() == fleet.resolve():
+                    path.with_suffix(".seen").touch()
                 return 0
         time.sleep(POLL_SECONDS)
 
@@ -103,7 +106,7 @@ def main(argv: Sequence[str]) -> int:
         if missing:
             err(f"cwwait: no such worker file: {', '.join(missing)}. Pass a fleet NAME or NAME.err; see: cwls")
             return 2
-        return wait_files(files, WAIT_REPORT)
+        return wait_files(files, WAIT_REPORT, fleet)
     if not fleet.is_dir():
         err(
             f"cwwait: no fleet at {fleet}. Start a worker with `cwgo NAME ROLE`, or point CW_FLEET at the right dir; "
