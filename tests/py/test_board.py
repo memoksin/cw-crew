@@ -115,7 +115,18 @@ def test_resources_read_returns_the_board_html(env: Env) -> None:
     assert item["mimeType"] == "text/html;profile=mcp-app"
     assert item["_meta"] == {"ui": {"prefersBorder": True}}
     assert "<html" in cast("str", item["text"])
-    assert "ui/initialize" in cast("str", item["text"])
+    html = cast("str", item["text"])
+    assert "ui/initialize" in html
+    sprites = json.loads(html.split('id="sprites">')[1].split("</script>")[0])
+    assert set(sprites) == {"scout", "coder", "reviewer"}
+    assert all(url.startswith("data:image/png;base64,iVBOR") for url in sprites.values())
+
+
+def test_missing_sprite_only_omits_that_role(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(board, "ROOT", tmp_path)
+    (tmp_path / "frames").mkdir()
+    _ = (tmp_path / "frames" / "coder-think-0.png").write_bytes(b"png")
+    assert json.loads(board.sprites()) == {"coder": "data:image/png;base64,cG5n"}
 
 
 def test_crew_status_reports_running_asking_and_done_workers(env: Env) -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import json
 import os
@@ -23,7 +24,9 @@ METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL, NOT_FOUND = -32601, -32602, -32603, 
 
 URI: Final = "ui://cw-crew/board.html"
 MIME: Final = "text/html;profile=mcp-app"
-HTML: Final = Path(__file__).resolve().parents[1] / "codex" / "board.html"
+ROOT: Final = Path(__file__).resolve().parents[1]
+HTML: Final = ROOT / "codex" / "board.html"
+SPRITE_ROLES: Final = ("scout", "coder", "reviewer")
 RECENT_S: Final = 2 * 3600
 LAST_MAX: Final = 80
 DETAIL_EVENTS: Final = 40
@@ -429,10 +432,23 @@ def thread_of(params: Json, env: Mapping[str, str]) -> str:
     return config.session_id(env) or ""
 
 
+def sprites() -> str:
+    """JSON {role: data URL} of the local think frames; a missing frame leaves its role out."""
+    found: dict[str, str] = {}
+    for role in SPRITE_ROLES:
+        try:
+            data = (ROOT / "frames" / f"{role}-think-0.png").read_bytes()
+        except OSError:
+            continue
+        found[role] = "data:image/png;base64," + base64.b64encode(data).decode("ascii")
+    return json.dumps(found, separators=(",", ":"))
+
+
 def read_resource(params: Json, _env: Mapping[str, str]) -> Json:
     if params.get("uri") != URI:
         raise RpcError(NOT_FOUND, f"unknown resource: {params.get('uri')}")
-    return {"contents": [{"uri": URI, "mimeType": MIME, "text": read(HTML), "_meta": RES_META}]}
+    html = read(HTML).replace('"__CREW_SPRITES__"', sprites())
+    return {"contents": [{"uri": URI, "mimeType": MIME, "text": html, "_meta": RES_META}]}
 
 
 def list_resources(_params: Json, _env: Mapping[str, str]) -> Json:

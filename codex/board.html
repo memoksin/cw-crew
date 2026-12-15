@@ -7,192 +7,238 @@
     <style>
       :root {
         color-scheme: light dark;
-        --bg: #fff;
-        --fg: #1b1f24;
-        --dim: #6a737d;
-        --card: #f6f8fa;
-        --line: #d0d7de;
-        --run: #1f6feb;
-        --ask: #bf8700;
-        --ok: #1a7f37;
-        --bad: #cf222e;
+        --fg: #232833;
+        --dim: #646b78;
+        --soft: #f4f6f9;
+        --line: #e6e9ef;
+        --run: #315dc9;
+        --ok: #18745a;
+        --ask: #935900;
+        --fail: #ba3948;
+        font:
+          13px/1.45 -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          sans-serif;
+        color: var(--fg);
       }
       @media (prefers-color-scheme: dark) {
         :root {
-          --bg: #0d1117;
-          --fg: #e6edf3;
-          --dim: #8b949e;
-          --card: #161b22;
-          --line: #30363d;
-          --run: #58a6ff;
-          --ask: #e3b341;
-          --ok: #3fb950;
-          --bad: #f85149;
+          --fg: #ebeef5;
+          --dim: #a1a8b7;
+          --soft: #282b32;
+          --line: #373b44;
+          --run: #91b5ff;
+          --ok: #70d7b1;
+          --ask: #ffca76;
+          --fail: #ff8997;
+        }
+        body {
+          background: #1c1e23;
         }
       }
+      * {
+        box-sizing: border-box;
+      }
       body {
-        margin: 0;
-        padding: 10px;
-        background: var(--bg);
-        color: var(--fg);
-        font: 13px/1.4 system-ui, sans-serif;
+        margin: 0 auto;
+        max-width: 860px;
+        padding: 0 12px;
+      }
+      header,
+      .reply,
+      .actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
       }
       header {
-        display: flex;
-        gap: 6px;
-        align-items: center;
-        margin-bottom: 8px;
+        padding: 10px 4px;
+        border-bottom: 1px solid var(--line);
       }
-      header h1 {
-        flex: 1;
-        margin: 0;
-        font-size: 14px;
+      h1 {
+        font-size: 15px;
+        letter-spacing: -0.4px;
+        margin: 0 auto 0 0;
       }
-      button {
+      button,
+      input {
         font: inherit;
         color: inherit;
-        background: var(--card);
+        background: none;
         border: 1px solid var(--line);
-        border-radius: 6px;
-        padding: 2px 8px;
+        border-radius: 7px;
+        padding: 5px 9px;
+      }
+      button {
         cursor: pointer;
+        font-size: 12px;
+        font-weight: 500;
+      }
+      button:hover,
+      .open,
+      .detail {
+        background: var(--soft);
+      }
+      button:focus-visible,
+      input:focus-visible {
+        outline: 2px solid var(--run);
+        outline-offset: -2px;
+      }
+      header button {
+        border: 0;
+        color: var(--dim);
+        padding: 5px;
       }
       .card {
-        background: var(--card);
-        border: 1px solid var(--line);
-        border-left: 4px solid var(--dim);
-        border-radius: 6px;
-        padding: 6px 10px;
-        margin-bottom: 6px;
+        --tone: var(--dim);
+        border-bottom: 1px solid var(--line);
       }
       .card.running {
-        border-left-color: var(--run);
+        --tone: var(--run);
       }
       .card.asking {
-        border-left-color: var(--ask);
+        --tone: var(--ask);
       }
       .card.ok {
-        border-left-color: var(--ok);
+        --tone: var(--ok);
       }
       .card.failed {
-        border-left-color: var(--bad);
+        --tone: var(--fail);
       }
       .top {
-        display: flex;
-        gap: 8px;
-        align-items: baseline;
+        width: 100%;
+        display: grid;
+        grid-template-columns: 34px minmax(0, 1fr) auto 12px;
+        gap: 10px;
+        align-items: center;
+        text-align: left;
+        padding: 13px 8px;
+        border: 0;
+        font: inherit;
       }
-      .badge {
-        font-weight: 700;
-        width: 1.4em;
+      .avatar {
+        width: 34px;
+        height: 34px;
+        overflow: hidden;
         text-align: center;
-        border-radius: 4px;
-        background: var(--line);
+        line-height: 34px;
       }
-      .name {
-        font-weight: 600;
+      .avatar img {
+        display: block;
+        height: 100%;
+        image-rendering: pixelated;
       }
-      .state {
-        margin-left: auto;
-        font-weight: 600;
-      }
-      .running .state {
-        color: var(--run);
-      }
-      .asking .state {
-        color: var(--ask);
-      }
-      .ok .state {
-        color: var(--ok);
-      }
-      .failed .state {
-        color: var(--bad);
-      }
-      .stopped .state {
-        color: var(--dim);
-      }
-      .dim {
-        color: var(--dim);
+      .name,
+      .step {
+        display: block;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
       }
-      .ask {
-        margin-top: 4px;
-        padding: 4px 6px;
-        border: 1px solid var(--ask);
-        border-radius: 4px;
+      .name {
+        font-weight: 600;
+        font-size: 14px;
+        letter-spacing: -0.2px;
       }
-      code {
+      .dim,
+      .step,
+      .time {
+        color: var(--dim);
+        font-size: 12px;
+      }
+      .step,
+      .time {
+        margin-top: 2px;
+      }
+      .status {
+        text-align: right;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--tone);
+      }
+      .time {
         display: block;
-        margin-top: 4px;
-        padding: 3px 5px;
-        background: var(--bg);
-        border-radius: 4px;
-        font: 12px ui-monospace, monospace;
-        user-select: all;
-        word-break: break-all;
+        font-variant-numeric: tabular-nums;
+        font-weight: 400;
       }
-      .card.open > .top {
-        cursor: pointer;
+      .arrow {
+        border: solid var(--dim);
+        border-width: 0 1.5px 1.5px 0;
+        width: 7px;
+        height: 7px;
+        transform: rotate(-45deg);
       }
-      .top {
-        cursor: pointer;
+      .open .arrow {
+        transform: rotate(45deg);
       }
-      .top:focus-visible {
-        outline: 2px solid var(--run);
-        outline-offset: 2px;
+      .open {
+        border-radius: 10px;
+        margin: 4px 0;
+        border-color: transparent;
       }
+      .detail,
+      .ask,
       .actions {
-        display: flex;
-        gap: 6px;
-        margin-top: 4px;
-        align-items: center;
+        padding: 0 12px 12px;
+        overflow-wrap: anywhere;
+        border-radius: 10px;
       }
-      .actions .dim {
-        flex: 1;
-      }
-      button.danger {
-        border-color: var(--bad);
-        color: var(--bad);
-      }
-      button.armed {
-        background: var(--bad);
-        color: #fff;
+      .ask {
+        color: var(--ask);
       }
       .reply {
-        display: flex;
-        gap: 6px;
-        margin-top: 4px;
+        margin: 8px 0;
+        color: var(--fg);
       }
-      .reply input {
+      input {
+        min-width: 100px;
         flex: 1;
+      }
+      code {
+        cursor: pointer;
+        font-size: 11px;
+      }
+      .actions .dim:first-child {
+        margin-right: auto;
+        overflow-wrap: anywhere;
         min-width: 0;
-        font: inherit;
-        color: inherit;
-        background: var(--bg);
-        border: 1px solid var(--line);
-        border-radius: 4px;
-        padding: 2px 6px;
       }
-      .detail {
-        margin-top: 6px;
-        border-top: 1px solid var(--line);
-        padding-top: 4px;
+      .danger {
+        color: var(--fail);
+        border-color: currentColor;
       }
-      .detail pre {
-        margin: 4px 0 0;
-        padding: 4px 6px;
-        max-height: 160px;
-        overflow: auto;
-        background: var(--bg);
-        border-radius: 4px;
-        font: 12px ui-monospace, monospace;
+      .armed {
+        background: var(--fail);
+        color: var(--soft);
+      }
+      pre {
         white-space: pre-wrap;
-        word-break: break-word;
+        overflow: auto;
+        max-height: 210px;
+        margin: 8px 0 0;
+        font:
+          12px/1.6 ui-monospace,
+          Menlo,
+          monospace;
       }
-      .detail .kind {
-        color: var(--dim);
+      .kind {
+        color: var(--run);
+      }
+      pre[data-log='report'] {
+        border-top: 1px solid var(--line);
+        padding-top: 8px;
+        font: inherit;
+      }
+      @media (max-width: 350px) {
+        body {
+          padding: 0 6px;
+        }
+        .top {
+          gap: 7px;
+          padding: 10px 6px;
+        }
       }
     </style>
   </head>
@@ -202,10 +248,14 @@
       <button id="refresh" title="Refresh">Refresh</button>
       <button id="mode" title="Change display mode">Fullscreen</button>
     </header>
+    <div id="error" class="dim" role="status" hidden></div>
     <main id="list"><p class="dim">Loading…</p></main>
+    <script type="application/json" id="sprites">
+      "__CREW_SPRITES__"
+    </script>
     <script>
       const list = document.getElementById('list')
-      const BADGE = { scout: 'S', coder: 'C', reviewer: 'R' }
+      const sprites = JSON.parse(document.getElementById('sprites').textContent)
       const pending = new Map()
       let seq = 0
       let mode = 'inline'
@@ -228,7 +278,11 @@
         return e
       }
       function dur(s) {
-        return s >= 3600 ? Math.floor(s / 3600) + 'h' + Math.floor((s % 3600) / 60) + 'm' : s >= 60 ? Math.floor(s / 60) + 'm' + (s % 60) + 's' : s + 's'
+        return s >= 3600
+          ? Math.floor(s / 3600) + 'h' + Math.floor((s % 3600) / 60) + 'm'
+          : s >= 60
+            ? Math.floor(s / 60) + 'm' + (s % 60) + 's'
+            : s + 's'
       }
 
       // UI state survives the 1 s poll: cards are keyed by run and rebuilt only when their signature changes.
@@ -242,12 +296,11 @@
       let lastWorkers = []
 
       async function call(name, args) {
-        if (window.openai && window.openai.callTool) {
-          const r = await window.openai.callTool(name, args)
-          return r.structuredContent || r
-        }
-        const r = await rpc('tools/call', { name, arguments: args })
-        return r.structuredContent
+        const result = window.openai?.callTool
+          ? await window.openai.callTool(name, args)
+          : await rpc('tools/call', { name, arguments: args })
+        if (result.isError) throw new Error(result.content?.[0]?.text || name + ' failed')
+        return result.structuredContent || result
       }
       function failed(e) {
         return { ok: false, message: 'Tool call failed: ' + (e && e.message ? e.message : e) }
@@ -260,19 +313,23 @@
         return w.state === 'running' || w.state === 'asking'
       }
       function elapsedOf(w) {
-        return live(w) ? Math.max(0, Math.floor(Date.now() / 1000) - w.start) : w.elapsed
+        return live(w) ? Math.max(0, Math.floor(Date.now() / 1000 - w.start)) : w.elapsed
       }
 
       async function loadDetail(w) {
         if (fetching.has(w.run)) return
         fetching.add(w.run)
         try {
-          details.set(w.run, await call('crew_detail', { run: w.run }))
+          const { ok, message, events, report } = await call('crew_detail', { run: w.run })
+          const next = { ok, message, events, report }
+          if (!cards.has(w.run) || JSON.stringify(details.get(w.run)) === JSON.stringify(next)) return
+          details.set(w.run, next)
         } catch (e) {
           details.set(w.run, failed(e))
+        } finally {
+          fetching.delete(w.run)
         }
-        fetching.delete(w.run)
-        refreshCard(w.run)
+        if (expanded.has(w.run)) refreshCard(w.run)
       }
       async function stop(w) {
         const t = armed.get(w.run)
@@ -329,7 +386,10 @@
           } catch (e2) {
             /* clipboard blocked */
           }
-          notes.set(w.run, copied ? 'Could not message the lead; prompt copied, paste it into the chat.' : 'Could not message the lead: ' + prompt)
+          notes.set(
+            w.run,
+            copied ? 'Could not message the lead; prompt copied, paste it into the chat.' : 'Could not message the lead: ' + prompt,
+          )
         }
         refreshCard(w.run)
       }
@@ -346,23 +406,31 @@
       function buildCard(w) {
         const open = expanded.has(w.run)
         const card = el('div', 'card ' + w.state + (open ? ' open' : ''))
-        const top = el('div', 'top')
-        top.tabIndex = 0
-        top.setAttribute('role', 'button')
-        top.setAttribute('aria-expanded', open ? 'true' : 'false')
-        top.onclick = () => toggle(w)
-        top.onkeydown = (ev) => {
-          if (ev.key === 'Enter' || ev.key === ' ') {
-            ev.preventDefault()
-            toggle(w)
-          }
+        const top = el('button', 'top')
+        top.setAttribute('aria-expanded', String(open))
+        top.onclick = () => toggle(cards.get(w.run).w)
+        const avatar = el('span', 'avatar')
+        avatar.setAttribute('aria-hidden', 'true')
+        const img = el('img')
+        img.alt = ''
+        img.onerror = () => {
+          avatar.textContent = w.role[0].toUpperCase()
         }
-        top.append(el('span', 'badge', BADGE[w.role] || '?'), el('span', 'name', w.name))
-        top.append(el('span', 'dim', w.role + ' · ' + w.provider + '/' + w.model))
-        top.append(el('span', 'state', w.state === 'ok' ? 'done ok' : w.state === 'failed' ? 'done failed' : w.state))
+        if (sprites[w.role]) {
+          img.src = sprites[w.role]
+          avatar.append(img)
+        } else avatar.textContent = w.role[0].toUpperCase()
+        const text = el('span')
+        const line = el('span', 'step')
+        text.append(el('span', 'name', w.name), line)
+        const status = el(
+          'span',
+          'status',
+          { ok: 'Done', running: 'Running', asking: 'Needs input', failed: 'Failed', stopped: 'Stopped' }[w.state] || w.state,
+        )
+        status.append(el('span', 'time'))
+        top.append(avatar, text, status, el('span', 'arrow'))
         card.append(top)
-        const line = el('div', 'dim')
-        card.append(line)
         if (w.ask) {
           const ask = el('div', 'ask', w.ask.kind + ': ' + w.ask.text)
           const reply = el('div', 'reply')
@@ -396,9 +464,10 @@
           card.append(ask)
         }
         const note = notes.get(w.run)
-        if (live(w) || note) {
+        if (open || note) {
           const bar = el('div', 'actions')
-          if (live(w)) {
+          if (open) bar.append(el('span', 'dim', [w.role, w.provider, w.model].filter(Boolean).join(' · ')))
+          if (open && live(w)) {
             const isArmed = armed.has(w.run)
             const b = el('button', 'danger' + (isArmed ? ' armed' : ''), isArmed ? 'Click again to stop' : 'Stop')
             b.onclick = () => void stop(w)
@@ -446,11 +515,6 @@
           keep[p.dataset.log] = { top: p.scrollTop, end: p.scrollTop + p.clientHeight >= p.scrollHeight - 4 }
         })
         const built = buildCard(w)
-        built.root.querySelectorAll('pre').forEach((p) => {
-          const k = keep[p.dataset.log]
-          if (k) p.scrollTop = k.end ? p.scrollHeight : k.top
-          else p.scrollTop = p.scrollHeight
-        })
         old.replaceWith(built.root)
         c.root = built.root
         c.line = built.line
@@ -473,12 +537,15 @@
         return JSON.stringify([w.name, w.role, w.provider, w.model, w.state, w.ask, w.resume])
       }
       function paintLine(c) {
-        c.line.textContent = dur(elapsedOf(c.w)) + (c.w.last ? ' · ' + c.w.last : '')
+        c.root.querySelector('.time').textContent = dur(elapsedOf(c.w))
+        c.line.textContent = c.w.last || c.w.role
       }
 
       function render(data) {
-        if (data && typeof data.thread === 'string' && data.thread) thread = data.thread
-        const workers = data && Array.isArray(data.workers) ? data.workers.slice() : []
+        if (!Array.isArray(data?.workers)) return
+        if (typeof data.thread === 'string' && data.thread) thread = data.thread
+        document.getElementById('error').hidden = true
+        const workers = data.workers.slice()
         // Open asks first; sort is stable so the rest keeps the server order.
         workers.sort((a, b) => (b.ask ? 1 : 0) - (a.ask ? 1 : 0))
         lastWorkers = workers
@@ -529,15 +596,11 @@
 
       async function poll() {
         try {
-          if (window.openai && window.openai.callTool) {
-            const r = await window.openai.callTool('crew_status', thread ? { thread } : {})
-            render(r.structuredContent || r)
-          } else {
-            const r = await rpc('tools/call', { name: 'crew_status', arguments: thread ? { thread } : {} })
-            render(r.structuredContent)
-          }
+          render(await call('crew_status', thread ? { thread } : {}))
         } catch (e) {
-          list.replaceChildren(el('p', 'dim', 'Board unavailable: ' + (e && e.message ? e.message : e)))
+          const error = document.getElementById('error')
+          error.hidden = false
+          error.textContent = 'Refresh failed: ' + (e.message || e)
         }
       }
 
@@ -551,7 +614,7 @@
           else p.resolve(m.result)
         } else if (m.method === 'ui/notifications/tool-result') {
           const r = m.params || {}
-          render(r.structuredContent)
+          render(r.structuredContent || r)
         }
       })
 
