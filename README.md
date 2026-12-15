@@ -54,7 +54,8 @@ Then ask for workers (`$orchestrate`, "use workers"). With a Codex lead:
 
 - `bin/` is not on PATH. The skill tells the lead to call `<skill-dir>/../../bin/cw`.
 - Run `cw*` commands outside the Codex sandbox (approve the escalation; allow the prefix to stop the prompts). Inside it workers have no network, cannot write `~/.claude/cw-runs` and cannot nest their own sandbox, so cw refuses with one line. Dry runs (`-n`), `cwls`, `cwopen` and `cwstats` work inside.
-- There are no background notifications: the lead starts workers with `cwgo -d` and waits with `cwwait`.
+- Launch one `cwgo -d` per Bash call. The async `PostToolUse` hook watches the announced worker for up to an hour. It sends the first matching completion as `additionalContext` at the next safe point. Keep the launch output visible. The hook checks the fleet PID and session and leaves the report unread.
+- The lead collects reports with bare `cwwait`. When other work runs out, keep the turn open with `cwwait` until the fleet finishes. This also covers missed notifications, early exits without session metadata and longer runs.
 - The `cwwake` Stop hook blocks the lead's stop once per finished, unreported worker (last 2 h), so it continues and runs `cwwait`. It fires only at turn end: an idle lead is not woken.
 - The shunt and test-review hooks work the same. The crew pane is Claude Code only; Codex gets the board.
 - Both hosts share explicit worker orders. A Codex thread defaults to `codex` alone. Claude Code and standalone shells default to `claude`. If both session IDs are present, Claude Code takes precedence. `/cw-crew:priority` is global (user cw.json); `sandbox` stays per session.
@@ -81,6 +82,22 @@ Limits of the Codex app:
 - Plugins cannot read the lead's usage or 5h limit.
 - Hooks inside nested `codex exec` workers are unconfirmed (workers start with plugins and hooks off).
 - The CLI TUI is not targeted.
+
+### Future Work
+
+#### Wake an idle Codex Desktop thread
+
+[Background hooks](https://learn.chatgpt.com/docs/hooks) can add context to an active turn. After the turn ends, delivery waits for the next user turn. The synchronous Stop fallback only runs as the turn ends.
+
+A local experiment with the Desktop CLI 0.178.0-alpha.5 verified [App Server tool output](https://learn.chatgpt.com/docs/app-server) on a separate server. Reproduce it with an ephemeral, read-only thread and two clients on the same private Unix socket.
+
+1. Start `codex app-server --listen unix://PATH` and initialize both WebSocket clients. Have the first client start a thread and complete one turn.
+2. On the second client, confirm the thread is loaded with `thread/loaded/list` and idle with `thread/read`. Send `turn/start` with that thread ID, `input: []` and `toolOutput: { "name": "cw_finished", "output": "event code CW7319" }`.
+3. Observe completion on the original client. In the experiment the agent returned the code and the turn contained `functionCallOutput` and `agentMessage`, with no new `userMessage`.
+
+The tested Desktop instance used private stdio. Its default control socket was absent. Starting another server does not attach it to the Desktop conversation. Look for an officially supported connection to the server that owns the thread. Keep this transport disabled until that works.
+
+Before enabling it, verify session ownership, deduplicate against `cwwait` and Stop, and test active, idle, cancelled and disconnected threads. Send only a completion signal. Keep the report local and preserve the existing fallback if delivery fails.
 
 ### Windows
 

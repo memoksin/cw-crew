@@ -11,10 +11,12 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from cwcrew import cli, contract
+from cwcrew import cli, contract, wake
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+
+    from tests.py.harness import Env
 
 SID = "thread-1"
 
@@ -127,3 +129,99 @@ def test_garbage_stdin_prints_empty_json_and_a_line_on_stderr(
     rc, out, err = stop(monkeypatch, capsys, "not json")
     assert (rc, out.strip()) == (0, "{}")
     assert "cwwake" in err
+
+
+def post(fleet: Path, **extra: object) -> dict[str, object]:
+    _ = (fleet / "a.2.pid").write_text("123\n", encoding="utf-8")
+    event = ev(
+        fleet,
+        hook_event_name="PostToolUse",
+        tool_name="Bash",
+        tool_input={"command": 'sh "/path with spaces/bin/cwgo" -d a scout'},
+        tool_response={"output": f"started a.2 (pid 123) in {fleet}\n"},
+    )
+    return {**event, **extra}
+
+
+def test_async_context_does_not_consume_report_or_stop_fallback(
+    fleet: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    finish(fleet, "a.2")
+    finish(fleet, "unrelated")
+    event = post(fleet)
+    rc, output, _ = stop(monkeypatch, capsys, event)
+    assert rc == 0
+    data = json.loads(output)
+    assert set(data) == {"hookSpecificOutput"}
+    payload = data["hookSpecificOutput"]
+    assert payload["hookEventName"] == "PostToolUse"
+    message = payload["additionalContext"]
+    assert "a.2" in message
+    assert "cwwait" in message
+    assert "unrelated" not in message
+    assert "log=" not in message
+    assert not (fleet / "a.2.seen").exists()
+    assert not (fleet / "a.2.woke").exists()
+    assert json.loads(stop(monkeypatch, capsys, ev(fleet))[1])["decision"] == "block"
+    assert stop(monkeypatch, capsys, event)[1].strip() == "{}"
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"session_id": "foreign"},
+        {"tool_input": {"command": "cwgo a scout"}},
+        {"tool_input": {"command": "echo -d"}},
+        {"tool_response": "started a.2 (pid 456) in /tmp"},
+        {"tool_response": "started ../a.2 (pid 123) in /tmp"},
+        {"tool_response": "command failed"},
+    ],
+)
+def test_async_ignores_other_sessions_and_unmatched_launches(
+    fleet: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], extra: dict[str, object]
+) -> None:
+    finish(fleet, "a.2")
+    assert stop(monkeypatch, capsys, post(fleet, **extra))[1].strip() == "{}"
+
+
+def test_async_wait_stops_if_report_is_collected(
+    fleet: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    event = post(fleet)
+    (fleet / "a.2.err").touch()
+
+    def collect(_: float) -> None:
+        (fleet / "a.2.seen").touch()
+
+    _ = (fleet / "a.2.pid").write_text(str(os.getpid()), encoding="utf-8")
+    event["tool_response"] = f"started a.2 (pid {os.getpid()}) in {fleet}"
+    monkeypatch.setattr(wake.time, "sleep", collect)
+    assert stop(monkeypatch, capsys, event)[1].strip() == "{}"
+    assert (fleet / "a.2.seen").exists()
+
+
+@pytest.mark.cmd("cwwake")
+def test_detached_launch_through_collection(env: Env) -> None:
+    env.vars.update(CW_FLEET=str(env.root / "fleet"), CODEX_THREAD_ID=SID)
+    started = env.run("cwgo", "-d", "demo", "scout", stdin="Reply OK.")
+    assert started.rc == 0, started.err
+    event = ev(
+        env.repo,
+        hook_event_name="PostToolUse",
+        tool_name="Bash",
+        tool_input={"command": "cwgo -d demo scout"},
+        tool_response=started.out,
+    )
+    reply = env.run("cwwake", "--hook", stdin=json.dumps(event), timeout=12)
+    assert "demo" in json.loads(reply.out)["hookSpecificOutput"]["additionalContext"]
+    assert "FINISHED: demo" in env.run("cwwait").out
+    assert env.run("cwwake", "--hook", stdin=json.dumps(ev(env.repo))).out.strip() == "{}"
+
+
+def test_async_timeout_preserves_stop_fallback(
+    fleet: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(wake, "WATCH_SECONDS", 0)
+    finish(fleet, "a.2")
+    assert stop(monkeypatch, capsys, post(fleet))[1].strip() == "{}"
+    assert json.loads(stop(monkeypatch, capsys, ev(fleet))[1])["decision"] == "block"
