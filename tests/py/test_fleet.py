@@ -196,6 +196,19 @@ def test_cwwait_idle_mentions_cwls(env: Env) -> None:
 
 
 @pytest.mark.cmd("cwwait")
+def test_cwwait_takes_a_worker_name_and_refuses_an_unknown_one(env: Env) -> None:
+    fleet = env.root / "fleet-name"
+    fleet.mkdir()
+    write(fleet / "w2.err", f"[cw scout claude rc=0 success sid=s2 turns=1 1s log={env.root}/x.err]\n")
+    named = env.run("cwwait", "w2", env={"CW_FLEET": str(fleet)})
+    assert named.rc == OK
+    assert any(line.startswith("[cw scout ") for line in lines(named.out))
+    unknown = env.run("cwwait", "nope", env={"CW_FLEET": str(fleet)})
+    assert unknown.rc == USAGE
+    assert "no such worker file" in both(unknown)
+
+
+@pytest.mark.cmd("cwwait")
 def test_cwwait_refusal_mentions_run_in_background(env: Env) -> None:
     empty = env.root / "empty"
     empty.mkdir()

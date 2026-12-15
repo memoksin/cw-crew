@@ -296,9 +296,9 @@ cwgo [-d] [-A] NAME ROLE [cw options] [-- spec.md...]
     print the report. -d: detach, return at once. -A: for a coder with -W and
     -T, apply its worktree diff to the repo when accept=pass and small (else needs a clean review: \
 CW_APPLY_RISKY, over 150 lines or 4 files). Run each as its own background call.
-cwwait [FILE.err...]
+cwwait [NAME|FILE.err...]
     Block until one unreported fleet worker finishes; print its meta lines and
-    report, then open requests. With files: wait for those. Exit 1 when idle.
+    report, then open requests. With names or files: wait for those. Exit 1 when idle.
 cwls
     One line per fleet worker: running, done, FAILED, TIMEOUT, QUESTION,
     PERMISSION, DIED, +ACCEPT_FAIL, "(answered)", "reported".
@@ -493,9 +493,10 @@ COMMANDS: Final[dict[str, str]] = {
         '  cwgo -d scan scout <<< "Where is X defined?"\n' + _SEE.format("fleet | exit-codes")
     ),
     "cwwait": (
-        "usage: cwwait [FILE.err...]\n\n"
+        "usage: cwwait [NAME|FILE.err...]\n\n"
         "Block until one unreported fleet worker finishes; print its meta lines and report, then open "
-        "QUESTION/PERMISSION requests. With FILE.err args wait for those files. Run it in the background, "
+        "QUESTION/PERMISSION requests. With NAME or FILE.err args wait for those (a missing one is rc 2). "
+        "Run it in the background, "
         "never with stdout to /dev/null.\n\n"
         "options:\n  -h, --help   this text\n\n"
         "exit codes: 0 reported, 1 fleet idle, 2 usage / no fleet / stdout is /dev/null\n"

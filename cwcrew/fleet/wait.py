@@ -96,9 +96,14 @@ def main(argv: Sequence[str]) -> int:
         err(REFUSAL)
         return 2
     cfg = config.current_for("CW_FLEET", "CW_LOG_DIR")
-    if argv:
-        return wait_files(argv, WAIT_REPORT)
     fleet = config.fleet_dir(cfg)
+    if argv:
+        files = [a if a.endswith(".err") else str(fleet / f"{a}.err") for a in argv]
+        missing = [f for f in files if not Path(f).is_file()]
+        if missing:
+            err(f"cwwait: no such worker file: {', '.join(missing)}. Pass a fleet NAME or NAME.err; see: cwls")
+            return 2
+        return wait_files(files, WAIT_REPORT)
     if not fleet.is_dir():
         err(
             f"cwwait: no fleet at {fleet}. Start a worker with `cwgo NAME ROLE`, or point CW_FLEET at the right dir; "
