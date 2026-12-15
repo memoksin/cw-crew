@@ -161,7 +161,11 @@ class Outcome:
 
 
 def _redact(line: str, key: str) -> str:
-    return line.replace(key, REDACTED) if key else line
+    if not key:
+        return line
+    for literal in (json.dumps(key)[1:-1], json.dumps(key, ensure_ascii=False)[1:-1], key):
+        line = line.replace(literal, REDACTED)
+    return line
 
 
 def _result_line(line: str) -> str | None:
@@ -231,6 +235,13 @@ def _feed_stdin(proc: subprocess.Popen[str], text: str) -> None:
         pass  # the worker does not read its stdin (or died): nothing to deliver
 
 
+def _redact_errors(proc: subprocess.Popen[str], path: Path, key: str) -> None:
+    if proc.stderr is not None:
+        with proc.stderr, path.open("a", encoding="utf-8", newline="\n") as output:
+            for line in proc.stderr:
+                _ = output.write(_redact(line, key))
+
+
 def run(job: Job, log: Path, stream: Stream) -> Outcome:
     """Run job; raw stdout to RUN.jsonl (key redacted), events to RUN.events, stderr to RUN.err."""
     events = Path(f"{log}.events")
@@ -242,7 +253,7 @@ def run(job: Job, log: Path, stream: Stream) -> Outcome:
                 env=job.env,
                 stdin=subprocess.PIPE if job.stdin is not None else subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
-                stderr=err_file,
+                stderr=subprocess.PIPE if job.redact else err_file,
                 errors="replace",
             )
         except OSError as e:  # no work dir or no binary: like bin/cw's failed `cd` in the run's subshell
@@ -250,6 +261,10 @@ def run(job: Job, log: Path, stream: Stream) -> Outcome:
             for ext in ("jsonl", "events"):
                 Path(f"{log}.{ext}").touch()
             return Outcome(SPAWN_FAILED, None)
+    errors = None
+    if job.redact:
+        errors = threading.Thread(target=_redact_errors, args=(proc, Path(f"{log}.err"), job.redact), daemon=True)
+        errors.start()
     watch = _Watch(proc, log, job)
     previous = _forward_signals(proc)
     feeder = None
@@ -261,6 +276,7 @@ def run(job: Job, log: Path, stream: Stream) -> Outcome:
     assert proc.stdout is not None  # noqa: S101 - spawned with PIPE
     try:
         with (
+            proc.stdout,
             Path(f"{log}.jsonl").open("w", encoding="utf-8", newline="\n") as raw,
             events.open("w", encoding="utf-8", newline="\n") as ev,
         ):
@@ -279,6 +295,8 @@ def run(job: Job, log: Path, stream: Stream) -> Outcome:
     finally:
         watch.stop()
         _restore_signals(previous)
+    if errors is not None:
+        errors.join(timeout=1)
     if feeder is not None:
         feeder.join(timeout=1)
     return Outcome(platform.TIMEOUT_RC if watch.timed_out else platform.signal_exit_code(rc), result_line)

@@ -264,6 +264,7 @@
       <button id="mode" title="Change display mode">Fullscreen</button>
     </header>
     <div id="error" class="dim" role="status" hidden></div>
+    <div class="dim" id="budget"></div>
     <main id="list"><p class="dim">Loading…</p></main>
     <script type="application/json" id="sprites">
       "__CREW_SPRITES__"
@@ -555,6 +556,7 @@
         }
         if (open) {
           if (w.metrics) card.append(el('div', 'dim', w.metrics))
+          if (w.routing) card.append(el('div', 'dim', w.routing))
           const d = details.get(w.run)
           const box = el('div', 'detail')
           if (!d) box.append(el('div', 'dim', 'Loading…'))
@@ -612,7 +614,7 @@
         })
       }
       function sigOf(w) {
-        return JSON.stringify([w.name, w.role, w.provider, w.model, w.state, w.ask, w.resume, w.metrics])
+        return JSON.stringify([w.name, w.role, w.provider, w.model, w.state, w.ask, w.resume, w.metrics, w.routing])
       }
       function paintLine(c) {
         c.root.querySelector('.time').textContent = dur(elapsedOf(c.w))
@@ -631,6 +633,7 @@
         if (typeof data.thread === 'string' && data.thread) thread = data.thread
         document.getElementById('error').hidden = true
         const workers = data.workers.slice()
+        document.getElementById('budget').textContent = data.budget || ''
         document.getElementById('count').textContent = workers.filter((w) => w.state === 'running').length + ' running'
         // Open asks first; sort is stable so the rest keeps the server order.
         workers.sort((a, b) => (b.ask ? 1 : 0) - (a.ask ? 1 : 0))

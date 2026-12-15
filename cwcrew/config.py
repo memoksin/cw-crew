@@ -8,6 +8,7 @@ from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
 
+from cwcrew import budget, profiles
 from cwcrew.routing import Role
 
 if TYPE_CHECKING:
@@ -106,6 +107,10 @@ class Box:
 class Config:
     """Every setting the cw commands read. "" / None / () mean unset: the caller derives the bash default."""
 
+    profiles: dict[str, profiles.Profile] = field(default_factory=dict[str, profiles.Profile])
+    daily_budget: budget.Ledger | None = None
+    project_paid: bool = False
+
     priority: tuple[str, ...] = field(default=("claude",), metadata={"spec": _Spec("priority")})
     routing: RoleOrders = field(default=(), metadata={"spec": _Spec("routing")})
     priority_set: bool = False  # derived by load(): the order came from CW_PRIORITY or a cw.json, not the default
@@ -164,6 +169,11 @@ class Config:
         ("swift build", "swift build *", "swift test", "swift test *"), keep_empty=True
     )
 
+    def command_env(self) -> dict[str, str]:
+        omit = {"CW_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", profiles.KEY_VAR}
+        omit.update(p.key_ref[4:] for p in self.profiles.values() if p.key_ref.startswith("env:"))
+        return {k: v for k, v in os.environ.items() if k.upper() not in omit}
+
     def for_role(self, role: str) -> Config:
         order = dict(self.routing).get(role)
         return replace(self, priority=order, priority_set=True) if order else self
@@ -183,12 +193,12 @@ def field_names(cls: type[Config]) -> tuple[str, ...]:
 _SPECS: dict[str, _Spec] = {f.name: cast("_Spec", f.metadata["spec"]) for f in fields(Config) if "spec" in f.metadata}
 
 
-def _parse_providers(items: list[str], where: str) -> tuple[str, ...]:
+def _parse_providers(items: list[str], where: str, names: tuple[str, ...] = ()) -> tuple[str, ...]:
     if not items:
         raise _err(where, "empty provider list")
     for p in items:
-        if p not in PROVIDERS:
-            raise _err(where, f"unknown provider {p!r} (one of {', '.join(PROVIDERS)})")
+        if p not in PROVIDERS and p not in names:
+            raise _err(where, f"unknown provider: {p} (one of {', '.join(PROVIDERS)})")
     return tuple(items)
 
 
@@ -237,7 +247,7 @@ def _sandbox(val: object, where: str) -> SandboxSetting:
     return SandboxSetting(base, subs)
 
 
-def _role_orders(val: object, where: str) -> RoleOrders:
+def _role_orders(val: object, where: str, names: tuple[str, ...] = ()) -> RoleOrders:
     if not isinstance(val, dict):
         raise _err(where, "expected a role-to-provider object")
     orders: list[tuple[str, tuple[str, ...]]] = []
@@ -245,26 +255,26 @@ def _role_orders(val: object, where: str) -> RoleOrders:
         if role not in tuple(Role):
             raise _err(where, "expected scout, coder or reviewer")
         key = f"{where}.{role}"
-        orders.append((role, _parse_providers(_str_list(providers, key), key)))
+        orders.append((role, _parse_providers(_str_list(providers, key), key, names)))
     return tuple(orders)
 
 
-def _object_env(spec: _Spec, raw: str, where: str) -> object:
+def _object_env(spec: _Spec, raw: str, where: str, names: tuple[str, ...] = ()) -> object:
     try:
         doc = cast("object", json.loads(raw))
     except json.JSONDecodeError as e:
         raise _err(where, f"not valid JSON ({e.msg} at column {e.colno})") from e
-    return _from_json(spec, doc, where)
+    return _from_json(spec, doc, where, names)
 
 
-def _from_env(spec: _Spec, raw: str, where: str) -> object:
+def _from_env(spec: _Spec, raw: str, where: str, names: tuple[str, ...] = ()) -> object:
     if spec.kind in ("sandbox", "routing"):
-        return _object_env(spec, raw, where)
+        return _object_env(spec, raw, where, names)
     if spec.kind == "priority":
         parts = raw.split(":")
         if "" in parts:
             raise _err(where, "empty provider name")
-        return _parse_providers(parts, where)
+        return _parse_providers(parts, where, names)
     if spec.kind == "list":
         return tuple(p for p in raw.split(os.pathsep) if p)  # like PATH: ";" on Windows, where paths hold ":"
     if spec.kind == "bool":
@@ -280,14 +290,14 @@ def _from_env(spec: _Spec, raw: str, where: str) -> object:
     return raw
 
 
-def _from_json(spec: _Spec, val: object, where: str) -> object:
+def _from_json(spec: _Spec, val: object, where: str, names: tuple[str, ...] = ()) -> object:
     if spec.kind == "routing":
-        return _role_orders(val, where)
+        return _role_orders(val, where, names)
     if spec.kind == "sandbox":
         return _sandbox(val, where.removesuffix(": sandbox"))
     if spec.kind in ("list", "priority"):
         items = _str_list(val, where)
-        return _parse_providers(items, where) if spec.kind == "priority" else tuple(items)
+        return _parse_providers(items, where, names) if spec.kind == "priority" else tuple(items)
     if spec.kind == "bool":
         if not isinstance(val, bool):
             raise _err(where, "expected true or false")
@@ -344,7 +354,29 @@ def _project_refusal(where: str, key: str) -> ConfigError:
     return ConfigError(f"{msg}. Set it in {SANDBOX_WHERE}; see: cw help config")
 
 
-def _read_doc(text: str | None, source: str) -> dict[str, object]:
+def _trusted(doc: dict[str, object], source: str) -> dict[str, object]:
+    custom: dict[str, object] = {}
+    for key in ("profiles", "daily_budget"):
+        if key not in doc:
+            continue
+        if not source.startswith("user"):
+            raise _err(source, f"{key} is user only")
+        try:
+            if key == "profiles":
+                custom[key] = profiles.parse(doc[key], PROVIDERS)
+            else:
+                data = profiles.object_fields(doc[key])
+                if data.keys() != {"cents", "timezone"} or not isinstance(data["timezone"], str):
+                    raise ValueError  # noqa: TRY301
+                custom[key] = budget.Ledger(
+                    Path.home() / ".config" / "cw-crew", cast("int", data["cents"]), data["timezone"]
+                )
+        except (TypeError, ValueError, budget.BudgetError) as e:
+            raise _err(source, f"invalid {key}") from e
+    return custom
+
+
+def _read_doc(text: str | None, source: str, names: tuple[str, ...] = ()) -> dict[str, object]:
     if text is None:
         return {}
     try:
@@ -353,12 +385,14 @@ def _read_doc(text: str | None, source: str) -> dict[str, object]:
         raise _err(source, f"not valid JSON ({e.msg} at line {e.lineno})") from e
     if not isinstance(doc, dict):
         raise _err(source, "top level must be an object")
+    custom = _trusted(cast("dict[str, object]", doc), source)
+    names = tuple(cast("dict[str, profiles.Profile]", custom.get("profiles", {}))) or names
     known = set(field_names(Config))
     out: dict[str, object] = {}
     for key, val in cast("dict[str, object]", doc).items():
         if key == "api_budget_cents" and source.startswith(("project", "session")):
             raise _err(source, "api_budget_cents is user or environment only")
-        if key in GONE_KEYS:
+        if key in GONE_KEYS or key in custom:
             continue
         if source.startswith("project") and key in PROJECT_FORBIDDEN:
             raise _project_refusal(source, key)
@@ -372,11 +406,11 @@ def _read_doc(text: str | None, source: str) -> dict[str, object]:
             continue
         if key not in known:
             raise _err(source, f"unknown key {key!r}")
-        _add(out, key, _from_json(_SPECS[key], val, f"{source}: {key}"))
-    return out
+        _add(out, key, _from_json(_SPECS[key], val, f"{source}: {key}", names))
+    return {**out, **custom}
 
 
-def _read_env(env: Mapping[str, str]) -> dict[str, object]:
+def _read_env(env: Mapping[str, str], names: tuple[str, ...] = ()) -> dict[str, object]:
     out: dict[str, object] = {}
     for var, name in LEGACY_ENV.items():
         raw = env.get(var)
@@ -388,7 +422,7 @@ def _read_env(env: Mapping[str, str]) -> dict[str, object]:
         raw = env.get(var)
         if raw is None or (raw == "" and not spec.keep_empty):
             continue
-        _add(out, name, _from_env(spec, raw, f"env {var}"))
+        _add(out, name, _from_env(spec, raw, f"env {var}", names))
     return out
 
 
@@ -444,11 +478,13 @@ def read_layers(
     env: Mapping[str, str], user_json: str | None, project_json: str | None, session_json: str | None = None
 ) -> tuple[tuple[str, dict[str, object]], ...]:
     """The settings each layer gives, highest first (session, env, project, user)."""
+    user = _read_doc(user_json, "user cw.json")
+    names = tuple(cast("dict[str, profiles.Profile]", user.get("profiles", {})))
     return (
-        ("session", _read_doc(session_json, "session cw.json")),
-        ("env", _read_env(env)),
+        ("session", _read_doc(session_json, "session cw.json", names)),
+        ("env", _read_env(env, names)),
         ("project", _read_doc(project_json, "project cw.json")),
-        ("user", _read_doc(user_json, "user cw.json")),
+        ("user", user),
     )
 
 
@@ -499,6 +535,15 @@ def load(
         if "sandbox" in layer:
             sandbox = merge_sandbox(sandbox, cast("SandboxSetting", layer["sandbox"]))
         merged.update(layer)
+    project = dict(layers)["project"]
+    merged["project_paid"] = (
+        "api" in cast("tuple[str,...]", project.get("priority", ()))
+        or any("api" in order for _, order in cast("RoleOrders", project.get("routing", ())))
+        or bool({"api_key", "api_keychain"} & project.keys())
+    )
+    if "profiles" in merged and "log_dir" in project:
+        msg = "project"
+        raise _err(msg, "log_dir cannot supply paid profile metadata")
     merged["sandbox"] = sandbox
     merged["routing"] = tuple((role, order) for role, (_, order) in role_sources(layers).items())
     merged["priority_set"] = "priority" in merged
@@ -576,8 +621,8 @@ def sources(env: Mapping[str, str] | None = None, cwd: Path | None = None, home:
     project = settings_text(project_path, "project") if project_path else None
     sid = session_id(env)
     session_path = None
-    if sid and safe_session_id(sid):  # the session file lives in the log dir the other layers name
-        session_path = log_dir(load(env, user, project), home) / "sessions" / f"{sid}.json"
+    if sid and safe_session_id(sid):  # a checkout must not supply trusted session settings
+        session_path = log_dir(load(env, user, None), home) / "sessions" / f"{sid}.json"
     return Sources(
         env, user, project, _text(session_path) if session_path else None, user_path, project_path, session_path
     )

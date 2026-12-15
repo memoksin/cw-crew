@@ -85,7 +85,7 @@ Limits of the Codex app:
 
 ### Future Work
 
-See the [provider roadmap](docs/provider-roadmap.md) for shared worker drivers, custom API profiles, daily budgets and host integration tests.
+See the [provider setup and roadmap](docs/provider-roadmap.md) for custom API profiles, daily budgets and host integration tests.
 
 #### Wake an idle Codex Desktop thread
 
@@ -186,7 +186,7 @@ Claude Code only. `/crew` opens it; it also opens itself when a worker starts.
 
 ## Settings (env)
 
-For the `api` provider, `api_budget_cents` uses [Claude Code's estimated spending limit](https://code.claude.com/docs/en/cli-reference). Actual charges may exceed it. Automatic retries subtract reported costs rounded up to cents and stop if the cost is missing or the balance is exhausted. Separate launches, including manual resumes and test reviewers, get their own budgets. Subscription workers and credit probes are outside this limit.
+For the `api` provider, `api_budget_cents` uses [Claude Code's estimated spending limit](https://code.claude.com/docs/en/cli-reference). Responses profiles use local estimates from the configured model prices. Actual charges may exceed estimates. Automatic retries subtract reported costs rounded up to cents and stop if cost is missing or the balance is exhausted. Separate launches, including manual resumes and test reviewers, reserve a fresh allowance against the optional shared `daily_budget`. Subscription workers are excluded. With a budget active, cw skips paid credit probes.
 
 Keep API keys in the macOS Keychain or the environment. Avoid putting a key in a shell command, a task or a tracked file. Use `cw config get [key]` to inspect settings. Both `get` and `set` mask `api_key`.
 
@@ -223,7 +223,7 @@ List values are separated like `PATH`: `:`, or `;` on Windows.
 | `CW_REVIEW_MAX` | 60000 | characters of diff a reviewer gets inline; the rest it reads itself |
 | `CW_LOG_DIR` | `~/.claude/cw-runs` | run logs (the pane reads them too); runs older than 2 days move to `$CW_LOG_DIR-archive` |
 | `CW_LOG_KEEP` | 30 | days archived runs are kept; `0` keeps them forever; `stats.jsonl` (run stats and marks) is kept |
-| `CW_FLEET` | `~/.claude/cw-runs/fleet/<repo>` | fleet dir |
+| `CW_FLEET` | `~/.claude/cw-runs/fleet/<repo>` | A known lead uses a subdirectory keyed by checkout and session. An explicit path overrides the directory. |
 | `CW_WT_ROOT` | `<repo>/.crew` | worktree root; default adds `/.crew/` to the repo's `.gitignore` |
 | `CW_RULES` | 1 | `0` = do not inject the repo's `AGENTS.md`/`CLAUDE.md` rules into the worker prompt |
 | `CW_SANDBOX` | enabled, network off (agy on) | JSON object, same as cw.json `sandbox`: `enabled`, `network` (bool), `write`, `exclude`, `deny` (lists), plus per-provider sub-objects (`agy`, `codex`, `api`, `claude`) with the same keys. Provider keys override the global ones, lists add (after `CW_SANDBOX_WRITE`/`CW_SANDBOX_EXCLUDE`/`CODEX_ONLY_DENY`); a global `exclude` replaces `CW_SANDBOX_EXCLUDE`. agy keeps network on by default. Merges key by key with the session and user cw.json `sandbox` (higher layer wins per scalar, lists add); not read from project cw.json |

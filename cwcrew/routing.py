@@ -6,6 +6,7 @@ from enum import StrEnum
 from typing import Final
 
 from cwcrew.failure import Failure
+from cwcrew.profiles import Profile
 
 
 class RoutingError(ValueError):
@@ -17,6 +18,9 @@ class Provider(StrEnum):
     CODEX = "codex"
     API = "api"
     CLAUDE = "claude"
+
+
+Candidate = Provider | Profile
 
 
 class Role(StrEnum):
@@ -67,14 +71,16 @@ def parse_priority(text: str) -> tuple[Provider, ...]:
 class Request:
     role: Role
     level: int
-    priority: tuple[Provider, ...]
+    priority: tuple[Candidate, ...]
     grants: bool = False
     schema: bool = False
-    forced: Provider | None = None
+    forced: Candidate | None = None
     resume_id: str = ""
     resume_kind: SessionKind = SessionKind.NONE
     resume_model: str = ""
-    skip: tuple[Provider, ...] = ()
+    pinned: Profile | None = None
+    web: bool = False
+    skip: tuple[Candidate, ...] = ()
 
     def __post_init__(self) -> None:
         if not 1 <= self.level <= _LAST_LEVEL:
@@ -139,21 +145,22 @@ class Readings:
     claude: ClaudeModels = field(default_factory=ClaudeModels)
     now: float = 0
     claude_installed: bool = True
+    blocked: dict[str, str] = field(default_factory=dict[str, str])
 
 
 @dataclass(frozen=True)
 class Skip:
-    provider: Provider
+    provider: Candidate
     reason: str
 
 
 def _skipped_text(skipped: tuple[Skip, ...]) -> str:
-    return "; ".join(f"skipped {s.provider}: {s.reason}" for s in skipped)
+    return "; ".join(f"skipped {s.provider.value}: {s.reason}" for s in skipped)
 
 
 @dataclass(frozen=True)
 class Decision:
-    provider: Provider
+    provider: Candidate
     model: str
     skipped: tuple[Skip, ...]
     request: Request
@@ -162,7 +169,7 @@ class Decision:
     def describe(self) -> str:
         """The `provider=...` line bin/cw prints to stderr."""
         extra = f" ({_skipped_text(self.skipped)})" if self.skipped else ""
-        return f"provider={self.provider}{extra}"
+        return f"provider={self.provider.value}{extra}"
 
 
 @dataclass(frozen=True)
@@ -295,7 +302,11 @@ def _api_why(rd: Readings) -> str:
     return ""
 
 
-def _why(p: Provider, r: Request, rd: Readings) -> str:
+def _why(p: Candidate, r: Request, rd: Readings) -> str:  # noqa: PLR0911
+    if p.value in rd.blocked:
+        return rd.blocked[p.value]
+    if isinstance(p, Profile):
+        return "" if r.resume_model or str(r.level) in p.models else "no model for level"
     if p in (Provider.CLAUDE, Provider.API) and not rd.claude_installed:
         return "claude not on PATH"
     match p:
@@ -309,7 +320,9 @@ def _why(p: Provider, r: Request, rd: Readings) -> str:
             return ""
 
 
-def _model(p: Provider, r: Request, rd: Readings) -> str:
+def _model(p: Candidate, r: Request, rd: Readings) -> str:
+    if isinstance(p, Profile):
+        return f"{p.name}/{r.resume_model or p.models[str(r.level)]}"
     match p:
         case Provider.CODEX:
             slug = r.resume_model if r.resume_id else _codex_model(_CODEX_FAMILY[r.level], rd.codex, with_fallback=True)
@@ -324,20 +337,20 @@ def _pin_note(request: Request) -> str:
     """Why a Codex/agy session cannot run where -P forces it; "" when it can."""
     if request.resume_kind not in (SessionKind.CODEX, SessionKind.AGY):
         return ""
-    pinned = Provider.CODEX if request.resume_kind is SessionKind.CODEX else Provider.AGY
+    pinned = request.pinned or (Provider.CODEX if request.resume_kind is SessionKind.CODEX else Provider.AGY)
     if request.forced in (None, pinned):
         return ""
     what = "a Codex" if pinned is Provider.CODEX else "an agy"
-    return f"{what} session cannot resume on {request.forced}: rerun it fresh"
+    return f"{what} session cannot resume on {request.forced.value}: rerun it fresh"
 
 
-def candidates(request: Request) -> tuple[Provider, ...]:
+def candidates(request: Request) -> tuple[Candidate, ...]:
     """The providers choose() will try, in order: priority (or -P, or the resumed session's own), after CW_SKIP."""
     if _pin_note(request):
         return ()
     choices = (request.forced,) if request.forced else request.priority
     if request.resume_kind is SessionKind.CODEX:
-        choices = (Provider.CODEX,)
+        choices = (request.pinned or Provider.CODEX,)
     elif request.resume_kind is SessionKind.AGY:
         choices = (Provider.AGY,)
     last = request.skip[-1] if request.skip else None
@@ -363,7 +376,7 @@ def hop_request(decision: Decision, session_id: str) -> Request:
     """The request a provider hop re-routes with: this provider skipped, a Claude session resumed."""
     p, r = decision.provider, decision.request
     skip = (*r.skip, p)
-    if p in (Provider.CODEX, Provider.AGY):
+    if isinstance(p, Profile) or p in (Provider.CODEX, Provider.AGY):
         return replace(r, resume_id="", resume_kind=SessionKind.NONE, resume_model="", skip=skip)
     kind = SessionKind.CLAUDE if session_id else SessionKind.NONE
     return replace(r, resume_id=session_id, resume_kind=kind, resume_model="", skip=skip)
@@ -371,9 +384,9 @@ def hop_request(decision: Decision, session_id: str) -> Request:
 
 def _stop_message(decision: Decision, failure: Failure, *, tree_changed: bool) -> str:
     p, r = decision.provider, decision.request
-    if p in (Provider.CODEX, Provider.AGY):
+    if isinstance(p, Profile) or p in (Provider.CODEX, Provider.AGY):
         if failure in _DRY and not r.resume_id and tree_changed and r.role is Role.CODER:
-            return f"{p} stopped ({_DRY[failure]}) with file changes; not rerunning. {HANDOFF}"
+            return f"{p.value} stopped ({_DRY[failure]}) with file changes; not rerunning. {HANDOFF}"
         return ""
     if failure is Failure.MODEL:
         return (
@@ -388,7 +401,7 @@ def _stop_message(decision: Decision, failure: Failure, *, tree_changed: bool) -
 
 def _hops(decision: Decision, failure: Failure, *, tree_changed: bool) -> bool:
     p, r = decision.provider, decision.request
-    if p in (Provider.CODEX, Provider.AGY):
+    if isinstance(p, Profile) or p in (Provider.CODEX, Provider.AGY):
         return failure in _DRY and not r.resume_id and not (tree_changed and r.role is Role.CODER)
     return failure is Failure.LIMIT
 

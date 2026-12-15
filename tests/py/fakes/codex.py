@@ -60,7 +60,15 @@ def run_exec(args: list[str]) -> int:
     _ = (FAKE / "cxprompt").write_text(sys.stdin.read(), encoding="utf-8")
     _ = (FAKE / "cxuv").write_text(ENV.get("UV_NO_SYNC", "") + "\n", encoding="utf-8")
     say('{"type":"thread.started","thread_id":"cx-1"}')
+    if ENV.get("FAKE_STDERR"):
+        print(ENV["FAKE_STDERR"], file=sys.stderr)
     mode = ENV.get("FAKE_CX", "ok")
+    if mode == "missing_usage":
+        say('{"type":"item.completed","item":{"type":"agent_message","text":"DONE"}}')
+        say('{"type":"turn.completed"}')
+        return 0
+    if mode == "tool_error":
+        say('{"type":"item.completed","item":{"type":"command_execution","exit_code":1}}')
     if mode == "limit":
         say(LIMIT)
         return 1

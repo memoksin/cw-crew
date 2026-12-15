@@ -183,13 +183,13 @@ def _run(argv: list[str], cwd: Path, stdin: str | None = None) -> tuple[int, str
     return proc.returncode, so, se
 
 
-def _run_accept(cmd: str, cwd: Path, timeout: int) -> tuple[int, str]:
+def _run_accept(cmd: str, cwd: Path, timeout: int, env: dict[str, str] | None = None) -> tuple[int, str]:
     """`bash -c cmd` with stdout+stderr merged; killed with its tree after timeout seconds."""
     bash = shutil.which("bash")
     if bash is None:
         msg = "bash not found (needed for -T)"
         raise GoError(msg)
-    proc = plat.spawn([bash, "-c", cmd], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+    proc = plat.spawn([bash, "-c", cmd], cwd=cwd,env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                       stderr=subprocess.STDOUT)  # fmt: skip
     try:
         text, _ = proc.communicate(timeout=timeout)
@@ -327,7 +327,7 @@ def _apply_locked(ctx: Ctx, cfg: config.Config, rvtag: str) -> int:
         err(text.rstrip("\n"))
         _noapp(ctx, "git apply failed")
         return 0
-    rc, output = _run_accept(ctx.accept, root, accept.ACCEPT_TMO)
+    rc, output = _run_accept(ctx.accept, root, accept.ACCEPT_TMO, cfg.command_env())
     output = output.rstrip("\n")
     if rc == 0 and accept_output_ok(output + "\n" if output else "", cfg.accept_fail_re):
         _ = _run(selfcall.argv("cwwt", "rm", ctx.worktree), root)

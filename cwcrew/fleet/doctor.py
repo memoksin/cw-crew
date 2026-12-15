@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from cwcrew import config, platform, routing
+from cwcrew import budget, config, platform, routing
 from cwcrew.out import err, out
 from cwcrew.providers import agy
 from cwcrew.providers.probe import Prober
@@ -94,13 +94,27 @@ def sandbox_check(plat: str = sys.platform, which: Callable[[str], str | None] =
     return _ok(name, "bubblewrap + socat")
 
 
+def _profile_checks(cfg: config.Config, prober: Prober, request: routing.Request) -> list[Check]:
+    checks: list[Check] = []
+    if cfg.daily_budget:
+        checks.append(_ok("local daily budget", f"{cfg.daily_budget.remaining()} cents remaining (estimate)"))
+    for name in cfg.active_providers():
+        if profile := cfg.profiles.get(name):
+            result = prober.route(replace(request, priority=(profile,)))
+            if isinstance(result, routing.NoProvider):
+                checks.append(_warn(f"provider {name}", result.message))
+            else:
+                checks.append(_ok(f"provider {name}", f"codex {profile.protocol} (key not probed)"))
+    return checks
+
+
 def provider_checks(cfg: config.Config, logdir: Path, home: Path) -> list[Check]:
     """The order, then one line per provider in it, from the same readings routing uses."""
-    order = tuple(routing.Provider(p) for p in cfg.active_providers())
+    order = tuple(routing.Provider(p) for p in cfg.active_providers() if p not in cfg.profiles)
     source = "CW_PRIORITY or cw.json" if cfg.priority_set else "default"
     checks = [_ok("priority", f"{':'.join(cfg.priority)} ({source})")]
     checks.extend(_ok(f"routing.{role}", ":".join(names)) for role, names in cfg.routing)
-    request = routing.Request(role=routing.Role.SCOUT, level=1, priority=order)
+    request = routing.Request(role=routing.Role.SCOUT, level=1, priority=order or (routing.Provider.CODEX,))
     prober = Prober(cfg, logdir, home, codex_max=cfg.codex_max if cfg.codex_max is not None else 100)
     unread: set[routing.Provider] = set()
     for p in (routing.Provider.CODEX, routing.Provider.API):
@@ -113,7 +127,9 @@ def provider_checks(cfg: config.Config, logdir: Path, home: Path) -> list[Check]
     readings = prober.readings
     if routing.Provider.AGY in order:  # the real probe builds agy's home and asks its quota; doctor only looks
         readings = replace(readings, agy=agy.reading(cfg, is_installed=agy.installed(), five=None, week=None))
-    usable = 0
+    profile_checks = _profile_checks(cfg, prober, request)
+    checks.extend(profile_checks)
+    usable = sum(c.level == "OK" and c.name.startswith("provider ") for c in profile_checks)
     for p in dict.fromkeys(order):
         if p in unread:
             continue
@@ -185,7 +201,10 @@ def run_checks(env: dict[str, str] | None = None, cwd: Path | None = None, home:
     )
     logdir = config.log_dir(cfg, home)
     checks.append(logdir_check(logdir))
-    checks.extend(provider_checks(cfg, logdir, home))
+    try:
+        checks.extend(provider_checks(cfg, logdir, home))
+    except budget.BudgetError as exc:
+        checks.append(_fail("local daily budget", str(exc)))
     return checks
 
 

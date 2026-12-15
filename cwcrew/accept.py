@@ -51,12 +51,14 @@ class Verdict:
         return " accept=pass" if self.passed else f" accept=FAIL({self.why})"
 
 
-def run(command: str, workdir: Path, out_file: Path, *, timeout: int, fail_re: str) -> Verdict:
+def run(  # noqa: PLR0913
+    command: str, workdir: Path, out_file: Path, *, timeout: int, fail_re: str, env: dict[str, str] | None = None
+) -> Verdict:
     """`bash -c command` in the worker's dir, stdout+stderr to out_file; rc 142 on timeout."""
     bash = shutil.which("bash") or "bash"
     with out_file.open("w", encoding="utf-8", newline="\n") as f:
         rc = platform.run_limited(
-            [bash, "-c", command], timeout=timeout, cwd=workdir, stdout=f, stderr=subprocess.STDOUT
+            [bash, "-c", command], timeout=timeout, cwd=workdir, env=env, stdout=f, stderr=subprocess.STDOUT
         )
     if rc == 0 and not output_ok(out_file.read_text(encoding="utf-8", errors="replace"), fail_re):
         return Verdict(1, "output")

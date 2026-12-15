@@ -7,7 +7,7 @@ import time
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from cwcrew import contract, routing
+from cwcrew import contract, profiles, routing
 from cwcrew.providers import agy, api, codex
 
 if TYPE_CHECKING:
@@ -32,7 +32,7 @@ class Prober:
         self.api_key = ""
         self.agy_home: Path | None = None
         self.agy_quota: tuple[int | None, int | None] = (None, None)
-        self._probed: set[routing.Provider] = set()
+        self._probed: set[str] = set()
         self._readings = routing.Readings(
             claude=routing.ClaudeModels(scout=cfg.scout_model, coder=cfg.coder_model, reviewer=cfg.reviewer_model),
             claude_installed=shutil.which("claude") is not None,
@@ -43,10 +43,55 @@ class Prober:
     def readings(self) -> routing.Readings:
         return self._readings
 
-    def probe(self, p: routing.Provider, request: routing.Request) -> None:
-        if p in self._probed:
+    def _paid_reason(self, p: routing.Candidate, r: routing.Request) -> str:
+        if p is routing.Provider.API and self.cfg.project_paid:
+            return "project cannot enable a paid account"
+        if self.cfg.daily_budget:
+            if not self.cfg.api_budget_cents:
+                return "daily budget requires api_budget_cents"
+            if self.cfg.daily_budget.remaining() < self.cfg.api_budget_cents:
+                return "insufficient local daily budget"
+        if not isinstance(p, profiles.Profile):
+            return ""
+        if (r.skip or (not r.forced and not r.pinned and p != r.priority[0])) and not p.allow_fallback:
+            return "paid fallback not approved"
+        return self._profile_reason(p, r)
+
+    def _profile_reason(self, p: profiles.Profile, r: routing.Request) -> str:
+        if r.resume_id and not r.pinned:
+            return "cannot switch a session to a paid profile"
+        if p.protocol != "responses":
+            return "Chat Completions unsupported by Codex"
+        if r.grants or not codex.installed():
+            return "Codex unavailable or unsupported grants"
+        required = profiles.REQUIRED | {
+            k
+            for k, v in (
+                ("resume", r.resume_id),
+                ("schema", r.schema),
+                ("web", r.web),
+                ("usage", self.cfg.api_budget_cents),
+            )
+            if v
+        }
+        if missing := required.difference(p.capabilities):
+            return "missing capabilities: " + ", ".join(sorted(missing))
+        if self.cfg.api_budget_cents and (r.resume_model or p.models.get(str(r.level), "")) not in p.prices:
+            return "unknown model price"
+        spent = api.spent_until(self.logdir / "dirs" / f".spent-{p.name}", self._readings.now, None)
+        return "profile quota cooldown" if spent else ""
+
+    def probe(self, p: routing.Candidate, request: routing.Request) -> None:
+        if p.value in self._probed:
             return
-        self._probed.add(p)
+        self._probed.add(p.value)
+        if isinstance(p, profiles.Profile) or p is routing.Provider.API:
+            reason = self._paid_reason(p, request)
+            if reason:
+                self._readings = replace(self._readings, blocked={**self._readings.blocked, p.value: reason})
+                return
+        if isinstance(p, profiles.Profile):
+            return
         match p:
             case routing.Provider.CODEX:
                 self._readings = replace(self._readings, codex=self._codex(request))
@@ -56,7 +101,12 @@ class Prober:
                 if not self._readings.claude_installed:
                     return
                 self.api_key = api.key(self.cfg)
-                reading = api.reading(self.logdir, self.api_key, self._readings.now, probe=not self.dry)
+                reading = api.reading(
+                    self.logdir,
+                    self.api_key,
+                    self._readings.now,
+                    probe=not self.dry and self.cfg.api_budget_cents is None and self.cfg.daily_budget is None,
+                )
                 self._readings = replace(self._readings, api=reading)
             case routing.Provider.CLAUDE:
                 pass
@@ -94,11 +144,19 @@ class Prober:
         self.agy_quota = (five, week)
         return replace(reading, five_left=five, week_left=week)
 
-    def route(self, request: routing.Request) -> routing.Decision | routing.NoProvider:
+    def route(self, request: routing.Request, *, resolve_key: bool = False) -> routing.Decision | routing.NoProvider:
         """routing.choose, probing each candidate only once routing gets to it."""
         for p in routing.candidates(request):
             self.probe(p, request)
             found = routing.choose(request, self._readings)
-            if isinstance(found, routing.Decision) and found.provider is p:
-                return found
+            if not isinstance(found, routing.Decision) or found.provider != p:
+                continue
+            if resolve_key and isinstance(p, profiles.Profile):
+                self.api_key = p.secret()
+                if not self.api_key or not self.api_key.isprintable():
+                    self._readings = replace(
+                        self._readings, blocked={**self._readings.blocked, p.name: "missing or invalid profile key"}
+                    )
+                    continue
+            return found
         return routing.choose(request, self._readings)

@@ -51,7 +51,23 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
-from cwcrew import accept, classify, config, contract, platform, prompts, rerun, routing, runner, selfcall, testreview
+from cwcrew import (
+    accept,
+    classify,
+    config,
+    contract,
+    platform,
+    profiles,
+    prompts,
+    rerun,
+    routing,
+    runner,
+    selfcall,
+    testreview,
+)
+from cwcrew import (
+    budget as spending,
+)
 from cwcrew import help as help_
 from cwcrew.failure import Failure
 from cwcrew.fleet import config_cmd, doctor
@@ -202,7 +218,7 @@ def parse_args(argv: Sequence[str]) -> Opts:
     )
 
 
-def validate(o: Opts, env: dict[str, str]) -> None:
+def validate(o: Opts, env: dict[str, str], names: tuple[str, ...] = ()) -> None:  # noqa: C901
     """Option errors exit 2 in bin/cw's order (a bad CW_PRIORITY or -P included)."""
     if o.tmo and (not (o.tmo.isascii() and o.tmo.isdigit()) or o.tmo == "0"):
         raise Stop(
@@ -220,6 +236,9 @@ def validate(o: Opts, env: dict[str, str]) -> None:
             USAGE_RC, f"cw: -e takes auto|low|medium|high, got '{o.effort}'. Example: -e high; see: cw help options"
         )
     raw = env.get("CW_PRIORITY", "")
+    raw = ":".join("codex" if k in names else k for k in raw.split(":"))
+    if o.forced in names:
+        o = replace(o, forced="codex")
     if raw or o.forced:
         try:
             _ = routing.parse_priority(raw or o.forced)
@@ -453,6 +472,7 @@ class Route:
     keep_saved: bool = True  # a resumed Claude session keeps the model of its earlier run
     decision: routing.Decision | None = None
     skipped_line: str = ""
+    profile: profiles.Profile | None = None
 
 
 @dataclass(frozen=True)
@@ -462,6 +482,7 @@ class Session:
     kind: routing.SessionKind = routing.SessionKind.NONE
     codex_model: str = ""
     prev: Path | None = None
+    profile_id: str = ""
 
 
 def session_of(resume: str, logdir: Path) -> Session:
@@ -478,7 +499,8 @@ def session_of(resume: str, logdir: Path) -> Session:
     needle = f'"session_id":"{resume}"'
     runs = [p for d in (logdir, Path(f"{logdir}-archive")) for p in sorted(d.glob("*.json")) if p.is_file()]
     hits = sorted(str(p) for p in runs if needle in read_text(p))
-    return Session(kind, slug, Path(hits[-1]) if hits else None)
+    profile_id, sep, model = slug.partition("\t")
+    return Session(kind, model if sep else slug, Path(hits[-1]) if hits else None, profile_id if sep else "")
 
 
 def prev_meta(s: Session) -> contract.StatsMeta | None:
@@ -499,19 +521,29 @@ def codex_quota(lim: contract.CodexLimits | None) -> contract.Quota:
 
 def route_priority(o: Opts, cfg: config.Config, rs: RoleSetup, prober: Prober, s: Session) -> Route:
     level = LEVEL.get(o.tier, 1 if o.role == "scout" else 2)
+
+    def candidate(name: str) -> routing.Candidate:
+        return cfg.profiles.get(name) or routing.Provider(name)
+
+    if s.profile_id and s.profile_id not in cfg.profiles:
+        raise Stop(USAGE_RC, "cw: saved profile missing")
     request = routing.Request(
         role=routing.Role(o.role),
         level=level,
-        priority=tuple(routing.Provider(p) for p in cfg.priority),
+        priority=tuple(candidate(p) for p in cfg.priority),
         grants=bool(o.granted),
         schema=bool(o.schema),
-        forced=routing.Provider(o.forced) if o.forced else None,
+        forced=candidate(o.forced) if o.forced else None,
+        pinned=cfg.profiles.get(s.profile_id),
+        web=o.web,
         resume_id=o.resume,
         resume_kind=s.kind,
         resume_model=s.codex_model,
-        skip=rerun.parse_skip(os.environ.get("CW_SKIP", "")),
+        skip=tuple(
+            candidate(k) for k in os.environ.get("CW_SKIP", "").split(":") if k in cfg.profiles or k in config.PROVIDERS
+        ),
     )
-    found = prober.route(request)
+    found = prober.route(request, resolve_key=not o.dry)
     if isinstance(found, routing.NoProvider):
         raise Stop(
             USAGE_RC,
@@ -519,6 +551,19 @@ def route_priority(o: Opts, cfg: config.Config, rs: RoleSetup, prober: Prober, s
             "help providers",
         )
     line = f"cw: {found.describe()}" if cfg.priority_set else ""
+    if isinstance(found.provider, profiles.Profile):
+        return Route(
+            routing.Provider.CODEX,
+            found.model,
+            o.tier,
+            str(level),
+            slug=found.model.split("/", 1)[1],
+            decision=found,
+            profile=found.provider,
+            skipped_line=found.describe(),
+            sp_extra=codex_note(cfg),
+            keep_saved=False,
+        )
     base = Route(found.provider, rs.model, o.tier, str(level), decision=found, skipped_line=line)
     if found.provider is routing.Provider.CODEX:
         lim = prober.codex_limits
@@ -760,7 +805,11 @@ def write_meta(p: Plan, live: Live) -> None:
 
 
 def worker_env(p: Plan) -> dict[str, str]:
-    unset: tuple[str, ...] = ("CW_API_KEY",)
+    unset = (
+        "CW_API_KEY",
+        profiles.KEY_VAR,
+        *(x.key_ref[4:] for x in p.cfg.profiles.values() if x.key_ref.startswith("env:")),
+    )
     if p.cfg.priority_set:  # an explicit order owns the credentials; the default order keeps the caller's own key
         unset += ("ANTHROPIC_AUTH_TOKEN",)
         if p.route.provider is not routing.Provider.API:
@@ -814,7 +863,9 @@ def uv_sync(p: Plan) -> dict[str, str]:
     if p.o.role != "coder" or not (wd / "uv.lock").is_file() or shutil.which("uv") is None:
         return {}
     uv = shutil.which("uv") or "uv"
-    rc = platform.run_limited([uv, "sync", "--frozen", "-q"], timeout=codex.UV_SYNC_SECONDS, cwd=wd)
+    rc = platform.run_limited(
+        [uv, "sync", "--frozen", "-q"], timeout=codex.UV_SYNC_SECONDS, cwd=wd, env=p.cfg.command_env()
+    )
     if rc != 0:
         err(
             f"cw: uv sync failed in {p.workdir}. Run `uv sync --frozen` there to see why; the worker starts without "
@@ -824,7 +875,7 @@ def uv_sync(p: Plan) -> dict[str, str]:
     return {"UV_NO_SYNC": "1", "UV_CACHE_DIR": f"{tmp}/cw-uv"}
 
 
-def run_codex(p: Plan, live: Live, models: contract.CodexModels | None) -> None:
+def run_codex(p: Plan, live: Live, models: contract.CodexModels | None, key: str = "") -> None:
     o, cfg = p.o, p.cfg
     sp_file = run_file(live.log, "sp")
     _ = sp_file.write_text(p.sp + "\n", encoding="utf-8", newline="\n")
@@ -839,10 +890,17 @@ def run_codex(p: Plan, live: Live, models: contract.CodexModels | None) -> None:
         network=b.network, sandboxed=b.enabled,
     )  # fmt: skip
     env = {**worker_env(p), **uvenv, "SHELL": bash_path()}
+    if profile := p.route.profile:
+        env[profiles.KEY_VAR] = key
+        argv[-1:-1] = profile.flags()
     stream = CodexStream(
-        runner.now_ms, model=p.route.model, win=codex.window(models, p.route.slug), schema=bool(p.schema)
+        runner.now_ms,
+        model=p.route.model,
+        win=codex.window(models, p.route.slug),
+        schema=bool(p.schema),
+        rates=profile.prices.get(p.route.slug) if profile else None,
     )
-    done = runner.run(runner.Job(argv, Path(p.workdir), env, p.task, p.tmo), live.log, stream)
+    done = runner.run(runner.Job(argv, Path(p.workdir), env, p.task, p.tmo, redact=key), live.log, stream)
     live.rc = done.rc
     run = stream.finish().run
     _ = run_file(live.log, "json").write_text(
@@ -1011,8 +1069,9 @@ def record_session(p: Plan, live: Live, sid: str) -> None:
     dirs = p.logdir / "dirs"
     _ = (dirs / sid).write_text(f"{p.workdir}\n", encoding="utf-8", newline="\n")
     if p.route.slug:
+        prefix = p.route.profile.name + "\t" if p.route.profile else ""
         _ = (dirs / f"{sid}.codex").write_text(
-            f"{p.route.slug}\n", encoding="utf-8", newline="\n"
+            f"{prefix}{p.route.slug}\n", encoding="utf-8", newline="\n"
         )  # a resume stays on Codex
     if p.lock:
         body = "".join(f"{digest}  {path}\n" for path, digest in p.lock)
@@ -1051,12 +1110,12 @@ def classify_run(p: Plan, live: Live, text: str) -> classify.Classification:
     return classify.classify(p.route.provider.value, live.rc, contract.result_object(text), stderr, jsonl)
 
 
-def provider_hop(p: Plan, live: Live, prober: Prober, argv: Sequence[str]) -> int | None:  # noqa: C901
+def provider_hop(p: Plan, live: Live, prober: Prober, argv: Sequence[str]) -> int | None:  # noqa: C901, PLR0911
     """A dry provider hands the task to the next one; claude/api failures stop with the reason."""
     decision = p.route.decision
     if decision is None:
         return None
-    provider = decision.provider
+    provider = p.route.provider
     text = json_text(live)
     run = contract.parse_result_loose(text)
     failure = classify_run(p, live, text).failure
@@ -1069,6 +1128,8 @@ def provider_hop(p: Plan, live: Live, prober: Prober, argv: Sequence[str]) -> in
             if isinstance(stop, routing.Stop) and stop.message:
                 err(f"cw: {stop.message}")
             return None
+    if p.route.profile and run and run.subtype == "usage_limit":
+        (p.logdir / "dirs" / f".spent-{p.route.profile.name}").touch()
     dry = rerun.dry_subtype(provider, failure, run)
     if not dry:
         return None
@@ -1077,12 +1138,15 @@ def provider_hop(p: Plan, live: Live, prober: Prober, argv: Sequence[str]) -> in
     platform.atomic_write(run_file(live.log, "json"), contract.serialize_result(fixed))
     live.rc = live.rc or 1
     unchanged = bool(live.tree0) and live.tree1 == live.tree0
+    if (p.route.profile or provider is routing.Provider.API) and p.cfg.api_budget_cents:
+        err("cw: paid worker stopped; a new allowance requires a manual run")
+        return None
     if rerun.can_hop(prober, decision, failure, session_id=sid, unchanged=unchanged):
         write_done(live)
         drop_live(p, live)
-        skip = rerun.skip_list(os.environ.get("CW_SKIP", ""), provider.value)
+        skip = rerun.skip_list(os.environ.get("CW_SKIP", ""), decision.provider.value)
         if provider in (routing.Provider.CODEX, routing.Provider.AGY):
-            for cache in (codex.LIMITS, agy.USAGE):
+            for cache in () if p.route.profile else (codex.LIMITS, agy.USAGE):
                 (p.logdir / "dirs" / cache).unlink(missing_ok=True)
             err(f"cw: {provider} stopped ({fixed.subtype}), no file changes; trying next provider")
             return rerun.again(argv, p.spec, {"CW_SKIP": skip})
@@ -1108,7 +1172,9 @@ def auto_continue(p: Plan, live: Live) -> int | None:
         return None
     if not accept.made_progress(events):
         return None
-    budget = rerun.budget_env(p.route.provider, p.cfg.api_budget_cents, run)
+    budget = rerun.budget_env(
+        routing.Provider.API if p.route.profile else p.route.provider, p.cfg.api_budget_cents, run
+    )
     if budget is None:
         err("cw: no confirmed API budget remaining for auto-continuation")
         return None
@@ -1160,7 +1226,14 @@ def acceptance(p: Plan, live: Live) -> tuple[str, int | None]:
         return " accept=pass", None
     runner.append_event(live.log, contract.Event(kind="accept", t=int(time.time()) * 1000))
     out_file = run_file(live.log, "accept")
-    v = accept.run(o.accept, Path(p.workdir), out_file, timeout=accept.ACCEPT_TMO, fail_re=p.cfg.accept_fail_re)
+    v = accept.run(
+        o.accept,
+        Path(p.workdir),
+        out_file,
+        timeout=accept.ACCEPT_TMO,
+        fail_re=p.cfg.accept_fail_re,
+        env=p.cfg.command_env(),
+    )
     if not v.passed:
         out(f"\n--- acceptance FAILED ({v.why}): {o.accept}\n")
         tail = accept.tail(out_file)
@@ -1170,7 +1243,9 @@ def acceptance(p: Plan, live: Live) -> tuple[str, int | None]:
             new = accept.next_effort(p.effort.value)
             run = contract.parse_result_loose(json_text(live))
             esid = run.session_id if run else ""
-            budget = rerun.budget_env(p.route.provider, p.cfg.api_budget_cents, run)
+            budget = rerun.budget_env(
+                routing.Provider.API if p.route.profile else p.route.provider, p.cfg.api_budget_cents, run
+            )
             if budget is None:
                 err("cw: no confirmed API budget remaining for escalation")
             elif not new:
@@ -1270,7 +1345,7 @@ def finish(p: Plan, live: Live, prober: Prober, argv: Sequence[str]) -> int:  # 
             if live.rc == 0 and ask is None:
                 live.rc = 1  # an open question stays an ask
     acc = ""
-    if (p.o.accept or p.lock) and not run.is_error and (ask is None):
+    if (p.o.accept or p.lock) and live.rc == 0 and not run.is_error and (ask is None):
         acc, again = acceptance(p, live)
         if again is not None:
             return again
@@ -1355,9 +1430,9 @@ def work_dir(o: Opts, cfg: config.Config, logdir: Path) -> str:
 
 def build_plan(argv: Sequence[str]) -> tuple[Plan, Prober]:
     o = parse_args(argv)
-    validate(o, dict(os.environ))
     try:
         cfg = config.current().for_role(o.role)
+        validate(o, dict(os.environ), tuple(cfg.profiles))
     except config.ConfigError as e:
         raise Stop(USAGE_RC, f"cw: {e}") from e
     schema = compact_schema(o)
@@ -1408,6 +1483,8 @@ def build_plan(argv: Sequence[str]) -> tuple[Plan, Prober]:
 def start_run(p: Plan, prober: Prober) -> Live:
     live = Live(new_log(p.logdir, p.o.role), int(time.time()), runner.tree_snapshot(Path(p.workdir)))
     write_meta(p, live)
+    if p.route.decision and p.route.decision.skipped:
+        runner.append_event(live.log, contract.Event("routing", runner.now_ms(), note=p.route.decision.describe()))
     marker = p.logdir / "live" / live.log.name
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.touch()
@@ -1418,7 +1495,7 @@ def start_run(p: Plan, prober: Prober) -> Live:
             live.ah = ah
             _ = run_agy(p, live, ah)
         case routing.Provider.CODEX:
-            run_codex(p, live, prober.codex_models)
+            run_codex(p, live, prober.codex_models, prober.api_key if p.route.profile else "")
         case routing.Provider.API | routing.Provider.CLAUDE:
             run_claude(p, live, prober.api_key)
     return live
@@ -1434,12 +1511,17 @@ def dry_facts(p: Plan) -> dict[str, JsonValue]:
     d = r.decision
     skipped: dict[str, JsonValue] = {s.provider.value: s.reason for s in d.skipped} if d else {}
     order: list[JsonValue] = [*cfg.priority]
-    later: list[JsonValue] = order[order.index(r.provider.value) + 1 :] if r.provider.value in order else []
+    name = r.profile.name if r.profile else r.provider.value
+    later: list[JsonValue] = order[order.index(name) + 1 :] if name in order else []
     chars = len(p.sp) + len(p.task)
     return {
         "dry_run": True,
         "role": o.role,
-        "provider": r.provider.value,
+        "provider": name,
+        "driver": r.provider.value,
+        "capabilities": [*r.profile.capabilities] if r.profile else None,
+        "protocol": r.profile.protocol if r.profile else None,
+        "remaining_cents": cfg.daily_budget.remaining() if cfg.daily_budget else None,
         "model": r.model,
         "effort": p.effort.value,
         "effort_source": p.effort.src.value,
@@ -1490,6 +1572,8 @@ def dry_text(f: dict[str, JsonValue]) -> str:
         f"order:    {':'.join(str(x) for x in f['order']) if isinstance(f['order'], list) else ''}",
         f"skipped:  {why or 'none'}",
     ]
+    if f.get("remaining_cents") is not None:
+        lines.append(f"local daily budget: {f['remaining_cents']} cents remaining (estimate)")
     if later:
         lines.append(
             f"unprobed: {', '.join(str(x) for x in later) if isinstance(later, list) else ''} (after the choice)"
@@ -1509,7 +1593,19 @@ def run(argv: Sequence[str]) -> int:
     plan, prober = build_plan(argv)
     if plan.o.dry:
         return dry_run(plan)
+    ledger = plan.cfg.daily_budget
+    paid = plan.route.profile or plan.route.provider is routing.Provider.API
+    token = ledger.reserve(plan.cfg.api_budget_cents) if ledger and paid and plan.cfg.api_budget_cents else ""
     live = start_run(plan, prober)
+    if paid and plan.cfg.api_budget_cents:
+        run_result = contract.parse_result_loose(json_text(live))
+        cost = dict(run_result.extra).get("total_cost_usd") if run_result else None
+        cents = spending.to_cents(cost)
+        if ledger and token:
+            ledger.settle(token, cents)
+        if cents is None:
+            live.rc = live.rc or 1
+            err("cw: missing usage; cannot confirm remaining budget")
     return finish(plan, live, prober, argv)
 
 
@@ -1522,6 +1618,9 @@ def main(argv: Sequence[str]) -> int:
         return help_.help_main(argv[1:])
     try:
         return run(argv)
+    except spending.BudgetError as e:
+        err(f"cw: {e}")
+        return USAGE_RC
     except Stop as e:
         for line in e.lines:
             err(line)

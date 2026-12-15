@@ -11,6 +11,7 @@ from cwcrew.routing import (
     HANDOFF,
     AgyReading,
     ApiReading,
+    Candidate,
     ClaudeModels,
     CodexLimits,
     CodexModelInfo,
@@ -46,7 +47,7 @@ def req(**kw: object) -> Request:
     return replace(base, **kw)
 
 
-def skips(d: Decision | NoProvider) -> dict[Provider, str]:
+def skips(d: Decision | NoProvider) -> dict[Candidate, str]:
     return {s.provider: s.reason for s in d.skipped}
 
 

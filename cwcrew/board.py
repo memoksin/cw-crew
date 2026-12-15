@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
-from cwcrew import config, contract, platform
+from cwcrew import budget, config, contract, platform
 from cwcrew.fleet.kill import is_worker_command
 
 if TYPE_CHECKING:
@@ -328,6 +328,7 @@ def worker(meta_file: Path, now: float) -> Json | None:
         "elapsed": max(0, int(end - meta.start)),
         "last": last_step(events),
         "metrics": metrics(meta.effort, events),
+        "routing": next((ev.note for ev in events if ev.kind == "routing"), None),
         "task": meta.task[:LAST_MAX],
         "session": meta.session,
         "ask": None,
@@ -386,9 +387,16 @@ def summary(ws: Sequence[Json]) -> str:
 
 def status_result(thread: str) -> Json:
     ws = workers(thread)
+    ledger = config.current_for("CW_LOG_DIR").daily_budget
+    balance = ""
+    if ledger:
+        try:
+            balance = f"Local estimate · {ledger.remaining()} cents remaining today"
+        except budget.BudgetError:
+            balance = "Local budget unavailable"
     return {
-        "content": [{"type": "text", "text": summary(ws)}],
-        "structuredContent": {"workers": ws, "now": int(time.time()), "thread": thread},
+        "content": [{"type": "text", "text": summary(ws) + ("\n" + balance if balance else "")}],
+        "structuredContent": {"workers": ws, "budget": balance, "now": int(time.time()), "thread": thread},
     }
 
 

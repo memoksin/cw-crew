@@ -21,7 +21,7 @@ NOMODEL_RE: Final = re.compile(
 )
 CLAUDE_LIMIT_RE: Final = re.compile(r"usage limit|limit reached|rate limit", re.IGNORECASE)
 API_LIMIT_RE: Final = re.compile(r"credit balance|billing", re.IGNORECASE)
-CODEX_LIMIT_RE: Final = re.compile(r"usage limit|rate limit|quota", re.IGNORECASE)
+CODEX_LIMIT_RE: Final = re.compile(r"usage limit|rate limit|quota|429 Too Many Requests", re.IGNORECASE)
 CODEX_CONTEXT_RE: Final = re.compile(r"context (window|length)|too long|too large", re.IGNORECASE)
 AGY_LIMIT_RE: Final = re.compile(r"RESOURCE_EXHAUSTED|quota|rate limit", re.IGNORECASE)
 

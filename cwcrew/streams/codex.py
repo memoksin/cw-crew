@@ -26,6 +26,7 @@ from cwcrew.streams import (
 
 if TYPE_CHECKING:
     from cwcrew.contract import Extras
+    from cwcrew.profiles import Price
     from cwcrew.streams import Clock, Obj
 
 DENIED_RE: Final = re.compile(r"Operation not permitted|Permission denied", re.IGNORECASE)
@@ -59,7 +60,9 @@ def _reasoning_note(item: Obj) -> str | None:
 
 
 class CodexStream:
-    def __init__(self, clock: Clock, *, model: str, win: int = 0, schema: bool = False) -> None:
+    def __init__(
+        self, clock: Clock, *, model: str, win: int = 0, schema: bool = False, rates: Price | None = None
+    ) -> None:
         super().__init__()
         self._clock = clock
         self._model = model
@@ -67,6 +70,8 @@ class CodexStream:
         self._schema = schema
         self._lines = LineParser()
         self._sid: str | None = None
+        self._rates = rates
+        self._cost: float | None = None
         self._done: Obj | None = None
         self._text = ""
         self._err = ""
@@ -99,8 +104,20 @@ class CodexStream:
 
     def _turn_completed(self, usage: Obj) -> Event:
         self._done = usage
+        valid_usage = all(
+            type(usage.get(k)) is int and integer(usage[k]) >= 0
+            for k in ("input_tokens", "cached_input_tokens", "output_tokens")
+        ) and integer(usage["input_tokens"]) >= integer(usage["cached_input_tokens"])
         cached = opt_int(usage.get("cached_input_tokens"))
+        if valid_usage and self._rates and not usage.get("cache_write_input_tokens"):
+            fresh, read, output = self._rates
+            self._cost = (
+                (integer(usage["input_tokens"]) - (cached or 0)) * fresh
+                + (cached or 0) * read
+                + integer(usage["output_tokens"]) * output
+            ) / 100_000_000
         return Event(
+            cost=self._cost,
             kind="result",
             t=self._clock(),
             ok=True,
@@ -128,6 +145,8 @@ class CodexStream:
         if self._schema:
             parsed = loads(self._text)
             extra = (("structured_output", json_value(parsed) if truthy(parsed) else None),)
+        if self._cost is not None:
+            extra = (*extra, ("total_cost_usd", self._cost))
         run = RunResult(
             subtype=subtype,
             is_error=not done or self._text == "",
