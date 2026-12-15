@@ -95,8 +95,11 @@ def test_moves_settings_maps_legacy_names_and_keeps_the_rest(env: Env) -> None:
     assert "/Apps/X" not in r.out + r.err
 
 
-def test_env_value_beats_the_same_cw_json_key(env: Env) -> None:
-    _ = put(claude_dir(env) / "cw.json", {"priority": ["claude"], "mode": "lean"})
+@pytest.mark.parametrize("legacy", [False, True])
+def test_env_value_beats_the_same_cw_json_key(env: Env, *, legacy: bool) -> None:
+    path = claude_dir(env) / "cw.json" if legacy else cw_path(env)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _ = put(path, {"priority": ["claude"], "mode": "lean"})
     _ = put(settings_path(env), {"env": {"CW_PRIORITY": "api:claude"}})
     assert migrate(env).rc == OK
     assert doc(cw_path(env)) == {"priority": ["api", "claude"], "mode": "lean"}

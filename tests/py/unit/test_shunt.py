@@ -246,6 +246,9 @@ def test_settings_are_private_even_with_shunt_disabled(tmp_path: Path, tool: str
 
 
 def test_safe_settings_commands_stay_available(tmp_path: Path) -> None:
+    blocked = run(tmp_path, "Bash", {"command": "cat .cw-crew/cw.json"})
+    assert blocked
+    assert "cw config get" in blocked
     for command in (
         "cw config get priority",
         "cw config set mode lean",

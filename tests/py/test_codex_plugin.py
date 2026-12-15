@@ -39,7 +39,10 @@ def test_codex_hooks_run_the_same_gates_as_claude() -> None:
     assert post["matcher"] == "Bash"
     (handler,) = post["hooks"]
     assert handler["async"] is True
+    assert handler["command"] == 'sh "${PLUGIN_ROOT}/bin/cwwake" --hook'
     assert handler["command"] == hooks["Stop"][0]["hooks"][0]["command"]
+    pre = load("hooks/hooks.json")["hooks"]["PreToolUse"]
+    assert any("Grep" in h["matcher"].split("|") and "/bin/cwshunt" in h["hooks"][0]["command"] for h in pre)
     assert not hooks["Stop"][0]["hooks"][0].get("async")
     assert all((ROOT / "bin" / name).is_file() for name in codex)
     assert "${PLUGIN_ROOT}" in (ROOT / "hooks/codex-hooks.json").read_text(encoding="utf-8")

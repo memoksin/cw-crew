@@ -221,9 +221,23 @@ def test_detached_launch_through_collection(env: Env) -> None:
 def test_async_timeout_preserves_stop_fallback(
     fleet: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(wake, "WATCH_SECONDS", 0)
+    event = post(fleet)
+    _ = (fleet / "a.2.pid").write_text(str(os.getpid()), encoding="utf-8")
+    event["tool_response"] = f"started a.2 (pid {os.getpid()}) in {fleet}"
+    (fleet / "a.2.err").touch()
+    elapsed = 0.0
+
+    def advance(seconds: float) -> None:
+        nonlocal elapsed
+        assert elapsed == 0
+        assert seconds > 0
+        elapsed += wake.WATCH_SECONDS
+
+    monkeypatch.setattr(wake.time, "monotonic", lambda: elapsed)
+    monkeypatch.setattr(wake.time, "sleep", advance)
+    assert stop(monkeypatch, capsys, event)[1].strip() == "{}"
+    assert elapsed == wake.WATCH_SECONDS
     finish(fleet, "a.2")
-    assert stop(monkeypatch, capsys, post(fleet))[1].strip() == "{}"
     assert json.loads(stop(monkeypatch, capsys, ev(fleet))[1])["decision"] == "block"
 
 
@@ -252,3 +266,7 @@ def test_explicit_external_log_is_read_only(fleet: Path, capsys: pytest.CaptureF
     assert cli.main(["cwwait", str(external / "external.err")]) == 0
     assert "FINISHED: external" in capsys.readouterr().out
     assert not (external / "external.seen").exists()
+    finish(fleet, "local")
+    assert cli.main(["cwwait", str(fleet / "local.err")]) == 0
+    assert "FINISHED: local" in capsys.readouterr().out
+    assert (fleet / "local.seen").is_file()
