@@ -49,6 +49,10 @@ def run_hook() -> None:
         _ = subprocess.run(ENV["FAKE_SH"], shell=True, check=False)  # noqa: S602 - test-controlled command
 
 
+def reported_cost() -> dict[str, float]:
+    return {} if ENV.get("FAKE_OMIT_COST") else {"total_cost_usd": 0.01}
+
+
 def main() -> int:
     args = inline_files(sys.argv[1:])
     _ = (FAKE / "args").write_text("".join(a + "\n" for a in args), encoding="utf-8")
@@ -121,7 +125,7 @@ def main() -> int:
         },
         "modelUsage": {"m": {}},
         "permission_denials": [],
-        "total_cost_usd": 0.01,
+        **reported_cost(),
     }
     if ENV.get("FAKE_SO"):
         result["structured_output"] = {"ok": True, "n": 1}

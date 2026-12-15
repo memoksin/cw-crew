@@ -100,9 +100,12 @@ def test_env_value_beats_the_same_cw_json_key(env: Env, *, legacy: bool) -> None
     path = claude_dir(env) / "cw.json" if legacy else cw_path(env)
     path.parent.mkdir(parents=True, exist_ok=True)
     _ = put(path, {"priority": ["claude"], "mode": "lean"})
+    before = path.read_bytes()
     _ = put(settings_path(env), {"env": {"CW_PRIORITY": "api:claude"}})
     assert migrate(env).rc == OK
     assert doc(cw_path(env)) == {"priority": ["api", "claude"], "mode": "lean"}
+    if legacy:
+        assert path.read_bytes() == before
     assert doc(settings_path(env)) == {}
 
 

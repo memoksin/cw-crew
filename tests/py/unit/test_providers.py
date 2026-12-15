@@ -241,3 +241,5 @@ def test_config_files_are_private_to_the_launcher(tmp_path: Path) -> None:
     assert f"{tmp_path}/.config/cw-crew/cw.json" in paths
     assert f"{tmp_path}/.claude/cw.json" in paths
     assert "**/cw.json" in deny_globs(cfg)
+    assert "Read(**/cw.json)" in claude.deny_rules(paths, deny_globs(cfg), str(tmp_path), coder=False)
+    assert '"**/cw.json"="deny"' in codex.filesystem_config(paths, deny_globs(cfg))

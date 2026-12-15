@@ -49,9 +49,17 @@ def test_retries_carry_remaining_api_budget(env: Env, flags: tuple[str, ...]) ->
     assert args[args.index("--max-budget-usd") + 1] == "0.99"
 
 
-def test_spent_worker_budget_cannot_restart_or_disable_the_provider(env: Env) -> None:
+@pytest.mark.parametrize("omit_cost", ["", "yes"])
+def test_spent_worker_budget_cannot_restart_or_disable_the_provider(env: Env, omit_cost: str) -> None:
     setup(env)
-    result = cw(env, "coder", CW_API_BUDGET_CENTS="1", FAKE_TURNS="1", FAKE_ERROR="true")
+    result = cw(
+        env,
+        "coder",
+        CW_API_BUDGET_CENTS="100" if omit_cost else "1",
+        FAKE_TURNS="1",
+        FAKE_ERROR="true",
+        FAKE_OMIT_COST=omit_cost,
+    )
     assert result.rc != OK
     assert [call.strip() for call in env.calls()] == ["api"]
     assert "--resume" not in env.args()

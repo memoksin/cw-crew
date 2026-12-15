@@ -132,20 +132,34 @@ def test_session_id_with_path_characters_is_refused(env: Env) -> None:
     ("key", "value"),
     [("priority", "gemini"), ("max_turns", "many"), ("no_such_key", "1"), ("sandbox.netwrok", "true")],
 )
-def test_bad_values_change_nothing(env: Env, key: str, value: str) -> None:
-    put(user_json(env), json.dumps({"mode": "lean"}))
+@pytest.mark.parametrize("legacy", [False, True])
+def test_bad_values_change_nothing(env: Env, key: str, value: str, *, legacy: bool) -> None:
+    path = Path(env.vars["HOME"]) / ".claude" / "cw.json" if legacy else user_json(env)
+    put(path, json.dumps({"mode": "lean"}))
     r = cfg(env, "set", key, value)
     assert r.rc == USAGE
     assert key.rsplit(".", maxsplit=1)[-1] in r.err
-    assert doc(user_json(env)) == {"mode": "lean"}
+    assert doc(path) == {"mode": "lean"}
+    if legacy:
+        assert not user_json(env).exists()
 
 
-def test_broken_file_is_not_overwritten(env: Env) -> None:
-    put(Path(env.vars["HOME"]) / ".claude" / "cw.json", "{}")
-    put(user_json(env), "{broken")
-    r = cfg(env, "set", "mode", "lean")
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("scope", ["user", "project"])
+def test_broken_file_is_not_overwritten(env: Env, scope: str, *, legacy: bool) -> None:
+    old = (Path(env.vars["HOME"]) if scope == "user" else env.repo) / ".claude" / "cw.json"
+    current = user_json(env) if scope == "user" else project_json(env)
+    put(old, "{broken" if legacy else "{}")
+    if not legacy:
+        put(current, "{broken")
+    r = cfg(env, "set", f"--{scope}", "mode", "lean")
     assert r.rc == USAGE
-    assert user_json(env).read_text(encoding="utf-8") == "{broken"
+    assert "not valid JSON" in r.err
+    assert old.read_bytes() == (b"{broken" if legacy else b"{}")
+    if legacy:
+        assert not current.exists()
+    else:
+        assert current.read_bytes() == b"{broken"
 
 
 def test_session_sandbox_key_keeps_the_users_other_sandbox_keys(env: Env) -> None:
