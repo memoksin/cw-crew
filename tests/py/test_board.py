@@ -59,6 +59,7 @@ def talk(env: Env, messages: list[Json], extra: dict[str, str] | None = None) ->
         input=stdin,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env={**env.vars, **(extra or {})},
         cwd=ROOT,
         timeout=30,
