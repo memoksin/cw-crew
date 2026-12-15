@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import subprocess
@@ -12,7 +13,7 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from cwcrew import board
+from cwcrew import board, contract
 from tests.py.harness import ROOT, wait_for, write
 
 if TYPE_CHECKING:
@@ -118,15 +119,83 @@ def test_resources_read_returns_the_board_html(env: Env) -> None:
     html = cast("str", item["text"])
     assert "ui/initialize" in html
     sprites = json.loads(html.split('id="sprites">')[1].split("</script>")[0])
-    assert set(sprites) == {"scout", "coder", "reviewer"}
-    assert all(url.startswith("data:image/png;base64,iVBOR") for url in sprites.values())
+    assert set(sprites["sheets"]) == {"scout", "coder", "reviewer"}
+    assert all(url.startswith("data:image/png;base64,iVBOR") for url in sprites["sheets"].values())
+    assert {"boot", "think", "ask", "done", "failed", "sleep"} <= set(sprites["layout"]["poses"])
 
 
-def test_missing_sprite_only_omits_that_role(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_missing_sheet_only_omits_that_role(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(board, "ROOT", tmp_path)
     (tmp_path / "frames").mkdir()
-    _ = (tmp_path / "frames" / "coder-think-0.png").write_bytes(b"png")
-    assert json.loads(board.sprites()) == {"coder": "data:image/png;base64,cG5n"}
+    _ = (tmp_path / "frames" / "sheet.json").write_text('{"cols":1}', encoding="utf-8")
+    _ = (tmp_path / "frames" / "sheet-coder.png").write_bytes(b"png")
+    assert json.loads(board.sprites()) == {"layout": {"cols": 1}, "sheets": {"coder": "data:image/png;base64,cG5n"}}
+
+
+def test_no_layout_means_no_sprites(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(board, "ROOT", tmp_path)
+    assert json.loads(board.sprites()) == {"layout": None, "sheets": {}}
+
+
+def test_sheet_layout_matches_the_frame_set() -> None:
+    layout = json.loads((ROOT / "frames" / "sheet.json").read_text(encoding="utf-8"))
+    total = 0
+    for pose, spec in layout["poses"].items():
+        assert spec["start"] == total
+        n = spec["intro"] + spec["loop"]
+        total += n * (2 if spec["blink"] else 1)
+        assert (ROOT / "frames" / f"coder-{pose}-{n - 1}.png").exists()
+        assert (ROOT / "frames" / f"coder-{pose}-{n - 1}b.png").exists() == spec["blink"]
+    assert total == layout["count"]
+
+
+def ev(kind: str, t: int, **kw: object) -> contract.Event:
+    return contract.Event(kind=kind, t=t, **kw)  # pyright: ignore[reportArgumentType]
+
+
+def pose(events: list[contract.Event], now_ms: int, state: str = "running", **kw: object) -> tuple[str, int]:
+    m = dataclasses.replace(contract.parse_meta(meta("x", 1000, 0)), start=1000, **kw)
+    return board.pose_of(m, events, state, 0, now_ms / 1000)
+
+
+def test_pose_follows_what_the_worker_does() -> None:
+    now = 1_000_000 + 60_000
+    t = now - 5000
+    assert pose([], now - 59_000)[0] == "boot"  # no event yet, <1.5 s in
+    assert pose([ev("init", t)], now)[0] == "think"
+    for tool, arg, want in [
+        ("Read", "a.py", "read"),
+        ("Edit", "a.py", "write"),
+        ("WebFetch", "http://x", "web"),
+        ("Bash", "rg foo", "read"),
+        ("Bash", "make", "bash"),
+    ]:
+        assert pose([ev("tool", t, tool=tool, arg=arg)], now) == (want, t)
+    assert pose([ev("tool", t, tool="Bash", arg="make"), ev("ok", t + 1)], now)[0] == "think"  # result is back, idle
+    assert pose([ev("tool", t, tool="Bash", arg="make"), ev("denied", now - 1000)], now) == ("blocked", now - 1000)
+    assert pose([ev("tool", t, tool="Bash", arg="make"), ev("error", now - 1000)], now) == ("error", now - 1000)
+    assert pose([ev("denied", now - 9000), ev("error", now - 9000)], now)[0] == "think"
+    assert pose([ev("init", t), ev("result", now - 100, ok=True)], now, accept=True) == ("test", now - 100)
+
+
+def test_finished_pose_follows_the_board_state() -> None:
+    m = contract.parse_meta(meta("x", 1000, 0))
+    got = {s: board.pose_of(m, [], s, 50.0, 99.0) for s in ("asking", "ok", "failed", "stopped")}
+    assert got == {
+        "asking": ("ask", 50_000),
+        "ok": ("done", 50_000),
+        "failed": ("failed", 50_000),
+        "stopped": ("sleep", 50_000),
+    }
+
+
+def test_crew_status_carries_the_pose(env: Env) -> None:
+    seed(env)
+    ws = workers(env)
+    assert ws["asker"]["pose"] == "ask"
+    assert ws["finisher"]["pose"] == "done"
+    assert ws["runner"]["pose"] in board.POSES
+    assert isinstance(ws["runner"]["poseAt"], int)
 
 
 def test_crew_status_reports_running_asking_and_done_workers(env: Env) -> None:

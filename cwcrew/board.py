@@ -27,6 +27,26 @@ MIME: Final = "text/html;profile=mcp-app"
 ROOT: Final = Path(__file__).resolve().parents[1]
 HTML: Final = ROOT / "codex" / "board.html"
 SPRITE_ROLES: Final = ("scout", "coder", "reviewer")
+POSES: Final = frozenset(
+    (
+        "boot",
+        "resumed",
+        "think",
+        "read",
+        "write",
+        "bash",
+        "web",
+        "test",
+        "blocked",
+        "error",
+        "ask",
+        "done",
+        "failed",
+        "sleep",
+    )
+)
+RESUMED_MS: Final = 1600
+BOOT_MS: Final = 1500
 RECENT_S: Final = 2 * 3600
 LAST_MAX: Final = 80
 DETAIL_EVENTS: Final = 40
@@ -160,6 +180,94 @@ def run_state(meta: contract.Meta, rc: int | None, *, asking: bool, stopped: boo
     return "stopped" if stopped and state in ("running", "failed") else state  # `crew_kill` leaves a `.stopped`
 
 
+READ_CMD: Final = re.compile(
+    r"\s*(rg|fd|eza|ls|wc|head|tail|cat|bat|grep|find|sed -n|git (log|show|diff|status|blame))\b"
+)
+ACCEPT_S: Final = 1830  # cw's default acceptance timeout plus slack
+
+
+def tool_pose(tool: str, arg: str) -> str:
+    """Pose of a tool call; same table as `kindOf` in hooks/scene.ts."""
+    if tool in ("Read", "Grep", "Glob"):
+        return "read"
+    if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
+        return "write"
+    if tool in ("WebFetch", "WebSearch"):
+        return "web"
+    return "read" if READ_CMD.match(arg) else "bash"
+
+
+class Trace:
+    """What `runState` in hooks/scene.ts folds out of a run's events."""
+
+    def __init__(self, events: Sequence[contract.Event]) -> None:
+        super().__init__()
+        self.last_tool = self.denied = self.error = self.result = self.accept = None
+        self.accepted = False
+        self.trail: list[str] = []
+        self.pending = 0
+        for ev in events:
+            if ev.kind in ("think", "text"):
+                self.pending = 0
+            self.fold(ev)
+
+    def settle(self, ev: contract.Event) -> None:
+        self.pending = max(0, self.pending - 1)
+        if ev.kind in ("denied", "error"):
+            setattr(self, ev.kind, ev)
+
+    def fold(self, ev: contract.Event) -> None:
+        if ev.kind == "tool":
+            self.last_tool = ev
+            self.pending += 1
+            self.trail.append(tool_pose(ev.tool or "", ev.arg or ""))
+        elif ev.kind in ("denied", "error", "ok"):
+            self.settle(ev)
+        elif ev.kind == "result":
+            self.result = ev
+        elif ev.kind == "init":  # a resume replays the old result before its own init
+            self.result, self.pending = None, 0
+        elif ev.kind == "accept":
+            self.accept = ev
+        elif ev.kind == "accept_end":
+            self.accept, self.accepted = None, True
+
+
+def recent(ev: contract.Event | None, ms: int, window_ms: int) -> bool:
+    return ev is not None and ms - ev.t < window_ms
+
+
+def running_pose(meta: contract.Meta, events: Sequence[contract.Event], ms: int) -> tuple[str, int]:
+    tr = Trace(events)
+    last, start = (events[-1] if events else None), meta.start * 1000
+    acc_ms = (meta.acc_tmo + 30 if meta.acc_tmo else ACCEPT_S) * 1000
+    testing = tr.accept or (tr.result if tr.result and tr.result.ok and meta.accept and not tr.accepted else None)
+    busy = tr.last_tool and (tr.pending > 0 or last is tr.last_tool or recent(tr.last_tool, ms, 1500))
+    picks: list[tuple[bool, str, int]] = [
+        (recent(testing, ms, acc_ms), "test", testing.t if testing else 0),
+        (tr.result is not None, "think", tr.result.t if tr.result else 0),
+        (bool(meta.resume) and ms - start < RESUMED_MS, "resumed", start),
+        (last is None or ms - start < BOOT_MS, "boot", start),
+        (recent(tr.denied, ms, 4000), "blocked", tr.denied.t if tr.denied else 0),
+        (recent(tr.error, ms, 2500), "error", tr.error.t if tr.error else 0),
+        (bool(busy), tr.trail[-1] if tr.trail else "bash", tr.last_tool.t if tr.last_tool else 0),
+    ]
+    for hit, pose, at in picks:
+        if hit:
+            return pose, at
+    return "think", last.t if last else start
+
+
+def pose_of(
+    meta: contract.Meta, events: Sequence[contract.Event], state: str, end: float, now: float
+) -> tuple[str, int]:
+    """(pose, since ms) of the creature animation. Ported from `runState` in hooks/scene.ts; pose names are
+    the frames/ poses. Finished runs follow the board state: the pane's `ask`/`done`/`failed`, `sleep` once stopped."""
+    if state == "running":
+        return running_pose(meta, events, int(now * 1000))
+    return {"asking": "ask", "ok": "done", "stopped": "sleep"}.get(state, "failed"), int(end * 1000)
+
+
 def worker(meta_file: Path, now: float) -> Json | None:
     base = str(meta_file).removesuffix(".meta")
     try:
@@ -191,6 +299,7 @@ def worker(meta_file: Path, now: float) -> Json | None:
             return None
     events = events_of(base)
     name = meta.name or Path(base).name
+    pose, pose_at = pose_of(meta, events, state, end, now)
     w: Json = {
         "run": Path(base).name,
         "name": name,
@@ -198,6 +307,8 @@ def worker(meta_file: Path, now: float) -> Json | None:
         "provider": str(meta.provider),
         "model": meta.model,
         "state": state,
+        "pose": pose,
+        "poseAt": pose_at,
         "rc": rc,
         "start": meta.start,
         "end": int(end),
@@ -433,15 +544,20 @@ def thread_of(params: Json, env: Mapping[str, str]) -> str:
 
 
 def sprites() -> str:
-    """JSON {role: data URL} of the local think frames; a missing frame leaves its role out."""
+    """JSON {"layout": frames/sheet.json, "sheets": {role: data URL}}: one palette sheet of every animation frame per
+    role. Without the layout or a role's sheet that role keeps no sprite."""
+    try:
+        layout = json.loads((ROOT / "frames" / "sheet.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return json.dumps({"layout": None, "sheets": {}})
     found: dict[str, str] = {}
     for role in SPRITE_ROLES:
         try:
-            data = (ROOT / "frames" / f"{role}-think-0.png").read_bytes()
+            data = (ROOT / "frames" / f"sheet-{role}.png").read_bytes()
         except OSError:
             continue
         found[role] = "data:image/png;base64," + base64.b64encode(data).decode("ascii")
-    return json.dumps(found, separators=(",", ":"))
+    return json.dumps({"layout": layout, "sheets": found}, separators=(",", ":"))
 
 
 def read_resource(params: Json, _env: Mapping[str, str]) -> Json:

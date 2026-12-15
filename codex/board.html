@@ -110,7 +110,7 @@
       .top {
         width: 100%;
         display: grid;
-        grid-template-columns: 34px minmax(0, 1fr) auto 12px;
+        grid-template-columns: 64px minmax(0, 1fr) auto 12px;
         gap: 10px;
         align-items: center;
         text-align: left;
@@ -119,16 +119,13 @@
         font: inherit;
       }
       .avatar {
-        width: 34px;
+        width: 64px;
         height: 34px;
         overflow: hidden;
         text-align: center;
         line-height: 34px;
-      }
-      .avatar img {
-        display: block;
-        height: 100%;
         image-rendering: pixelated;
+        background-repeat: no-repeat;
       }
       .name,
       .step {
@@ -256,6 +253,8 @@
     <script>
       const list = document.getElementById('list')
       const sprites = JSON.parse(document.getElementById('sprites').textContent)
+      const sheets = sprites.sheets || {}
+      const layout = sprites.layout
       const pending = new Map()
       let seq = 0
       let mode = 'inline'
@@ -403,6 +402,45 @@
         refreshCard(w.run)
       }
 
+      // Creature animation: frames come from one sheet per role, picked from the clock, so a card rebuild
+      // or a poll never restarts it. Port of lookAt in hooks/creatures.ts (FRAME_MS 125); the pose comes from the server.
+      const AW = 64
+      const AH = layout ? (AW * layout.h) / layout.w : 0
+      const FRAME_MS = 125
+      if (layout) {
+        const css = document.head.appendChild(document.createElement('style'))
+        css.textContent = Object.keys(sheets)
+          .map((r) => '.spr-' + r + '{background-image:url(' + sheets[r] + ')}')
+          .join('')
+      }
+      function seedOf(run) {
+        let h = 0
+        for (let i = 0; i < run.length; i++) h = (h * 31 + run.charCodeAt(i)) >>> 0
+        return h % 997
+      }
+      function frameIndex(w, now) {
+        const p = layout.poses[w.pose] || layout.poses.think
+        const tick = Math.floor(now / FRAME_MS) + seedOf(w.run)
+        const step = Math.floor(Math.max(0, now - (w.poseAt || now)) / FRAME_MS)
+        const frame = step < p.intro ? step : p.loop ? p.intro + (p.loop > 1 ? tick % p.loop : 0) : p.intro - 1
+        const blink = p.blink && tick % 31 === 0
+        return p.start + frame * (p.blink ? 2 : 1) + (blink ? 1 : 0)
+      }
+      function animate(avatar, w, now) {
+        const i = frameIndex(w, now)
+        if (avatar.dataset.f === String(i)) return
+        avatar.dataset.f = i
+        avatar.style.backgroundPosition = -(i % layout.cols) * AW + 'px ' + -Math.floor(i / layout.cols) * AH + 'px'
+      }
+      function tickAvatars() {
+        if (!layout || document.visibilityState !== 'visible') return
+        const now = Date.now()
+        for (const a of list.querySelectorAll('.avatar[data-run]')) {
+          const c = cards.get(a.dataset.run)
+          if (c) animate(a, c.w, now)
+        }
+      }
+
       function buildCard(w) {
         const open = expanded.has(w.run)
         const card = el('div', 'card ' + w.state + (open ? ' open' : ''))
@@ -411,14 +449,11 @@
         top.onclick = () => toggle(cards.get(w.run).w)
         const avatar = el('span', 'avatar')
         avatar.setAttribute('aria-hidden', 'true')
-        const img = el('img')
-        img.alt = ''
-        img.onerror = () => {
-          avatar.textContent = w.role[0].toUpperCase()
-        }
-        if (sprites[w.role]) {
-          img.src = sprites[w.role]
-          avatar.append(img)
+        if (layout && sheets[w.role]) {
+          avatar.className = 'avatar spr-' + w.role
+          avatar.dataset.run = w.run
+          avatar.style.backgroundSize = layout.cols * AW + 'px ' + Math.ceil(layout.count / layout.cols) * AH + 'px'
+          animate(avatar, w, Date.now())
         } else avatar.textContent = w.role[0].toUpperCase()
         const text = el('span')
         const line = el('span', 'step')
@@ -645,6 +680,7 @@
       setInterval(() => {
         if (document.visibilityState === 'visible') void poll()
       }, 1000)
+      setInterval(tickAvatars, FRAME_MS)
     </script>
   </body>
 </html>
