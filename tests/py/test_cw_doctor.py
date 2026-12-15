@@ -89,3 +89,9 @@ def test_codex_only_doctor_skips_claude_requirements(env: Env) -> None:
     assert "claude" not in checks
     assert "sandbox" not in checks
     assert checks["provider codex"]["level"] == "OK"
+
+
+def test_doctor_checks_role_routes(env: Env) -> None:
+    _, checks = by_name(env, CW_PRIORITY="claude", CW_ROUTING='{"scout":["codex"]}')
+    assert checks["routing.scout"]["detail"] == "codex"
+    assert checks["provider codex"]["level"] == "OK"

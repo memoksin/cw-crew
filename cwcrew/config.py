@@ -3,9 +3,11 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
+
+from cwcrew.routing import Role
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -14,6 +16,7 @@ ENV_PREFIX = "CW_"
 PRIVATE_SETTINGS = "cw.json can contain secrets. Use cw config get [key] for masked settings."
 SETTINGS_REFERENCE = re.compile(r"(?<![\w.-])cw\.json(?![\w.-])", re.IGNORECASE)
 PROVIDERS = ("agy", "codex", "api", "claude")
+RoleOrders = tuple[tuple[str, tuple[str, ...]], ...]
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 TEST_PATHS = ("tests/", "test/", "__tests__/", "spec/", "test_*", "*_test.*", "*.test.*", "*.spec.*")
 
@@ -103,6 +106,7 @@ class Config:
     """Every setting the cw commands read. "" / None / () mean unset: the caller derives the bash default."""
 
     priority: tuple[str, ...] = field(default=("claude",), metadata={"spec": _Spec("priority")})
+    routing: RoleOrders = field(default=(), metadata={"spec": _Spec("routing")})
     priority_set: bool = False  # derived by load(): the order came from CW_PRIORITY or a cw.json, not the default
     codex: bool = _bool(default=False)
     escalate: bool = _bool(default=False)
@@ -156,6 +160,13 @@ class Config:
     sandbox_exclude: tuple[str, ...] = _list(
         ("swift build", "swift build *", "swift test", "swift test *"), keep_empty=True
     )
+
+    def for_role(self, role: str) -> Config:
+        order = dict(self.routing).get(role)
+        return replace(self, priority=order, priority_set=True) if order else self
+
+    def active_providers(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(p for role in Role for p in self.for_role(role).priority))
 
 
 def field_kind(name: str) -> str:
@@ -223,17 +234,29 @@ def _sandbox(val: object, where: str) -> SandboxSetting:
     return SandboxSetting(base, subs)
 
 
-def _sandbox_env(raw: str, where: str) -> SandboxSetting:
+def _role_orders(val: object, where: str) -> RoleOrders:
+    if not isinstance(val, dict):
+        raise _err(where, "expected a role-to-provider object")
+    orders: list[tuple[str, tuple[str, ...]]] = []
+    for role, providers in cast("dict[str, object]", val).items():
+        if role not in tuple(Role):
+            raise _err(where, "expected scout, coder or reviewer")
+        key = f"{where}.{role}"
+        orders.append((role, _parse_providers(_str_list(providers, key), key)))
+    return tuple(orders)
+
+
+def _object_env(spec: _Spec, raw: str, where: str) -> object:
     try:
         doc = cast("object", json.loads(raw))
     except json.JSONDecodeError as e:
         raise _err(where, f"not valid JSON ({e.msg} at column {e.colno})") from e
-    return _sandbox(doc, where)
+    return _from_json(spec, doc, where)
 
 
 def _from_env(spec: _Spec, raw: str, where: str) -> object:
-    if spec.kind == "sandbox":
-        return _sandbox_env(raw, where)
+    if spec.kind in ("sandbox", "routing"):
+        return _object_env(spec, raw, where)
     if spec.kind == "priority":
         parts = raw.split(":")
         if "" in parts:
@@ -255,12 +278,13 @@ def _from_env(spec: _Spec, raw: str, where: str) -> object:
 
 
 def _from_json(spec: _Spec, val: object, where: str) -> object:
+    if spec.kind == "routing":
+        return _role_orders(val, where)
     if spec.kind == "sandbox":
         return _sandbox(val, where.removesuffix(": sandbox"))
-    if spec.kind == "priority":
-        return _parse_providers(_str_list(val, where), where)
-    if spec.kind == "list":
-        return tuple(_str_list(val, where))
+    if spec.kind in ("list", "priority"):
+        items = _str_list(val, where)
+        return _parse_providers(items, where) if spec.kind == "priority" else tuple(items)
     if spec.kind == "bool":
         if not isinstance(val, bool):
             raise _err(where, "expected true or false")
@@ -369,7 +393,7 @@ def parse_env_var(var: str, raw: str) -> tuple[str, object] | None:
     if not got:
         return None
     ((name, val),) = got.items()
-    if _SPECS[name].kind == "sandbox":
+    if _SPECS[name].kind in ("sandbox", "routing"):
         return name, cast("object", json.loads(raw))
     if isinstance(val, tuple):
         return name, list(cast("tuple[str, ...]", val))
@@ -393,6 +417,8 @@ def check_key(key: str, scope: str) -> None:
         msg = f"{where}: {top} is read from {only} only. Set it there; see: cw help config"
         raise ConfigError(msg)
     if not rest:
+        return
+    if top == "routing" and len(rest) == 1 and rest[0] in tuple(Role):
         return
     if top != "sandbox":
         raise _err(where, f"{key!r}: {top} has no sub-keys")
@@ -445,20 +471,32 @@ def merge_sandbox(low: SandboxSetting, high: SandboxSetting) -> SandboxSetting:
     return SandboxSetting(_merge_layer(low.base, high.base), tuple(provs.items()))
 
 
+def role_sources(layers: tuple[tuple[str, dict[str, object]], ...]) -> dict[str, tuple[str, tuple[str, ...]]]:
+    """A higher layer's general order supersedes all lower role overrides."""
+    routes: dict[str, tuple[str, tuple[str, ...]]] = {}
+    for source, layer in layers:
+        for role, order in cast("RoleOrders", layer.get("routing", ())):
+            _ = routes.setdefault(role, (source, order))
+        if "priority" in layer:
+            break
+    return routes
+
+
 def load(
     env: Mapping[str, str], user_json: str | None, project_json: str | None, session_json: str | None = None
 ) -> Config:
     """Merge session, env, project cw.json, user cw.json and defaults; the first source that sets a key wins
     (`sandbox` merges key by key across session, env and user)."""
-    layers = [layer for _, layer in read_layers(env, user_json, project_json, session_json)]
+    layers = read_layers(env, user_json, project_json, session_json)
     merged: dict[str, object] = {}
     sandbox = SandboxSetting()
-    for layer in reversed(layers):
+    for _, layer in reversed(layers):
         if "sandbox" in layer:
             sandbox = merge_sandbox(sandbox, cast("SandboxSetting", layer["sandbox"]))
         merged.update(layer)
     merged["sandbox"] = sandbox
-    merged["priority_set"] = any("priority" in layer for layer in layers)
+    merged["routing"] = tuple((role, order) for role, (_, order) in role_sources(layers).items())
+    merged["priority_set"] = "priority" in merged
     if not merged["priority_set"]:
         if merged.get("codex") is True:
             merged["priority"] = ("codex", "claude")

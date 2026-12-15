@@ -37,6 +37,8 @@ def _fail(msg: str) -> NoReturn:
 def _from_env_form(key: str, raw: str) -> object:
     """VALUE as the env var of that key reads it, as a JSON value (validation happens on the whole file)."""
     top, *rest = key.split(".")
+    if top == "routing" and rest:
+        return raw.split(":")
     if rest:
         last = rest[-1]
         kind = "list" if last in LIST_KEYS else "bool" if last in BOOL_KEYS else "str"
@@ -206,6 +208,11 @@ def _sandbox_dict(setting: config.SandboxSetting) -> dict[str, object]:
 def _get_one(cfg: config.Config, layers: dict[str, str], key: str) -> str:
     top, *rest = key.split(".")
     layer = layers.get(top)
+    if top == "routing":
+        if rest:
+            order = cfg.for_role(rest[0]).priority
+            return f"{key} = {':'.join(order)}  [{layers.get(key, 'priority')}]"
+        return f"routing = {json.dumps(dict(cfg.routing))}  [{layer or 'default'}]"
     if top == "sandbox":
         layer = layer or "default"
         node: object = _sandbox_dict(cfg.sandbox)
@@ -224,9 +231,16 @@ def _get_one(cfg: config.Config, layers: dict[str, str], key: str) -> str:
 def _get(src: config.Sources, key: str | None) -> None:
     cfg = config.load(src.env, src.user, src.project, src.session)
     layers: dict[str, str] = {}
-    for name, doc in reversed(config.read_layers(src.env, src.user, src.project, src.session)):
+    documents = config.read_layers(src.env, src.user, src.project, src.session)
+    for name, doc in reversed(documents):
         for k in doc:
-            layers[k] = f"{name}+{layers[k]}" if k == "sandbox" and k in layers else name
+            if k != "routing":
+                layers[k] = f"{name}+{layers[k]}" if k == "sandbox" and k in layers else name
+    routes = config.role_sources(documents)
+    for role, (source, _) in routes.items():
+        layers[f"routing.{role}"] = source
+    if routes:
+        layers["routing"] = "+".join(dict.fromkeys(source for source, _ in routes.values()))
     if key is not None:
         config.check_key(key, "get")
         out(_get_one(cfg, layers, key) + "\n")
@@ -344,8 +358,8 @@ def run(argv: Sequence[str]) -> int:
     elif verb == "set":
         _set(src, args[0], args[1], scope or "user")
     else:
-        if "." in args[0] and args[0].split(".")[0] != "sandbox":
-            _fail(f"{args[0]!r}: only sandbox has sub-keys")
+        if "." in args[0]:
+            config.check_key(args[0], "get")
         _unset(src, args[0], scope or "user")
     return 0
 

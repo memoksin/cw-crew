@@ -207,6 +207,30 @@ def test_key_is_masked_in_set_and_get(env: Env) -> None:
         assert "***" in result.out
 
 
+def test_role_order_uses_config_commands_and_dry_run(env: Env) -> None:
+    assert cfg(env, "set", "routing.coder", "api:claude").rc == OK
+    assert cfg(env, "set", "--project", "routing.scout", "claude").rc == OK
+    assert cfg(env, "get", "routing.coder").out.strip() == "routing.coder = api:claude  [user]"
+    assert "scout" in cfg(env, "get", "routing").out
+    assert order(env) == "api:claude"
+    assert cfg(env, "set", "routing.scout", "bogus").rc == USAGE
+    assert cfg(env, "unset", "routing.coder").rc == OK
+    assert order(env) == "claude"
+
+
+def test_role_order_drives_real_worker_selection_and_allows_forcing(env: Env) -> None:
+    put(user_json(env), '{"priority":["claude"],"routing":{"scout":["codex"]}}')
+    r = env.run("cw", "scout", stdin="read")
+    assert r.rc == OK, r.err
+    assert "provider=codex" in r.err
+    forced = env.run("cw", "scout", "-P", "claude", stdin="read")
+    assert forced.rc == OK, forced.err
+    assert "provider=claude" in forced.err
+    coder = env.run("cw", "coder", stdin="edit")
+    assert coder.rc == OK
+    assert "provider=claude" in coder.err
+
+
 def test_settings_cannot_be_inlined_into_worker_tasks(env: Env) -> None:
     put(project_json(env), '{"api_key":"private-test-value"}')
     path = str(project_json(env))

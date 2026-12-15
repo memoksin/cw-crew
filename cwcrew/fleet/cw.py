@@ -1347,7 +1347,7 @@ def build_plan(argv: Sequence[str]) -> tuple[Plan, Prober]:
     o = parse_args(argv)
     validate(o, dict(os.environ))
     try:
-        cfg = config.current()
+        cfg = config.current().for_role(o.role)
     except config.ConfigError as e:
         raise Stop(USAGE_RC, f"cw: {e}") from e
     schema = compact_schema(o)

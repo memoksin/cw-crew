@@ -96,9 +96,10 @@ def sandbox_check(plat: str = sys.platform, which: Callable[[str], str | None] =
 
 def provider_checks(cfg: config.Config, logdir: Path, home: Path) -> list[Check]:
     """The order, then one line per provider in it, from the same readings routing uses."""
-    order = tuple(routing.Provider(p) for p in cfg.priority)
+    order = tuple(routing.Provider(p) for p in cfg.active_providers())
     source = "CW_PRIORITY or cw.json" if cfg.priority_set else "default"
     checks = [_ok("priority", f"{':'.join(cfg.priority)} ({source})")]
+    checks.extend(_ok(f"routing.{role}", ":".join(names)) for role, names in cfg.routing)
     request = routing.Request(role=routing.Role.SCOUT, level=1, priority=order)
     prober = Prober(cfg, logdir, home, codex_max=cfg.codex_max if cfg.codex_max is not None else 100)
     unread: set[routing.Provider] = set()
@@ -168,7 +169,7 @@ def run_checks(env: dict[str, str] | None = None, cwd: Path | None = None, home:
         cfg = config.current(env=env, cwd=cwd, home=home)
     except config.ConfigError as e:
         return [*checks, _fail("config", f"{e}; fix that setting")]
-    if {"claude", "api"}.intersection(cfg.priority):
+    if {"claude", "api"}.intersection(cfg.active_providers()):
         checks.append(tool_check("claude", "install Claude Code (https://claude.com/claude-code)"))
         checks.append(sandbox_check())
     checks.append(_ok("config", "env and cw.json parse"))

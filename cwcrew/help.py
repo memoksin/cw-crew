@@ -20,6 +20,7 @@ HELP_FLAGS: Final = ("-h", "--help")
 
 MEANING: Final[dict[str, str]] = {
     "priority": "provider order, ':' list (env) or list (cw.json), e.g. codex:api:claude; first usable wins",
+    "routing": "JSON object of provider lists by role. A higher layer's priority overrides lower routes",
     "codex": "without a priority, 0 selects claude and 1 selects codex:claude",
     "escalate": "1 = a coder whose acceptance fails is resumed once with effort raised one level (-X)",
     "rules": "0 = do not inject the repo's AGENTS.md / CLAUDE.md into the worker prompt",
@@ -127,6 +128,7 @@ def config_text() -> str:
     )
     examples = [
         "  cw config set priority api:claude --session    # this chat only",
+        "  cw config set routing.scout codex:claude",
         "  cw config set --project mode lean",
         "  cw config migrate --dry-run",
         "  cw config set sandbox.network true",
@@ -196,7 +198,8 @@ cw scout|coder|reviewer [options] < task
 """
 
 PROVIDERS: Final = """\
-Order: CW_PRIORITY (colon list, e.g. codex:api:claude) or `priority` in cw.json;
+Order: CW_ROUTING or `routing` sets per-role lists. Within each layer, a role
+order wins over CW_PRIORITY (colon list, e.g. codex:api:claude) or `priority`;
 default `codex` in Codex, `claude` elsewhere. cw uses the first provider that is usable now (installed, key
 present, quota left) and can serve the role/tier. -P overrides for one run.
 `cw doctor` shows what is usable; `cw scout -n` shows the pick.

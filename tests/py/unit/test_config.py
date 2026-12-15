@@ -86,6 +86,25 @@ def test_priority_modes() -> None:
     assert load({"CW_CODEX": "0"}, None, json.dumps({"codex": True})).priority == ("claude",)
 
 
+def test_role_routes_merge_by_role_until_higher_priority_overrides() -> None:
+    user = '{"priority":["claude"],"routing":{"scout":["api"],"coder":["codex"]}}'
+    project = '{"routing":{"coder":["claude","api"]}}'
+    cfg = load({"CW_ROUTING": '{"reviewer":["codex"]}'}, user, project)
+    assert dict(cfg.routing) == {"scout": ("api",), "coder": ("claude", "api"), "reviewer": ("codex",)}
+    assert cfg.for_role("coder").priority == ("claude", "api")
+    assert load({"CW_PRIORITY": "claude"}, user, project).routing == ()
+    session = '{"priority":["api"],"routing":{"coder":["codex"]}}'
+    cfg = load({"CW_PRIORITY": "claude"}, user, project, session)
+    assert cfg.for_role("scout").priority == ("api",)
+    assert cfg.for_role("coder").priority == ("codex",)
+
+
+@pytest.mark.parametrize("bad", ['{"unknown":["claude"]}', '{"scout":[]}', '{"coder":["bad"]}', "[]", "invalid"])
+def test_invalid_role_orders_are_rejected(bad: str) -> None:
+    with pytest.raises(ConfigError, match="CW_ROUTING"):
+        _ = load({"CW_ROUTING": bad}, None, None)
+
+
 @pytest.mark.parametrize("val", ["gpt", "claude:", "claude::api", ":claude"])
 def test_bad_priority(val: str) -> None:
     with pytest.raises(ConfigError, match="CW_PRIORITY"):

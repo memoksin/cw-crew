@@ -198,7 +198,8 @@ List values are separated like `PATH`: `:`, or `;` on Windows.
 | `CW_TEST_PATHS` | `tests/:test/:__tests__/:spec/:test_*:*_test.*:*.test.*:*.spec.*` | list of patterns marking a test file: `dir/` matches any directory segment, a pattern without `/` is a glob on the basename, any other a glob on the whole path. Env or `~/.config/cw-crew/cw.json` only: a repo cannot narrow it |
 | `CW_CODEX` | unset | `0` selects Claude when no order is set. `1` = shorthand for `CW_PRIORITY=codex:claude` when no order is set (scouts run `luna`, coders and reviewers `sol`). **Tasks and the files workers read go to OpenAI** |
 | `CW_CODEX_MAX` | 100 | percent used (5h or weekly) at which Codex is skipped for the next provider; 100 means use Codex until the limit is fully spent |
-| `CW_PRIORITY` | `codex` in Codex, otherwise `claude` | colon-separated provider order, e.g. `codex:api:claude`, or `priority` (a list) in `cw.json`; cw uses the first available provider. The only routing mode |
+| `CW_PRIORITY` | `codex` in Codex, otherwise `claude` | colon-separated provider order, e.g. `codex:api:claude`, or `priority` (a list) in `cw.json`. cw uses the first available provider |
+| `CW_ROUTING` | unset | JSON object mapping `scout`, `coder` or `reviewer` to provider lists. Example `{"scout":["codex","claude"]}` |
 | `CW_AGY_HOME` | `~/.claude/cw-agy` | agy home for the `agy` provider (Gemini on the Antigravity CLI): symlinks to your HOME plus cw's own agents. **Tasks and the files workers read go to Google**; agy tool commands keep the network |
 | `CW_AGY_MODEL` | `gemini-4-hydrogen` | agy model base; cw adds the effort (`-low` … `-xhigh`) |
 | `CW_AGY_MIN` | 2 | Gemini quota percent left below which agy is skipped |
@@ -238,6 +239,8 @@ Sandbox: every provider gets the same OS box from `sandbox` (cw.json or `CW_SAND
 
 Keep settings in `cw.json`, not in `~/.claude/settings.json` `env`: project `.cw-crew/cw.json`, user `~/.config/cw-crew/cw.json`. `CW_*` env stays as an override, and it beats both files, so a value kept in `settings.json` `env` cannot be changed from a chat. Order: session file, env, project file, user file, default. Unknown keys are an error.
 
+For each role, cw checks session, environment, project and user settings in that order. Within a layer, `routing.<role>` wins over `priority`. A higher layer's `priority` overrides all lower role orders. Use `-P` for one run. A resumed session still needs a compatible provider.
+
 If the new file is absent, cw reads the old `.claude/cw.json` in that scope (home or repo). The first edit saves the full settings for that scope at the new path and leaves the old file untouched. Once the new file exists, cw ignores the old one. Update both plugins before editing settings so both use the same file.
 
 `cw config` reads and changes them (`cw help config`):
@@ -248,6 +251,9 @@ cw config set --project mode lean              # <repo>/.cw-crew/cw.json
 cw config set sandbox.network true             # dotted keys reach the sandbox object
 cw config set --session priority claude        # this session only
 cw config get priority                         # effective value and its layer
+cw config set routing.scout codex:claude       # prefer Codex for scouts
+cw config get routing.scout                    # effective order for this role
+cw config unset routing.scout                  # inherit again
 cw config unset --session priority
 cw config migrate [--dry-run]                  # move CW_* out of ~/.claude/settings.json env into cw.json
 ```

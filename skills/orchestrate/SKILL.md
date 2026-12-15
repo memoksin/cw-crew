@@ -42,7 +42,7 @@ The rules below are gates the work must pass, not steps to dictate to workers. D
 
 ## Provider priority (`CW_PRIORITY` or `priority` in cw.json)
 
-Check once per session with `cw config get priority`. Codex threads default to `codex`, other shells to `claude`. cw picks the provider; the lead picks only the level with `-M`:
+Check the default with `cw config get priority` and role overrides with `cw config get routing`. Codex threads default to `codex`, other shells to `claude`. cw picks the provider; the lead picks only the level with `-M`:
 
 | Level | Names |
 |---|---|
