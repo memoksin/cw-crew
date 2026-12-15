@@ -135,3 +135,11 @@ def test_cwls_state_words(tmp_path: Path) -> None:
     assert state(base, "[cw ASK sid=s1 q=x]\n") == "QUESTION(answered)"  # no .ask file: closed
     put((logs / "r.ask"), "q")
     assert state(base, "[cw PERM sid=s1 req=x]\n") == "PERMISSION"
+
+
+def test_live_test_review_is_not_the_coder_result(tmp_path: Path) -> None:
+    log = tmp_path / "coder.err"
+    put(log, "[cw reviewer m rc=0 sid=test 1s log=review.json]\n")
+    put(tmp_path / "coder.pid", str(os.getpid()))
+    assert ls.describe(log, [], tmp_path)[0] == "running"
+    assert wait.sweep(tmp_path, 100) == (False, 1)

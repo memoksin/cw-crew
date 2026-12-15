@@ -13,8 +13,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from cwcrew import config, contract
-from cwcrew.fleet.ls import worker_alive
-from cwcrew.fleet.open import read_text
+from cwcrew.fleet.ls import fleet_result, worker_alive
+from cwcrew.fleet.open import answered, archive_of, read_text, resumes, slot_owner
 from cwcrew.fleet.wait import POLL_SECONDS
 from cwcrew.out import err, out
 
@@ -28,46 +28,76 @@ STARTED = re.compile(r"started ([A-Za-z0-9._-]+) \(pid ([0-9]+)\) in ")
 WATCH_SECONDS = 3600
 
 
-def owner(line: str | None) -> str:
-    log = contract.log_base(line) if line else None
-    if log is None:
-        return ""
+def claim(marker: Path) -> bool:
+    """Only one concurrent hook can claim a notice."""
     try:
-        return contract.parse_meta(Path(f"{log}.meta").read_text(encoding="utf-8")).session
-    except (OSError, contract.ContractError):
+        marker.touch(exist_ok=False)
+    except FileExistsError:
+        return False
+    return True
+
+
+def question_notice(err_file: Path, line: str, log_dir: Path, session: str) -> str:
+    log = contract.log_base(line)
+    sid, role = contract.line_sid(line), contract.last_role(line)
+    if log is None or not config.safe_session_id(sid) or role is None:
         return ""
+    run = Path(log).name
+    active, archived = (d / f"{run}.ask" for d in (log_dir, archive_of(log_dir)))
+    if active.with_suffix(".closed").exists() or archived.with_suffix(".closed").exists():
+        return ""
+    ask_file = active if active.is_file() else archived
+    try:
+        ask = contract.parse_ask(read_text(ask_file))
+    except contract.ContractError:
+        return ""
+    if ask.kind is not contract.AskKind.QUESTION or answered(sid, err_file, resumes(log_dir, session)):
+        return ""
+    if not claim(err_file.with_suffix(".question-notified")):
+        return ""
+    name = err_file.stem
+    return (
+        f"Worker {name} asks (QUESTION): {ask.text}\n"
+        "Answer from the task spec, code or context if clear. Otherwise ask the user, then wait for their answer. "
+        f'Resume the same worker with `cwgo -d {name}.fix {role} -r {sid} <<< "ANSWER: ..."`.'
+    )
 
 
-def watch(event: Mapping[str, object], fleet: Path, sids: set[str]) -> str | None:
+def watch(event: Mapping[str, object], fleet: Path, session: str, log_dir: Path) -> str | None:
     """Follow only slots announced by this command. A single hook can return context once."""
     # Codex may wrap stdout in a tool result. Never use an output-supplied directory.
     pending = dict(STARTED.findall(json.dumps(event.get("tool_response"))))
     deadline = time.monotonic() + WATCH_SECONDS
     while pending and time.monotonic() < deadline:
         for name, pid in list(pending.items()):
-            base = fleet / name
-            if read_text(fleet / f"{name}.pid").strip() != pid:
+            f = fleet / f"{name}.err"
+            if read_text(f.with_suffix(".pid")).strip() != pid or any(
+                f.with_suffix(suffix).exists() for suffix in (".seen", ".woke", ".post-notified")
+            ):
                 del pending[name]
                 continue
-            if (fleet / f"{name}.seen").exists() or (fleet / f"{name}.woke").exists():
-                del pending[name]
+            text = read_text(f)
+            line = fleet_result(f.with_suffix(""), text)
+            owner = slot_owner(f, text)
+            if owner in ("", session) and line is None and worker_alive(f.with_suffix("")):
                 continue
-            line = contract.last_result_line(read_text(fleet / f"{name}.err"))
             if line is None:
-                if worker_alive(base):
-                    continue
-                line = contract.last_result_line(read_text(fleet / f"{name}.err"))
-            if owner(line) in sids:
-                return f"cw worker {name} finished. If still unreported, collect reports with cwwait."
+                text = read_text(f)
+                line = fleet_result(f.with_suffix(""), text)
+                owner = slot_owner(f, text)
+            if line is not None and owner == session and claim(f.with_suffix(".post-notified")):
+                return question_notice(f, line, log_dir, session) or (
+                    f"cw worker {name} finished. If still unreported, collect reports with cwwait."
+                )
             del pending[name]
         if pending:
             time.sleep(POLL_SECONDS)
     return None
 
 
-def finished(fleet: Path, sids: set[str]) -> list[tuple[str, str, Path]]:
-    """Finished unreported workers of this lead as (name, status line, woke marker); running ones are skipped."""
-    done: list[tuple[str, str, Path]] = []
+def finished(fleet: Path, session: str, log_dir: Path) -> list[tuple[str, str, str]]:
+    """Claim Stop notices for finished, unreported workers of this lead."""
+    done: list[tuple[str, str, str]] = []
     now = time.time()
     for f in sorted(fleet.glob("*.err")):
         base = Path(str(f).removesuffix(".err"))
@@ -79,19 +109,20 @@ def finished(fleet: Path, sids: set[str]) -> list[tuple[str, str, Path]]:
         if Path(f"{base}.seen").exists() or Path(f"{base}.woke").exists():
             continue
         text = read_text(f)
-        line = contract.last_result_line(text)
+        line = fleet_result(f.with_suffix(""), text)
         if line is None and worker_alive(base):
             continue
         if line is None:  # the worker may have written its result between the read and the liveness check
             text = read_text(f)
-            line = contract.last_result_line(text)
-        # Stop also recovers early failures with no run metadata.
-        if (sid := owner(line)) and sids and sid not in sids:
+            line = fleet_result(f.with_suffix(""), text)
+        # Stop also recovers early failures from the owner written by cwgo before launch.
+        if slot_owner(f, text) != session or not claim(f.with_suffix(".woke")):
             continue
+        question = question_notice(f, line, log_dir, session) if line is not None else ""
         if line is None:
             last = text.removesuffix("\n").split("\n")[-1] if text else ""
             line = f"DIED without a result: {last}"
-        done.append((base.name, line[:INFO_MAX], Path(f"{base}.woke")))
+        done.append((base.name, line[:INFO_MAX], question))
     return done
 
 
@@ -104,31 +135,34 @@ def decide(event: Mapping[str, object], env: Mapping[str, str]) -> dict[str, obj
             return {}
     elif event.get("hook_event_name", "Stop") != "Stop" or event.get("stop_hook_active"):
         return {}
-    cfg = config.current_for("CW_FLEET", "CW_LOG_DIR")
-    fleet = config.fleet_dir(cfg, Path(str(event.get("cwd") or ".")))
+    cwd = Path(str(event.get("cwd") or ".")).resolve()
+    event_sid = event.get("session_id")
+    sid = env.get("CODEX_THREAD_ID") or (event_sid if isinstance(event_sid, str) else "")
+    if not sid:
+        return {}
+    cfg = config.current_for("CW_FLEET", "CW_LOG_DIR", env={**env, "CODEX_THREAD_ID": sid}, cwd=cwd)
+    fleet = cwd / config.fleet_dir(cfg, cwd)
     if not fleet.is_dir():
         return {}
-    sids = {s for s in (str(event.get("session_id") or ""), env.get("CODEX_THREAD_ID", "")) if s}
+    log_dir = cwd / config.log_dir(cfg)
     if post:
-        message = watch(event, fleet, sids) if sids else None
-        if not message:
-            return {}
-        return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": message}}
-    return stop_response(fleet, sids)
+        message = watch(event, fleet, cfg.lead_session, log_dir)
+        return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": message}} if message else {}
+    return stop_response(fleet, cfg.lead_session, log_dir)
 
 
-def stop_response(fleet: Path, sids: set[str]) -> dict[str, object]:
-    done = finished(fleet, sids)
+def stop_response(fleet: Path, session: str, log_dir: Path) -> dict[str, object]:
+    done = finished(fleet, session, log_dir)
     if not done:
         return {}
-    for _name, _line, marker in done:
-        _ = marker.write_text("", encoding="utf-8", newline="\n")
     names = ", ".join(n for n, _l, _m in done)
     lines = "\n".join(f"- {n}: {ln}" for n, ln, _m in done)
+    questions = "".join(f"\n{q}\n" for _, _, q in done if q)
     reason = (
         f"cw worker(s) finished: {names}.\n{lines}\n"
         "Read the reports now with `cwwait` (outside the Codex sandbox; it prints each finished report and open "
         "questions, and marks them seen), then verify and continue."
+        f"{questions}"
     )
     return {"decision": "block", "reason": reason}
 

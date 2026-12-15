@@ -9,8 +9,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from cwcrew import config, contract, platform
-from cwcrew.fleet.ls import worker_alive
-from cwcrew.fleet.open import open_requests, read_text
+from cwcrew.fleet.ls import fleet_result, worker_alive
+from cwcrew.fleet.open import open_requests, read_text, visible
 from cwcrew.out import err, out
 
 if TYPE_CHECKING:
@@ -59,7 +59,7 @@ def wait_files(files: Sequence[str], limit: int, fleet: Path) -> int:
     while True:
         for name in files:
             text = read_text(Path(name))
-            if contract.last_result_line(text) is not None:
+            if fleet_result(Path(name).with_suffix(""), text) is not None:
                 path = Path(name)
                 show(path.name.removesuffix(".err"), text, Path(str(path).removesuffix(".err") + ".out"), limit)
                 # An explicit log outside the fleet is a read-only input.
@@ -69,17 +69,19 @@ def wait_files(files: Sequence[str], limit: int, fleet: Path) -> int:
         time.sleep(POLL_SECONDS)
 
 
-def sweep(fleet: Path, limit: int) -> tuple[bool, int]:
+def sweep(fleet: Path, limit: int, session: str = "") -> tuple[bool, int]:
     """One pass over the unreported workers: (reported any, still running)."""
     reported, running = False, 0
     for f in sorted(fleet.glob("*.err")):
+        if not visible(f, session):
+            continue
         base = str(f).removesuffix(".err")
         name = Path(base).name
         seen = Path(f"{base}.seen")
         if seen.exists():
             continue
         text = read_text(f)
-        if contract.last_result_line(text) is None and worker_alive(Path(base)):
+        if fleet_result(Path(base), text) is None and worker_alive(Path(base)):
             running += 1
             continue
         if contract.last_result_line(text) is None:
@@ -101,12 +103,16 @@ def main(argv: Sequence[str]) -> int:
     cfg = config.current_for("CW_FLEET", "CW_LOG_DIR")
     fleet = config.fleet_dir(cfg)
     if argv:
-        files = [a if a.endswith(".err") else str(fleet / f"{a}.err") for a in argv]
-        missing = [f for f in files if not Path(f).is_file()]
+        paths = [Path(a) if a.endswith(".err") else fleet / f"{a}.err" for a in argv]
+        missing = [
+            str(p)
+            for a, p in zip(argv, paths, strict=True)
+            if not p.is_file() or not visible(p, cfg.lead_session) or (not a.endswith(".err") and p.parent != fleet)
+        ]
         if missing:
             err(f"cwwait: no such worker file: {', '.join(missing)}. Pass a fleet NAME or NAME.err; see: cwls")
             return 2
-        return wait_files(files, WAIT_REPORT, fleet)
+        return wait_files([str(p) for p in paths], WAIT_REPORT, fleet)
     if not fleet.is_dir():
         err(
             f"cwwait: no fleet at {fleet}. Start a worker with `cwgo NAME ROLE`, or point CW_FLEET at the right dir; "
@@ -115,10 +121,10 @@ def main(argv: Sequence[str]) -> int:
         return 2
     log_dir = config.log_dir(cfg)
     while True:
-        reported, running = sweep(fleet, WAIT_REPORT)
+        reported, running = sweep(fleet, WAIT_REPORT, cfg.lead_session)
         if reported:
             out(f"(still running: {running})\n")
-            pending = open_requests(fleet, log_dir)
+            pending = open_requests(fleet, log_dir, cfg.lead_session)
             if pending:
                 out("\n=== OPEN QUESTIONS / PERMISSIONS — answer before anything else:\n")
                 out("\n".join(pending) + "\n")

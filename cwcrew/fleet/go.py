@@ -380,7 +380,7 @@ def open_request_hint(n: str, errfile: Path) -> str:
     )
 
 
-def start(opts: Options, fleet: Path) -> tuple[str, subprocess.Popen[str]]:
+def start(opts: Options, fleet: Path, session: str) -> tuple[str, subprocess.Popen[str]]:
     try:
         fleet.mkdir(parents=True, exist_ok=True)
     except OSError as e:
@@ -392,6 +392,8 @@ def start(opts: Options, fleet: Path) -> tuple[str, subprocess.Popen[str]]:
     except BaseException:
         task.unlink(missing_ok=True)
         raise
+    if session:
+        _ = (fleet / f"{n}.owner").write_text(f"{session}\n", encoding="utf-8", newline="\n")
     _ = (fleet / f"{n}.pid").write_text(f"{os.getpid()}\n", encoding="utf-8", newline="\n")
     with task.open("rb") as fi, (fleet / f"{n}.out").open("wb") as fo, (fleet / f"{n}.err").open("wb") as fe:
         proc = plat.spawn(selfcall.argv("cw", *opts.args), env=selfcall.env({**os.environ, "CW_NAME": n}),
@@ -444,7 +446,7 @@ def run(argv: Sequence[str]) -> int:
             raise GoError(msg)
         root = top
     fleet = config.fleet_dir(cfg)
-    n, proc = start(opts, fleet)
+    n, proc = start(opts, fleet, cfg.lead_session)
     if opts.detach:
         return 0
     rc = exit_code(proc.wait())

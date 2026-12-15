@@ -116,7 +116,7 @@ def test_config_topic_covers_every_config_field() -> None:
     assert set(help_.MEANING) == set(field_names(Config))
     for name in field_names(Config):
         assert f"{ENV_PREFIX + name.upper()} ({name})" in text
-    assert {f.name for f in fields(Config)} - set(field_names(Config)) == {"priority_set"}
+    assert {f.name for f in fields(Config)} - set(field_names(Config)) == {"priority_set", "lead_session"}
 
 
 def test_config_topic_shows_defaults() -> None:

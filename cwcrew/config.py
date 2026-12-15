@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -133,6 +134,7 @@ class Config:
     mode: str = _choice("strict", "strict", "lean")
     log_dir: str = _str()
     fleet: str = _str()
+    lead_session: str = ""  # derived by load(): owner of the default fleet
     wt_root: str = _str()
 
     max_turns: int = _int(80)
@@ -500,6 +502,7 @@ def load(
     merged["sandbox"] = sandbox
     merged["routing"] = tuple((role, order) for role, (_, order) in role_sources(layers).items())
     merged["priority_set"] = "priority" in merged
+    merged["lead_session"] = session_id(env) or ""
     if not merged["priority_set"]:
         if merged.get("codex") is True:
             merged["priority"] = ("codex", "claude")
@@ -586,9 +589,10 @@ def current(env: Mapping[str, str] | None = None, cwd: Path | None = None, home:
     return load(s.env, s.user, s.project, s.session)
 
 
-def current_for(*prefixes: str) -> Config:
+def current_for(*prefixes: str, env: Mapping[str, str] | None = None, cwd: Path | None = None) -> Config:
     """`current()` seeing only the CW_* env settings a command reads: a bad unrelated one cannot break it."""
-    return current(env={k: v for k, v in os.environ.items() if k.startswith(prefixes) or k in SESSION_VARS})
+    env = os.environ if env is None else env
+    return current(env={k: v for k, v in env.items() if k.startswith(prefixes) or k in SESSION_VARS}, cwd=cwd)
 
 
 def box(cfg: Config, provider: str) -> Box:
@@ -611,9 +615,13 @@ def log_dir(cfg: Config, home: Path | None = None) -> Path:
 
 
 def fleet_dir(cfg: Config, cwd: Path | None = None, home: Path | None = None) -> Path:
-    """`CW_FLEET`, else ~/.claude/cw-runs/fleet/<name of the repo root, else of the cwd> (never under CW_LOG_DIR)."""
+    """`CW_FLEET`, else a fleet under ~/.claude/cw-runs scoped to the lead and checkout when known."""
     if cfg.fleet:
         return Path(cfg.fleet)
-    here = Path.cwd() if cwd is None else cwd
+    here = Path.cwd() if cwd is None else cwd.resolve()
     root = project_root(here) or here
-    return (Path.home() if home is None else home) / ".claude" / "cw-runs" / "fleet" / root.name
+    fleet = (Path.home() if home is None else home) / ".claude" / "cw-runs" / "fleet" / root.name
+    if not cfg.lead_session:
+        return fleet
+    key = json.dumps([str(root), cfg.lead_session])
+    return fleet / hashlib.sha256(key.encode()).hexdigest()
