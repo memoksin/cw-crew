@@ -138,6 +138,7 @@ class Readings:
     api: ApiReading = field(default_factory=lambda: ApiReading(key_present=False))
     claude: ClaudeModels = field(default_factory=ClaudeModels)
     now: float = 0
+    claude_installed: bool = True
 
 
 @dataclass(frozen=True)
@@ -295,6 +296,8 @@ def _api_why(rd: Readings) -> str:
 
 
 def _why(p: Provider, r: Request, rd: Readings) -> str:
+    if p in (Provider.CLAUDE, Provider.API) and not rd.claude_installed:
+        return "claude not on PATH"
     match p:
         case Provider.CODEX:
             return _codex_why(r, rd)

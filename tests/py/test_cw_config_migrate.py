@@ -1,4 +1,4 @@
-"""cw config migrate: move CW_* settings out of Claude Code's ~/.claude/settings.json `env` into ~/.claude/cw.json.
+"""cw config migrate: move CW_* settings from ~/.claude/settings.json `env` into ~/.config/cw-crew/cw.json.
 
 Case table (settings.json env -> result), class:
 - CW_PRIORITY, CW_DENY (path list), CW_KILL_ALLOW, legacy CW_CODEX_DENY, removed CW_ENTRYPOINT, OTHER ->
@@ -43,7 +43,7 @@ def settings_path(env: Env) -> Path:
 
 
 def cw_path(env: Env) -> Path:
-    return claude_dir(env) / "cw.json"
+    return Path(env.vars["HOME"]) / ".config" / "cw-crew" / "cw.json"
 
 
 def put(path: Path, obj: object) -> str:
@@ -96,7 +96,7 @@ def test_moves_settings_maps_legacy_names_and_keeps_the_rest(env: Env) -> None:
 
 
 def test_env_value_beats_the_same_cw_json_key(env: Env) -> None:
-    _ = put(cw_path(env), {"priority": ["claude"], "mode": "lean"})
+    _ = put(claude_dir(env) / "cw.json", {"priority": ["claude"], "mode": "lean"})
     _ = put(settings_path(env), {"env": {"CW_PRIORITY": "api:claude"}})
     assert migrate(env).rc == OK
     assert doc(cw_path(env)) == {"priority": ["api", "claude"], "mode": "lean"}

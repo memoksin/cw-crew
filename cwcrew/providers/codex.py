@@ -75,6 +75,7 @@ def limits(logdir: Path, *, cached: bool = False) -> contract.CodexLimits | None
         if parsed is None:
             cache.unlink(missing_ok=True)
             return None
+        cache.parent.mkdir(parents=True, exist_ok=True)
         platform.atomic_write(cache, contract.serialize_codex_limits(parsed))
     try:
         return contract.parse_codex_limits(_read(cache))

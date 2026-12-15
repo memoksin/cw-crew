@@ -26,10 +26,10 @@ A plugin for Claude Code and Codex. The lead session plans and verifies; cheap h
 |---|---|---|
 | `claude` | Claude Code CLI on your login | Anthropic |
 | `api` | Claude with `CW_API_KEY` / `CW_API_KEYCHAIN`, billed per token | Anthropic |
-| `codex` | the official `codex` CLI on a ChatGPT plan; opt-in | OpenAI |
+| `codex` | the official `codex` CLI on a ChatGPT plan | OpenAI |
 | `agy` | Gemini on the Antigravity CLI; level-2 scouts and coders only | Google |
 
-- Order comes from `CW_PRIORITY` or `priority` in cw.json (default `claude`). cw uses the first provider that is usable now and can serve the role and tier. `-P` overrides it for one run.
+- Order comes from `CW_PRIORITY` or `priority` in cw.json (default `codex` in Codex, `claude` elsewhere). cw uses the first provider that is usable now and can serve the role and tier. `-P` overrides it for one run.
 - When a provider is spent, the next one in the order takes the run. `cw doctor` shows what is usable; `cw scout -n` shows the pick without running anything.
 - Details per topic: `cw help providers`, `cw help roles`, `cw help options`.
 
@@ -57,7 +57,7 @@ Then ask for workers (`$orchestrate`, "use workers"). With a Codex lead:
 - There are no background notifications: the lead starts workers with `cwgo -d` and waits with `cwwait`.
 - The `cwwake` Stop hook blocks the lead's stop once per finished, unreported worker (last 2 h), so it continues and runs `cwwait`. It fires only at turn end: an idle lead is not woken.
 - The shunt and test-review hooks work the same. The crew pane is Claude Code only; Codex gets the board.
-- Worker order is the same `CW_PRIORITY` / cw.json as with a Claude lead. `/cw-crew:priority` is global (user cw.json); `sandbox` stays per session.
+- Both hosts share explicit worker orders. A Codex thread defaults to `codex` alone. Claude Code and standalone shells default to `claude`. If both session IDs are present, Claude Code takes precedence. `/cw-crew:priority` is global (user cw.json); `sandbox` stays per session.
 - Settings commands `codex-commands/{priority,sandbox,config}.md` are skills; the lead runs `cw config` (one model turn).
 - `cw` records the lead session from `CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`.
 
@@ -111,7 +111,8 @@ Update later with `winget upgrade --all` and `claude plugin update cw-crew@cw-cr
 ## Requirements
 
 - macOS, Linux (with `bubblewrap` and `socat` for Claude Code's sandbox) or Windows via WSL2. Claude workers stop where the sandbox is missing, see [Windows](#windows).
-- `claude`, `git` and Python 3.11+ (or [uv](https://docs.astral.sh/uv/), which fetches Python) on PATH. `rg` and `fd` help scouts but are optional.
+- `git` and Python 3.11+ (or [uv](https://docs.astral.sh/uv/), which fetches Python) on PATH. `rg` and `fd` help scouts but are optional.
+- Install `codex` for Codex workers. Only the `claude` and `api` providers require Claude Code.
 - The `agy` provider needs macOS (`sandbox-exec`).
 
 ## Quick start
@@ -173,10 +174,10 @@ List values are separated like `PATH`: `:`, or `;` on Windows.
 | `CW_SCOUT_MODEL` / `CW_CODER_MODEL` / `CW_REVIEWER_MODEL` | `haiku` / `sonnet` / `sonnet` | CLI aliases resolve to the latest Claude models; full IDs pin a version |
 | `CW_SCOUT_EFFORT` / `CW_CODER_EFFORT` / `CW_REVIEWER_EFFORT` | `low` / `medium` / `low` | default effort per role (`low`, `medium`, `high`, `xhigh`, `max`); `-e` and a resumed run's effort win. `cwtestreview` reviews at the higher of `CW_REVIEWER_EFFORT` and `medium` |
 | `CW_TEST_REVIEW` | 1 | `0` = turn off the test review gates (push hook, `cw coder -L`). Environment only: a repo's `cw.json` cannot turn it off |
-| `CW_TEST_PATHS` | `tests/:test/:__tests__/:spec/:test_*:*_test.*:*.test.*:*.spec.*` | list of patterns marking a test file: `dir/` matches any directory segment, a pattern without `/` is a glob on the basename, any other a glob on the whole path. Env or `~/.claude/cw.json` only: a repo cannot narrow it |
-| `CW_CODEX` | 0 | `1` = shorthand for `CW_PRIORITY=codex:claude` when no order is set (scouts run `luna`, coders and reviewers `sol`). **Tasks and the files workers read go to OpenAI** |
+| `CW_TEST_PATHS` | `tests/:test/:__tests__/:spec/:test_*:*_test.*:*.test.*:*.spec.*` | list of patterns marking a test file: `dir/` matches any directory segment, a pattern without `/` is a glob on the basename, any other a glob on the whole path. Env or `~/.config/cw-crew/cw.json` only: a repo cannot narrow it |
+| `CW_CODEX` | unset | `0` selects Claude when no order is set. `1` = shorthand for `CW_PRIORITY=codex:claude` when no order is set (scouts run `luna`, coders and reviewers `sol`). **Tasks and the files workers read go to OpenAI** |
 | `CW_CODEX_MAX` | 100 | percent used (5h or weekly) at which Codex is skipped for the next provider; 100 means use Codex until the limit is fully spent |
-| `CW_PRIORITY` | `claude` | colon-separated provider order, e.g. `codex:api:claude`, or `priority` (a list) in `cw.json`; cw uses the first available provider. The only routing mode |
+| `CW_PRIORITY` | `codex` in Codex, otherwise `claude` | colon-separated provider order, e.g. `codex:api:claude`, or `priority` (a list) in `cw.json`; cw uses the first available provider. The only routing mode |
 | `CW_AGY_HOME` | `~/.claude/cw-agy` | agy home for the `agy` provider (Gemini on the Antigravity CLI): symlinks to your HOME plus cw's own agents. **Tasks and the files workers read go to Google**; agy tool commands keep the network |
 | `CW_AGY_MODEL` | `gemini-4-hydrogen` | agy model base; cw adds the effort (`-low` … `-xhigh`) |
 | `CW_AGY_MIN` | 2 | Gemini quota percent left below which agy is skipped |
@@ -214,13 +215,15 @@ List values are separated like `PATH`: `:`, or `;` on Windows.
 
 Sandbox: every provider gets the same OS box from `sandbox` (cw.json or `CW_SANDBOX`). Default: on, network off, the deny list (and files matching the secret globs under the work dir) unreadable, writes only in the work dir plus temp dirs and build caches (`/tmp`, `$TMPDIR`, `~/Library/Caches`, `~/.cache`, `~/Library/Developer`, Godot's app data). `network: true` opens it, `enabled: false` turns it off, `write`/`deny` add paths; a provider sub-object (`"codex": {...}`) overrides the global values, and lists add. How each provider applies it: Claude (and api) through Claude Code's sandbox settings (network off = `strictAllowlist`, no host allowed); Codex through its permission profile (off = `:danger-full-access`, which also drops its deny-read rules); agy through a `sandbox-exec` profile around the whole process, so its network stays on (its model traffic shares the box) and `"agy": {"network": false}` skips agy. Where the sandbox is unavailable (native Windows, Linux without `bubblewrap`), a Claude worker stops instead of running Bash unsandboxed. A Claude worker that needs one blocked command ends with `PERMISSION: Bash(<cmd>)`; `-a 'Bash(<cmd>)'` runs that exact command outside the box (Codex and agy cannot, so `-a` skips them). `exclude` (and `CW_SANDBOX_EXCLUDE`) lists commands Claude runs outside the box; by default `swift build` and `swift test`, since SwiftPM nests its own sandbox.
 
-Keep settings in `cw.json`, not in `~/.claude/settings.json` `env`: project `.claude/cw.json`, user `~/.claude/cw.json`. `CW_*` env stays as an override, and it beats both files, so a value kept in `settings.json` `env` cannot be changed from a chat. Order: session file, env, project file, user file, default. Unknown keys are an error.
+Keep settings in `cw.json`, not in `~/.claude/settings.json` `env`: project `.cw-crew/cw.json`, user `~/.config/cw-crew/cw.json`. `CW_*` env stays as an override, and it beats both files, so a value kept in `settings.json` `env` cannot be changed from a chat. Order: session file, env, project file, user file, default. Unknown keys are an error.
+
+If the new file is absent, cw reads the old `.claude/cw.json` in that scope (home or repo). The first edit saves the full settings for that scope at the new path and leaves the old file untouched. Once the new file exists, cw ignores the old one. Update both plugins before editing settings so both use the same file.
 
 `cw config` reads and changes them (`cw help config`):
 
 ```sh
-cw config set priority api:claude              # ~/.claude/cw.json (default scope --user)
-cw config set --project mode lean              # <repo>/.claude/cw.json
+cw config set priority api:claude              # ~/.config/cw-crew/cw.json (default scope --user)
+cw config set --project mode lean              # <repo>/.cw-crew/cw.json
 cw config set sandbox.network true             # dotted keys reach the sandbox object
 cw config set --session priority claude        # this session only
 cw config get priority                         # effective value and its layer
@@ -230,7 +233,7 @@ cw config migrate [--dry-run]                  # move CW_* out of ~/.claude/sett
 
 VALUE is a JSON literal when it parses (`true`, `40`, `["a"]`), else the env form (`api:claude`). The result is validated like a load; on an error nothing is written (exit 2). `--session` writes `$CW_LOG_DIR/sessions/<id>.json` (id from `CLAUDE_CODE_SESSION_ID` in Claude Code, `CODEX_THREAD_ID` in Codex): only that session sees it, and it beats env; the file goes 7 days after its last change. It needs one of those ids, else exit 2. `sandbox` merges key by key across session, env and user (never from project cw.json). `test_review` and `kill_allow` are env only, `test_paths` env or user file only: `cw config` refuses them elsewhere.
 
-`cw config migrate` moves the `CW_*` entries of `~/.claude/settings.json` `env` into `~/.claude/cw.json` in one step. Known settings are validated and moved, replacing the same key already in `cw.json`. `CW_KILL_ALLOW`, `CW_TEST_REVIEW` and unknown `CW_*` stay. It backs up `settings.json` (`settings.json.cw-backup-<timestamp>`), prints one line per variable and never a value; an invalid value exits 2 with nothing written. `--dry-run` only reports. Open Claude Code sessions keep their env until restart.
+`cw config migrate` moves the `CW_*` entries of `~/.claude/settings.json` `env` into `~/.config/cw-crew/cw.json` in one step. Known settings are validated and moved, replacing the same key already in `cw.json`. `CW_KILL_ALLOW`, `CW_TEST_REVIEW` and unknown `CW_*` stay. It backs up `settings.json` (`settings.json.cw-backup-<timestamp>`), prints one line per variable and never a value; an invalid value exits 2 with nothing written. `--dry-run` only reports. Open Claude Code sessions keep their env until restart.
 
 ```json
 { "priority": ["codex", "api", "claude"], "timeout": 1800 }
@@ -260,7 +263,7 @@ export CW_PRIORITY=codex:api:claude   # or agy:codex:api:claude to spend the Gem
 ## Data and privacy
 
 - Nothing leaves the machine except what the chosen provider receives: Anthropic for `claude` and `api`.
-- Codex (OpenAI) and agy (Google) are opt-in: tasks and the files workers read go to them. Codex needs `codex` in the priority order or `CW_CODEX=1`.
+- Codex workers send tasks and the files they read to OpenAI. Codex threads select them by default. Outside Codex, select `codex` explicitly or set `CW_CODEX=1`. The optional agy provider sends the same data to Google.
 - Run logs stay in `$CW_LOG_DIR`. `cwstats` is local; its export holds numbers only.
 
 ## Contributing

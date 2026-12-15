@@ -410,3 +410,10 @@ def test_hook_with_bad_json_is_a_non_blocking_error(tmp_path: Path) -> None:
     )
     assert p.returncode == 1
     assert p.stdout == ""
+
+
+def test_gate_reads_user_settings_with_legacy_fallback(tmp_path: Path) -> None:
+    for folder in (tmp_path / ".claude", tmp_path / ".config" / "cw-crew"):
+        folder.mkdir(parents=True)
+        _ = (folder / "cw.json").write_text(json.dumps({"test_paths": [folder.name]}), encoding="utf-8")
+        assert testreview.gate_config({}, tmp_path).test_paths == (folder.name,)

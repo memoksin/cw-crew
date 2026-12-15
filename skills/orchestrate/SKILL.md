@@ -19,7 +19,7 @@ Override Claude models: `CW_SCOUT_MODEL`, `CW_CODER_MODEL`, `CW_REVIEWER_MODEL`.
 
 ## Mode (`CW_MODE` or `mode` in cw.json): strict by default
 
-Check once per session: `echo ${CW_MODE:-}`, else `mode` in `.claude/cw.json` / `~/.claude/cw.json`; unset = `strict`.
+Check once per session with `cw config get mode`. Default: `strict`.
 
 - `strict`: the gate, test-first and review rules below apply. Code that nobody has to reread is the goal.
 - `lean`: the plain loop; `-T` when the spec has checks, reviewer only for risky diffs. Cheapest.
@@ -28,10 +28,10 @@ The rules below are gates the work must pass, not steps to dictate to workers. D
 
 ### Gate setup (strict, once per repo)
 
-1. `accept` set in `.claude/cw.json`? Done: cw uses it as every coder's default `-T`.
+1. Does `cw config get accept` show a command? Done: cw uses it as every coder's default `-T`.
 2. Otherwise find the repo's own commands (AGENTS.md, package.json scripts, pyproject, Makefile, CI config) for format check, lint, type check and tests. Chain them into one command.
 3. A missing piece (no formatter, no type checker, no tests) → propose the usual tool for that stack to the user (AskUserQuestion: it adds a dependency). Never install one silently.
-4. Write the command to `.claude/cw.json` as `accept` and tell the user. All workers then pass the same gate, in every language.
+4. Save the command with `cw config set --project accept "<command>"` and tell the user. All workers then pass the same gate, in every language.
 
 ### Test first (strict, behavior changes)
 
@@ -42,7 +42,7 @@ The rules below are gates the work must pass, not steps to dictate to workers. D
 
 ## Provider priority (`CW_PRIORITY` or `priority` in cw.json)
 
-Check once per session: `[ -n "${CW_PRIORITY:-}" ] && echo set`, and `.claude/cw.json` / `~/.claude/cw.json` for `priority`. When set, cw picks the provider; the lead picks only the level with `-M`:
+Check once per session with `cw config get priority`. Codex threads default to `codex`, other shells to `claude`. cw picks the provider; the lead picks only the level with `-M`:
 
 | Level | Names |
 |---|---|

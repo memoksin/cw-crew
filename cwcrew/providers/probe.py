@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import time
 from dataclasses import replace
 from typing import TYPE_CHECKING
@@ -34,6 +35,7 @@ class Prober:
         self._probed: set[routing.Provider] = set()
         self._readings = routing.Readings(
             claude=routing.ClaudeModels(scout=cfg.scout_model, coder=cfg.coder_model, reviewer=cfg.reviewer_model),
+            claude_installed=shutil.which("claude") is not None,
             now=time.time(),
         )
 
@@ -51,6 +53,8 @@ class Prober:
             case routing.Provider.AGY:
                 self._readings = replace(self._readings, agy=self._agy(request))
             case routing.Provider.API:
+                if not self._readings.claude_installed:
+                    return
                 self.api_key = api.key(self.cfg)
                 reading = api.reading(self.logdir, self.api_key, self._readings.now, probe=not self.dry)
                 self._readings = replace(self._readings, api=reading)

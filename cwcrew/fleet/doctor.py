@@ -163,16 +163,14 @@ def logdir_check(logdir: Path) -> Check:
 def run_checks(env: dict[str, str] | None = None, cwd: Path | None = None, home: Path | None = None) -> list[Check]:
     env = dict(os.environ) if env is None else env
     home = Path.home() if home is None else home
-    checks = [
-        python_check(),
-        tool_check("claude", "install Claude Code (https://claude.com/claude-code)"),
-        tool_check("git", "install git"),
-        sandbox_check(),
-    ]
+    checks = [python_check(), tool_check("git", "install git")]
     try:
         cfg = config.current(env=env, cwd=cwd, home=home)
     except config.ConfigError as e:
         return [*checks, _fail("config", f"{e}; fix that setting")]
+    if {"claude", "api"}.intersection(cfg.priority):
+        checks.append(tool_check("claude", "install Claude Code (https://claude.com/claude-code)"))
+        checks.append(sandbox_check())
     checks.append(_ok("config", "env and cw.json parse"))
     checks.extend(
         _warn("config", f"{var} is a removed name; it still applies, move its entries to CW_{new.upper()}")

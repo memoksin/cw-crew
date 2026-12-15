@@ -98,9 +98,9 @@ def effort(cfg: config.Config) -> str:
 
 
 def gate_config(env: Mapping[str, str], home: Path | None = None) -> config.Config:
-    """Env and ~/.claude/cw.json only: a repo's cw.json must not narrow CW_TEST_PATHS for its own push."""
-    user = (Path.home() if home is None else home) / ".claude" / "cw.json"
-    return config.load(env, user.read_text(encoding="utf-8") if user.is_file() else None, None)
+    """Env and user cw.json only: a repo's cw.json must not narrow CW_TEST_PATHS for its own push."""
+    user = config.user_config_path(Path.home() if home is None else home)
+    return config.load(env, config.settings_text(user, "user"), None)
 
 
 def conclude(cfg: config.Config, key: str, args: Sequence[str], task: str, cwd: Path) -> int:

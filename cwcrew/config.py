@@ -453,8 +453,11 @@ def load(
         merged.update(layer)
     merged["sandbox"] = sandbox
     merged["priority_set"] = any("priority" in layer for layer in layers)
-    if not merged["priority_set"] and merged.get("codex") is True:
-        merged["priority"] = ("codex", "claude")
+    if not merged["priority_set"]:
+        if merged.get("codex") is True:
+            merged["priority"] = ("codex", "claude")
+        elif "codex" not in merged and env.get("CODEX_THREAD_ID") and not env.get("CLAUDE_CODE_SESSION_ID"):
+            merged["priority"] = ("codex",)
     return Config(**cast("dict[str, Any]", merged))
 
 
@@ -500,14 +503,27 @@ class Sources:
     session_path: Path | None  # None without a (safe) session id
 
 
+def user_config_path(home: Path) -> Path:
+    return home / ".config" / "cw-crew" / "cw.json"
+
+
+def settings_text(path: Path, scope: str) -> str | None:
+    """Read one complete file per scope. Writes always target the new path."""
+    text = _text(path)
+    if text is not None or scope == "session":
+        return text
+    root = path.parents[2] if scope == "user" else path.parents[1]
+    return _text(root / ".claude" / "cw.json")
+
+
 def sources(env: Mapping[str, str] | None = None, cwd: Path | None = None, home: Path | None = None) -> Sources:
     env = os.environ if env is None else env
     home = Path.home() if home is None else home
     root = project_root(Path.cwd() if cwd is None else cwd)
-    user_path = home / ".claude" / "cw.json"
-    project_path = root / ".claude" / "cw.json" if root else None
-    user = _text(user_path)
-    project = _text(project_path) if project_path else None
+    user_path = user_config_path(home)
+    project_path = root / ".cw-crew" / "cw.json" if root else None
+    user = settings_text(user_path, "user")
+    project = settings_text(project_path, "project") if project_path else None
     sid = session_id(env)
     session_path = None
     if sid and safe_session_id(sid):  # the session file lives in the log dir the other layers name
@@ -518,7 +534,7 @@ def sources(env: Mapping[str, str] | None = None, cwd: Path | None = None, home:
 
 
 def current(env: Mapping[str, str] | None = None, cwd: Path | None = None, home: Path | None = None) -> Config:
-    """The settings this process runs with: session file, env, <repo>/.claude/cw.json, ~/.claude/cw.json."""
+    """The settings this process runs with: session file, env, project file, user file."""
     s = sources(env, cwd, home)
     return load(s.env, s.user, s.project, s.session)
 

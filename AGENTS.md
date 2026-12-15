@@ -5,7 +5,7 @@ Claude Code plugin: `orchestrate` skill + `cw` worker CLI + crew pane (hooks mod
 ## Layout
 
 - `skills/orchestrate/SKILL.md`: lead's playbook. Commands named bare (`cw`), plugin `bin/` is on PATH.
-- `bin/`: sh shims (+ `.cmd` twins) that run `python -m cwcrew <cmd>` via `bin/cwpy` (Python >= 3.11, else uv). macOS, Linux, Windows. Needs `claude`, `git`.
+- `bin/`: sh shims (+ `.cmd` twins) that run `python -m cwcrew <cmd>` via `bin/cwpy` (Python >= 3.11, else uv). macOS, Linux, Windows. Needs `git` and the selected provider CLI.
 - `cwcrew/`: the code. `cli.py` entry, `config.py` settings, `routing.py` providers, `runner.py` worker run, `accept.py`/`rerun.py`, `contract.py` file formats, `platform.py` per-OS code.
 - `cwcrew/providers/` (agy, api, claude, codex), `cwcrew/streams/` (event parsers), `cwcrew/fleet/` (one module per command: cw, go, wait, ls, open, kill, mark, wt, stats, codex_limits).
 - `tests/py/`: pytest (fake claude/codex/agy are Python scripts in `tests/py/fakes`). `tests/*.test.ts*`: pane tests.
@@ -27,7 +27,7 @@ Claude Code plugin: `orchestrate` skill + `cw` worker CLI + crew pane (hooks mod
 
 - Providers are agy (scouts + coders, level 2, sandbox-exec box), codex, api, claude; order comes from `CW_PRIORITY` or `priority` in cw.json, selection lives in `cwcrew/routing.py`; the API key never reaches logs.
 - No user-specific paths or names. Personal setup goes through env (`CW_*`) or cw.json, documented in README's table (a test checks it).
-- Nothing leaves the machine by default. Codex tiers (OpenAI) stay opt-in via `CW_CODEX=1`.
+- Codex threads default to `codex`, other shells to `claude`. Explicit provider order wins.
 - Stdlib only at runtime. No `jq`/`perl`/`rg`/`fd` in code (scouts may use `rg`/`fd`).
 - No lazy imports (Ruff PLC0415): a running worker never loads code edited after it started.
 - Roles: scout, coder, reviewer. A new role touches `Role` in `cwcrew/routing.py`, `fleet/cw.py`, the role regexes in `cwcrew/contract.py`, `Role` in `scene.ts`, `creatures.ts` + `tools/dump.ts` (then `tools/gen_frames.sh`).

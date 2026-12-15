@@ -20,7 +20,7 @@ HELP_FLAGS: Final = ("-h", "--help")
 
 MEANING: Final[dict[str, str]] = {
     "priority": "provider order, ':' list (env) or list (cw.json), e.g. codex:api:claude; first usable wins",
-    "codex": "1 = shorthand for priority codex:claude when no order is set. Sends tasks to OpenAI",
+    "codex": "without a priority, 0 selects claude and 1 selects codex:claude",
     "escalate": "1 = a coder whose acceptance fails is resumed once with effort raised one level (-X)",
     "rules": "0 = do not inject the repo's AGENTS.md / CLAUDE.md into the worker prompt",
     "scout_effort": "default effort of scouts (low|medium|high|xhigh|max); -e and a resumed run win",
@@ -81,7 +81,9 @@ MEANING: Final[dict[str, str]] = {
 def _default_text(name: str) -> str:
     f = next(f for f in fields(Config) if f.name == name)
     d = f.default if f.default is not MISSING else f.default_factory()  # type: ignore[misc]
-    if name == "api_key":
+    if name == "priority":
+        return "codex in Codex, claude otherwise"
+    if name in ("codex", "api_key"):
         return "unset"
     if name == "sandbox":
         return "enabled, network off (agy on)"
@@ -107,7 +109,8 @@ def _wrap(text: str, width: int, first: str, rest: str) -> list[str]:
 def config_text() -> str:
     intro = (
         "cw settings. Keep them in cw.json; env CW_* is an override. Precedence: session file, env CW_*, "
-        "<repo>/.claude/cw.json, ~/.claude/cw.json, default. "
+        "<repo>/.cw-crew/cw.json, ~/.config/cw-crew/cw.json, default. "
+        "Each scope reads its legacy .claude/cw.json only when the new file is absent. "
         "cw.json holds the lowercase key (CW_MAX_TURNS -> max_turns). Lists are ':' separated in env "
         "(';' on Windows) and JSON arrays in cw.json. Booleans are 0/1 in env, true/false in cw.json."
     )
@@ -194,7 +197,7 @@ cw scout|coder|reviewer [options] < task
 
 PROVIDERS: Final = """\
 Order: CW_PRIORITY (colon list, e.g. codex:api:claude) or `priority` in cw.json;
-default `claude`. cw uses the first provider that is usable now (installed, key
+default `codex` in Codex, `claude` elsewhere. cw uses the first provider that is usable now (installed, key
 present, quota left) and can serve the role/tier. -P overrides for one run.
 `cw doctor` shows what is usable; `cw scout -n` shows the pick.
 
@@ -202,15 +205,14 @@ present, quota left) and can serve the role/tier. -P overrides for one run.
           Bash runs in the OS sandbox. DATA: Anthropic.
   api     Claude with CW_API_KEY / CW_API_KEYCHAIN, billed per token.
           DATA: Anthropic.
-  codex   official `codex` CLI on a ChatGPT plan. Opt-in (CW_CODEX=1 or in the
-          order). Tiers luna(1) sol(2) astra(3). DATA: OpenAI gets tasks and
+  codex   official `codex` CLI on a ChatGPT plan. Default in Codex.
+          Tiers luna(1) sol(2) astra(3). DATA: OpenAI gets tasks and
           the files workers read. `cwcodex` prints its limits.
   agy     Gemini on the Antigravity CLI. Level 2: scouts and coders at tier 1-2
           only; no reviewer, tier 3, -a, -S. DATA: Google gets tasks and the
           files read; its tool commands keep the network.
 
-Levels: 1 cheap lookup, 2 default work, 3 hard tasks only. Nothing leaves the machine unless a provider \
-other than claude/api is in the order. Fall-over: when a provider is spent, the next in the order takes the \
+Levels: 1 cheap lookup, 2 default work, 3 hard tasks only. When a provider is spent, the next in the order takes the \
 run (same session if possible). A spent api is skipped for 1 h, then one 1-token request checks the \
 credit before a task goes there. Secrets: the API key never reaches logs.
 """
@@ -363,7 +365,7 @@ only the user sets it. CW_TEST_PATHS: os.pathsep list of patterns for what
 counts as a test file (default tests/ test/ __tests__/ spec/ test_* *_test.*
 *.test.* *.spec.*): `dir/` matches any directory segment, a pattern without
 `/` is a glob on the basename, any other is a glob on the whole path. Read
-from the environment and ~/.claude/cw.json only: a repo cannot narrow it.
+from the environment and ~/.config/cw-crew/cw.json only: a repo cannot narrow it.
 """
 
 TOPICS: Final[dict[str, tuple[str, Callable[[], str] | str]]] = {
@@ -454,12 +456,12 @@ COMMANDS: Final[dict[str, str]] = {
         "       cw config set KEY VALUE [--user|--project|--session]\n"
         "       cw config unset KEY [--user|--project|--session]\n"
         "       cw config migrate [--dry-run]\n\n"
-        "Read or change cw.json settings. Default scope is --user (~/.claude/cw.json); --project is\n"
-        "<repo>/.claude/cw.json; --session is <log dir>/sessions/<id>.json, id from CLAUDE_CODE_SESSION_ID\n"
+        "Read or change cw.json settings. Default scope is --user (~/.config/cw-crew/cw.json); --project is\n"
+        "<repo>/.cw-crew/cw.json; --session is <log dir>/sessions/<id>.json, id from CLAUDE_CODE_SESSION_ID\n"
         "or CODEX_THREAD_ID, and applies to that session only (beats env). get prints the effective value\n"
         "and the layer (session, env, project, user, default). VALUE: a JSON literal when it parses, else the\n"
         "env form. Dotted keys reach sandbox (sandbox.network).\n"
-        "migrate moves the CW_* vars of ~/.claude/settings.json env into ~/.claude/cw.json (env won before, so\n"
+        "migrate moves CW_* from ~/.claude/settings.json env into ~/.config/cw-crew/cw.json (env won before, so\n"
         "it replaces the same key there; removed knobs are dropped; CW_KILL_ALLOW, CW_TEST_REVIEW and unknown\n"
         "CW_* stay). It backs up settings.json first, prints one line per var (never a value), --dry-run\n"
         "writes nothing. Open Claude Code sessions keep the old env until restart.\n\n"

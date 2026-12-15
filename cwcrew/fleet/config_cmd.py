@@ -128,9 +128,8 @@ def _target(src: config.Sources, scope: str) -> Path:
 
 def _existing(path: Path, scope: str) -> dict[str, object]:
     """The file's settings, validated; a missing file is empty."""
-    try:
-        text = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
+    text = config.settings_text(path, scope)
+    if text is None:
         return {}
     _ = config.parse_doc(text, f"{scope} cw.json")
     return cast("dict[str, object]", json.loads(text))
@@ -288,8 +287,8 @@ def _classify(env: dict[str, object]) -> tuple[dict[str, object], dict[str, str]
 
 
 def _migrate(*, dry: bool) -> None:
-    home = Path.home() / ".claude"
-    spath, cpath = home / "settings.json", home / "cw.json"
+    home = Path.home()
+    spath, cpath = home / ".claude" / "settings.json", config.user_config_path(home)
     loaded = _load_settings(spath)
     if loaded is None:
         out("cw config migrate: no ~/.claude/settings.json; nothing to move\n")

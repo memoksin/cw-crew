@@ -1,8 +1,8 @@
 """cw config: read and change cw.json settings from the CLI, including a per-session layer.
 
 Case table (command -> result), class:
-- set priority api:claude -> user ~/.claude/cw.json {"priority": ["api", "claude"]}, rc 0           normal
-- set --project mode lean -> <repo>/.claude/cw.json                                                normal
+- set priority api:claude -> user ~/.config/cw-crew/cw.json {"priority": ["api", "claude"]}, rc 0           normal
+- set --project mode lean -> <repo>/.cw-crew/cw.json                                                normal
 - set keeps the other keys of the file                                                              normal
 - set sandbox.network true / sandbox.codex.network false -> nested objects, JSON literals           normal
 - set --session with CLAUDE_CODE_SESSION_ID (or CODEX_THREAD_ID) -> only that session sees it,
@@ -34,11 +34,11 @@ pytestmark = pytest.mark.cmd("cw")
 
 
 def user_json(env: Env) -> Path:
-    return Path(env.vars["HOME"]) / ".claude" / "cw.json"
+    return Path(env.vars["HOME"]) / ".config" / "cw-crew" / "cw.json"
 
 
 def project_json(env: Env) -> Path:
-    return env.repo / ".claude" / "cw.json"
+    return env.repo / ".cw-crew" / "cw.json"
 
 
 def put(path: Path, text: str) -> None:
@@ -135,6 +135,7 @@ def test_bad_values_change_nothing(env: Env, key: str, value: str) -> None:
 
 
 def test_broken_file_is_not_overwritten(env: Env) -> None:
+    put(Path(env.vars["HOME"]) / ".claude" / "cw.json", "{}")
     put(user_json(env), "{broken")
     r = cfg(env, "set", "mode", "lean")
     assert r.rc == USAGE
@@ -161,3 +162,37 @@ def test_get_sandbox_at_its_default_prints_json(env: Env) -> None:
     r = cfg(env, "get", "sandbox")
     assert r.rc == OK
     assert r.out.strip() == "sandbox = {}  [default]"
+
+
+def configured_order(env: Env, **extra: str) -> str:
+    r = cfg(env, "get", "priority", **extra)
+    assert r.rc == OK, r.err
+    return r.out.split()[2]
+
+
+def test_host_default_and_explicit_order(env: Env) -> None:
+    del env.vars["CW_CODEX"]
+    assert configured_order(env, CODEX_THREAD_ID="t") == "codex"
+    assert configured_order(env, CLAUDE_CODE_SESSION_ID="s") == "claude"
+    assert configured_order(env, CLAUDE_CODE_SESSION_ID="s", CODEX_THREAD_ID="t") == "claude"
+    assert configured_order(env, CODEX_THREAD_ID="t", CW_CODEX="0") == "claude"
+    assert configured_order(env, CODEX_THREAD_ID="t", CW_CODEX="1") == "codex:claude"
+    assert configured_order(env, CODEX_THREAD_ID="t", CW_PRIORITY="api") == "api"
+    put(user_json(env), '{"codex":false}')
+    assert configured_order(env, CODEX_THREAD_ID="t") == "claude"
+    assert cfg(env, "set", "priority", "claude:api").rc == OK
+    assert configured_order(env, CODEX_THREAD_ID="t") == "claude:api"
+
+
+@pytest.mark.parametrize("scope", ["user", "project"])
+def test_first_edit_preserves_legacy_settings(env: Env, scope: str) -> None:
+    user = scope == "user"
+    old = (Path(env.vars["HOME"]) if user else env.repo) / ".claude" / "cw.json"
+    new = user_json(env) if user else project_json(env)
+    put(old, '{"priority":["api"],"mode":"lean"}')
+    assert configured_order(env) == "api"
+    assert not new.exists()
+    assert cfg(env, "unset", f"--{scope}", "priority").rc == OK
+    assert doc(new) == {"mode": "lean"}
+    assert doc(old)["priority"] == ["api"]
+    assert configured_order(env) == "claude"

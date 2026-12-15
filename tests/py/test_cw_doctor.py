@@ -82,3 +82,10 @@ def test_unwritable_log_dir_fails(env: Env) -> None:
 
 def test_usage(env: Env) -> None:
     assert env.run("cw", "doctor", "--bogus").rc == USAGE
+
+
+def test_codex_only_doctor_skips_claude_requirements(env: Env) -> None:
+    _, checks = by_name(env, CW_PRIORITY="codex")
+    assert "claude" not in checks
+    assert "sandbox" not in checks
+    assert checks["provider codex"]["level"] == "OK"

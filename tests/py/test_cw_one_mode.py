@@ -97,3 +97,13 @@ def test_codex_dry_mid_run_without_changes_hops_to_claude(env: Env, mode: str) -
     assert "sonnet" in env.args()
     assert "no file changes; trying next provider" in r.err
     assert "rerunning on Claude" not in r.err
+
+
+def test_codex_worker_without_claude(env: Env) -> None:
+    env.hide("claude")
+    del env.vars["CW_CODEX"]
+    for priority in ("", "api:claude:codex"):
+        extra = {"PATH": str(env.bin), "CODEX_THREAD_ID": "thread", "CW_PRIORITY": priority}
+        r = env.run("cw", "scout", stdin="x", env=extra)
+        assert r.rc == OK, r.err
+        assert LUNA in env.read("cxargs")

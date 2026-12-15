@@ -1337,12 +1337,6 @@ def work_dir(o: Opts, cfg: config.Config, logdir: Path) -> str:
 
 
 def build_plan(argv: Sequence[str]) -> tuple[Plan, Prober]:
-    if shutil.which("claude") is None:
-        raise Stop(
-            USAGE_RC,
-            "cw: needs claude on PATH. Install Claude Code, check `command -v claude`, then run `cw doctor`; see: cw "
-            "help doctor",
-        )
     o = parse_args(argv)
     validate(o, dict(os.environ))
     try:
