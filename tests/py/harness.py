@@ -26,6 +26,7 @@ SCRUB = (
     "CLAUDE_CODE_ENTRYPOINT",
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
     "GIT_CONFIG_",
     "CODEX_SANDBOX",  # a Codex worker running these tests must not trip the in-sandbox refusal
     "CLAUDE_CODE_SESSION_ID",  # the lead's session would pick a session cw.json layer
@@ -145,6 +146,7 @@ class Env:
             CW_LOG_DIR=str(env.logs),
             CW_WT_ROOT=str(root / "wt"),
             CW_CODEX="0",
+            ANTHROPIC_BASE_URL="http://127.0.0.1:9",  # the api credit probe is refused locally, never the network
             PYTHONPATH=str(ROOT),
             GIT_AUTHOR_NAME="t",
             GIT_AUTHOR_EMAIL="t@t",

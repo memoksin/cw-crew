@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import http.server
 import json
 import re
+import threading
+import time
 from typing import TYPE_CHECKING
 
 import pytest
@@ -18,6 +21,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.cmd("cw")
 SECRET = "priority-secret-not-for-logs"  # noqa: S105 - fake key
 SOL = "gpt-6.10-sol"
+NO_CREDIT = 400
 
 
 def setup(env: Env, priority: str = "api:claude", *, key: bool = True) -> None:
@@ -362,3 +366,44 @@ def test_unset_priority_dash_p_claude_works(env: Env) -> None:
     assert "sonnet" in env.args()
     assert key(env) == ""
     assert started(env, "args")
+
+
+class _Credit(http.server.BaseHTTPRequestHandler):
+    status = 200
+    hits = 0
+
+    def do_POST(self) -> None:
+        type(self).hits += 1
+        _ = self.rfile.read(int(self.headers.get("content-length", "0")))
+        body = b'{"error":{"message":"Your credit balance is too low"}}' if self.status == NO_CREDIT else b"{}"
+        self.send_response(self.status)
+        self.end_headers()
+        _ = self.wfile.write(body)
+
+
+@pytest.mark.parametrize("status", [NO_CREDIT, 200])
+def test_expired_spent_mark_asks_a_probe_not_a_task(env: Env, status: int) -> None:
+    handler = type("H", (_Credit,), {"status": status, "hits": 0})
+    srv = http.server.HTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        setup(env)
+        env.vars["ANTHROPIC_BASE_URL"] = f"http://127.0.0.1:{srv.server_address[1]}"
+        mark = env.logs / "dirs" / ".api-spent"
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.touch()
+        env.age(mark, api.RETRY_SECONDS + 1)
+        r = cw(env, "coder")
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert r.rc == OK
+    assert handler.hits == 1
+    assert not hopped(r)
+    if status == NO_CREDIT:
+        assert key(env) == ""
+        assert "skipped api: API credit spent" in r.err
+        assert time.time() - mark.stat().st_mtime < api.RETRY_SECONDS
+    else:
+        assert key(env) == "set"
+        assert not spent(env)

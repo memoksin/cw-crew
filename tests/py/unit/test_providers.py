@@ -6,12 +6,15 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
 from cwcrew import config, contract
 from cwcrew.providers import CODER_ASK, HARD, agy, api, claude, codex, deny_globs, deny_paths, sandbox_write
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 WINDOW, NOW = 950_000, 1000.0
 TMP = "/tmp"  # noqa: S108 - a sandbox grant string, never opened
@@ -205,3 +208,28 @@ def test_cw_deny_entries_split_into_paths_and_globs_and_only_add() -> None:
     assert set(OLD_GLOBS) | {"**/x.json"} <= set(deny_globs(cfg))
     assert "/c" not in deny_paths(cfg, home)  # Codex-only stays out of the shared list
     assert "/c" in deny_paths(cfg, home, cfg.codex_only_deny)
+
+
+def test_api_spent_until_probes_only_after_the_window(tmp_path: Path) -> None:
+    mark = tmp_path / ".spent"
+    calls: list[bool | None] = []
+
+    def probe(*, ok: bool | None) -> Callable[[], bool | None]:
+        return lambda: calls.append(ok) or ok
+
+    def expire() -> None:
+        old = mark.stat().st_mtime - api.RETRY_SECONDS - 1
+        os.utime(mark, (old, old))
+
+    assert api.spent_until(mark, NOW, probe(ok=False)) is None
+    mark.touch()
+    assert api.spent_until(mark, NOW, probe(ok=False)) is not None
+    assert calls == []
+    expire()
+    assert api.spent_until(mark, NOW, probe(ok=None)) is None
+    assert mark.exists()
+    assert api.spent_until(mark, NOW, probe(ok=False)) == NOW + api.RETRY_SECONDS
+    expire()
+    assert api.spent_until(mark, NOW, probe(ok=True)) is None
+    assert not mark.exists()
+    assert calls == [None, False, True]

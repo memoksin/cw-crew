@@ -52,7 +52,7 @@ class Prober:
                 self._readings = replace(self._readings, agy=self._agy(request))
             case routing.Provider.API:
                 self.api_key = api.key(self.cfg)
-                reading = api.reading(self.logdir, self.api_key, self._readings.now)
+                reading = api.reading(self.logdir, self.api_key, self._readings.now, probe=not self.dry)
                 self._readings = replace(self._readings, api=reading)
             case routing.Provider.CLAUDE:
                 pass

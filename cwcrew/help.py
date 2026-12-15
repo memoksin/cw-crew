@@ -210,7 +210,8 @@ present, quota left) and can serve the role/tier. -P overrides for one run.
 
 Levels: 1 cheap lookup, 2 default work, 3 hard tasks only. Nothing leaves the machine unless a provider \
 other than claude/api is in the order. Fall-over: when a provider is spent, the next in the order takes the \
-run (same session if possible). Secrets: the API key never reaches logs.
+run (same session if possible). A spent api is skipped for 1 h, then one 1-token request checks the \
+credit before a task goes there. Secrets: the API key never reaches logs.
 """
 
 FILES: Final = """\

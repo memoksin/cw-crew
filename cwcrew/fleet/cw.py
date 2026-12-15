@@ -56,7 +56,7 @@ from cwcrew import help as help_
 from cwcrew.failure import Failure
 from cwcrew.fleet import config_cmd, doctor
 from cwcrew.out import err, out
-from cwcrew.providers import CODER_ASK, HARD, RO_ALLOW, agy, claude, codex, deny_globs, deny_paths, sandbox_write
+from cwcrew.providers import CODER_ASK, HARD, RO_ALLOW, agy, api, claude, codex, deny_globs, deny_paths, sandbox_write
 from cwcrew.providers.probe import Prober
 from cwcrew.streams.agy import AgyStream
 from cwcrew.streams.claude import ClaudeStream
@@ -1052,7 +1052,7 @@ def provider_hop(p: Plan, live: Live, prober: Prober, argv: Sequence[str]) -> in
     failure = classify_run(p, live, text).failure
     if provider in (routing.Provider.API, routing.Provider.CLAUDE):
         if failure is Failure.LIMIT and provider is routing.Provider.API:
-            (p.logdir / "dirs" / ".api-spent").touch()
+            api.mark_spent(p.logdir)
         elif failure in (Failure.MODEL, Failure.AUTH, Failure.REFUSAL, Failure.UNKNOWN):
             live.rc = live.rc or 1
             stop = routing.next_after(replace(decision, model=p.route.model), failure)
