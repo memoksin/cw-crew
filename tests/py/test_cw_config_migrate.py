@@ -131,6 +131,7 @@ def test_dry_run_changes_nothing(env: Env) -> None:
     assert "CW_PRIORITY" in r.out
     assert settings_path(env).read_text(encoding="utf-8") == original
     assert not cw_path(env).exists()
+    assert not (claude_dir(env) / "cw.json").exists()
     assert backups(env) == []
 
 
@@ -140,6 +141,7 @@ def test_nothing_to_move(env: Env, settings: object) -> None:
     r = migrate(env)
     assert r.rc == OK
     assert not cw_path(env).exists()
+    assert not (claude_dir(env) / "cw.json").exists()
     assert backups(env) == []
     if original is not None:
         assert settings_path(env).read_text(encoding="utf-8") == original
@@ -152,4 +154,5 @@ def test_invalid_value_changes_nothing(env: Env) -> None:
     assert "CW_MAX_TURNS" in r.err
     assert settings_path(env).read_text(encoding="utf-8") == original
     assert not cw_path(env).exists()
+    assert not (claude_dir(env) / "cw.json").exists()
     assert backups(env) == []

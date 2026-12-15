@@ -65,6 +65,7 @@ def cfg(env: Env, *args: str, **extra: str) -> Result:
 def test_set_writes_the_user_file(env: Env) -> None:
     assert cfg(env, "set", "priority", "api:claude").rc == OK
     assert doc(user_json(env)) == {"priority": ["api", "claude"]}
+    assert not (Path(env.vars["HOME"]) / ".claude" / "cw.json").exists()
     assert order(env) == "api:claude"
 
 
@@ -73,6 +74,8 @@ def test_set_project_and_keep_other_keys(env: Env) -> None:
     assert cfg(env, "set", "--project", "mode", "lean").rc == OK
     assert doc(project_json(env)) == {"max_turns": 40, "mode": "lean"}
     assert not user_json(env).exists()
+    assert not (Path(env.vars["HOME"]) / ".claude" / "cw.json").exists()
+    assert not (env.repo / ".claude" / "cw.json").exists()
 
 
 def test_set_nested_sandbox_keys(env: Env) -> None:
@@ -84,6 +87,9 @@ def test_set_nested_sandbox_keys(env: Env) -> None:
 def test_session_layer_is_private_to_its_session_and_beats_env(env: Env) -> None:
     assert cfg(env, "set", "--session", "priority", "api:claude", CLAUDE_CODE_SESSION_ID="s1").rc == OK
     assert not user_json(env).exists()
+    assert not (Path(env.vars["HOME"]) / ".claude" / "cw.json").exists()
+    assert not project_json(env).exists()
+    assert not (env.repo / ".claude" / "cw.json").exists()
     assert order(env, CLAUDE_CODE_SESSION_ID="s1", CW_PRIORITY="claude") == "api:claude"
     assert order(env, CLAUDE_CODE_SESSION_ID="s2", CW_PRIORITY="claude") == "claude"
     assert order(env, CW_PRIORITY="claude") == "claude"
@@ -156,6 +162,7 @@ def test_project_scope_refuses_sandbox(env: Env) -> None:
     assert r.rc == USAGE
     assert "sandbox" in r.err
     assert not project_json(env).exists()
+    assert not (env.repo / ".claude" / "cw.json").exists()
 
 
 def test_get_sandbox_at_its_default_prints_json(env: Env) -> None:

@@ -5,6 +5,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from cwcrew.wake import WATCH_SECONDS
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -39,6 +41,7 @@ def test_codex_hooks_run_the_same_gates_as_claude() -> None:
     assert post["matcher"] == "Bash"
     (handler,) = post["hooks"]
     assert handler["async"] is True
+    assert handler["timeout"] > WATCH_SECONDS
     assert handler["command"] == 'sh "${PLUGIN_ROOT}/bin/cwwake" --hook'
     assert handler["command"] == hooks["Stop"][0]["hooks"][0]["command"]
     pre = load("hooks/hooks.json")["hooks"]["PreToolUse"]
