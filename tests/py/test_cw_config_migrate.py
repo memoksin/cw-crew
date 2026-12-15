@@ -143,6 +143,10 @@ def test_no_write_preserves_both_settings_files(
     assert migrate(env, *flags).rc == expected
     assert (current.read_bytes(), legacy.read_bytes()) == before
     assert backups(env) == []
+    _ = put(settings_path(env), {"env": {"CW_PRIORITY": "api:claude"}})
+    assert migrate(env).rc == OK
+    assert doc(current) == {"mode": "lean", "priority": ["api", "claude"]}
+    assert legacy.read_bytes() == before[1]
 
 
 def test_dry_run_changes_nothing(env: Env) -> None:
