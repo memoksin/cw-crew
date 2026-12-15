@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 from dataclasses import replace
+from decimal import Decimal
 from typing import TYPE_CHECKING, Final
 
 from cwcrew import platform, routing, selfcall
@@ -18,6 +20,17 @@ if TYPE_CHECKING:
 
 DRY_SUBTYPES: Final = ("usage_limit", "context_limit", "model_unavailable")
 _DRY: Final = {Failure.LIMIT: "usage_limit", Failure.MODEL: "model_unavailable"}
+
+
+def budget_env(provider: routing.Provider, cents: int | None, run: RunResult | None) -> dict[str, str] | None:
+    """Keep automatic retries inside one estimate. None stops a retry when no safe balance is known."""
+    if provider != routing.Provider.API or cents is None:
+        return {}
+    cost = dict(run.extra).get("total_cost_usd") if run else None
+    if isinstance(cost, bool) or not isinstance(cost, (int, float)) or not 0 <= cost < math.inf:
+        return None
+    remaining = cents - math.ceil(Decimal(str(cost)) * 100)
+    return {"CW_API_BUDGET_CENTS": str(remaining)} if remaining > 0 else None
 
 
 def again(args: Sequence[str], stdin_text: str, env_updates: Mapping[str, str]) -> int:

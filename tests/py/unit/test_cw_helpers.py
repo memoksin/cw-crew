@@ -16,6 +16,16 @@ from cwcrew.fleet import cw
 EXIT_5, TERM_RC = 5, 143
 
 
+def test_budget_rounds_spend_up_and_rejects_unknown_costs() -> None:
+    provider = routing.Provider.API
+    run = contract.RunResult(extra=(("total_cost_usd", 0.0101),))
+    assert rerun.budget_env(provider, 100, run) == {"CW_API_BUDGET_CENTS": "98"}
+    assert rerun.budget_env(provider, 100, contract.RunResult()) is None
+    assert rerun.budget_env(provider, 100, None) is None
+    assert rerun.budget_env(provider, None, run) == {}
+    assert rerun.budget_env(routing.Provider.CLAUDE, 1, run) == {}
+
+
 def test_getopts_clusters_attached_values_and_stops() -> None:
     assert cw.getopts(["-wX", "-t60", "-f", "a", "--", "-w"]) == [("w", ""), ("X", ""), ("t", "60"), ("f", "a")]
     assert cw.getopts(["-w", "extra", "-X"]) == [("w", "")]

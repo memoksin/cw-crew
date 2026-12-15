@@ -184,6 +184,8 @@ Claude Code only. `/crew` opens it; it also opens itself when a worker starts.
 
 ## Settings (env)
 
+For the `api` provider, `api_budget_cents` uses [Claude Code's estimated spending limit](https://code.claude.com/docs/en/cli-reference). Actual charges may exceed it. Automatic retries subtract reported costs rounded up to cents and stop if the cost is missing or the balance is exhausted. Separate launches, including manual resumes and test reviewers, get their own budgets. Subscription workers and credit probes are outside this limit.
+
 Keep API keys in the macOS Keychain or the environment. Avoid putting a key in a shell command, a task or a tracked file. Use `cw config get [key]` to inspect settings. Both `get` and `set` mask `api_key`.
 
 The Claude Code and Codex hooks block Bash commands that explicitly name `cw.json`. Claude Code also blocks direct Read and Grep targets. This applies even with `CW_SHUNT=0`. Worker sandbox rules cover the settings files, and cw excludes them from inline files and reviewer diffs. These guards reduce accidental exposure. They cannot catch every indirect read, directory search or pasted secret.
@@ -205,6 +207,7 @@ List values are separated like `PATH`: `:`, or `;` on Windows.
 | `CW_AGY_MIN` | 2 | Gemini quota percent left below which agy is skipped |
 | `CW_API_KEY` | — | Anthropic API key for the `api` provider; billed per token |
 | `CW_API_KEYCHAIN` | — | macOS keychain item name to read the API key from |
+| `CW_API_BUDGET_CENTS` | unset | Positive integer US cents per `api` worker, user or environment only. `cw config set api_budget_cents 150` requests a $1.50 estimate including automatic continuations and escalations |
 | `CW_DENY` | none | list of extra absolute paths and globs (an entry with `*` is a glob) denied to every worker, on top of the default credential dirs and secret globs (Claude: Read deny rules, plus Edit/Write for coders, kept under `-a`; Codex: filesystem deny) |
 | `CW_CODEX_ONLY_DENY` | none | list of absolute paths and globs denied only to Codex workers (data kept Claude-only). The aliases `CW_CODEX_DENY` / `CW_CODEX_DENY_GLOBS` (and `CW_DENY_GLOBS` for `CW_DENY`) still apply; `cw doctor` warns |
 | `CW_CODEX_LUNA`, `CW_CODEX_SOL`, `CW_CODEX_ASTRA` | newest listed version of each family | pin the model behind each tier; defaults resolve from `codex debug models` (no tokens) |

@@ -128,6 +128,7 @@ class Config:
     agy_home: str = _str()
     api_key: str = _str(secret=True)
     api_keychain: str = _str()
+    api_budget_cents: int | None = _opt_int(1)
     accept: str = _str()
     mode: str = _choice("strict", "strict", "lean")
     log_dir: str = _str()
@@ -353,6 +354,8 @@ def _read_doc(text: str | None, source: str) -> dict[str, object]:
     known = set(field_names(Config))
     out: dict[str, object] = {}
     for key, val in cast("dict[str, object]", doc).items():
+        if key == "api_budget_cents" and source.startswith(("project", "session")):
+            raise _err(source, "api_budget_cents is user or environment only")
         if key in GONE_KEYS:
             continue
         if source.startswith("project") and key in PROJECT_FORBIDDEN:
@@ -401,7 +404,7 @@ def parse_env_var(var: str, raw: str) -> tuple[str, object] | None:
 
 
 ENV_ONLY: Final = ("test_review", "kill_allow")  # a cw.json (any layer) must not set these: see testreview, kill
-USER_ONLY: Final = ("test_paths",)  # env or the user's own cw.json; a repo or a session must not narrow it
+USER_ONLY: Final = ("test_paths", "api_budget_cents")
 
 
 def check_key(key: str, scope: str) -> None:

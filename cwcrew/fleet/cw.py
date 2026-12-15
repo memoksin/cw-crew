@@ -797,6 +797,9 @@ def run_claude(p: Plan, live: Live, api_key: str) -> None:
     argv = claude.argv(
         settings_file=settings_file, model=p.route.model, sp_file=sp_file, tools=p.rs.tools, extra=p.args
     )
+    if p.route.provider is routing.Provider.API and cfg.api_budget_cents is not None:
+        dollars, cents = divmod(cfg.api_budget_cents, 100)
+        argv.extend(("--max-budget-usd", f"{dollars}.{cents:02d}"))
     job = runner.Job(argv, wd, env, p.task, p.tmo, redact=api_key, exit_grace=runner.EXIT_GRACE)
     done = runner.run(job, live.log, ClaudeStream(runner.now_ms))
     live.rc = done.rc
@@ -1105,10 +1108,14 @@ def auto_continue(p: Plan, live: Live) -> int | None:
         return None
     if not accept.made_progress(events):
         return None
+    budget = rerun.budget_env(p.route.provider, p.cfg.api_budget_cents, run)
+    if budget is None:
+        err("cw: no confirmed API budget remaining for auto-continuation")
+        return None
     err(f"cw: turn limit hit after {int(time.time()) - live.start}s, auto-continuing sid={live.sid} ({left} left)")
     drop_live(p, live)  # no .done for this segment: the resumed run carries on
     args = ["coder", "-r", live.sid, "-t", str(p.tmo), *forward_flags(p)]
-    env = {"CW_AUTO_CONTINUE": str(left - 1), "CW_CONT": "1"}
+    env = {"CW_AUTO_CONTINUE": str(left - 1), "CW_CONT": "1", **budget}
     return rerun.again(args, prompts.CONTINUE_TURNS, env)
 
 
@@ -1163,7 +1170,10 @@ def acceptance(p: Plan, live: Live) -> tuple[str, int | None]:
             new = accept.next_effort(p.effort.value)
             run = contract.parse_result_loose(json_text(live))
             esid = run.session_id if run else ""
-            if not new:
+            budget = rerun.budget_env(p.route.provider, p.cfg.api_budget_cents, run)
+            if budget is None:
+                err("cw: no confirmed API budget remaining for escalation")
+            elif not new:
                 err(f"cw: accept failed, not escalating: effort is already {p.effort.value}")
             elif not esid:
                 err("cw: accept failed, not escalating: no session to resume")
@@ -1176,7 +1186,7 @@ def acceptance(p: Plan, live: Live) -> tuple[str, int | None]:
                 text = f"{prompts.ESCALATE}\n{accept.tail(out_file)}"
                 if p.lock:
                     text += f"\nLocked, do not edit: {show_paths(p.workdir, [n for n, _ in p.lock])}"
-                return v.meta, rerun.again(args, text, {"CW_ESCALATED": "1", "CW_CONT": "1"})
+                return v.meta, rerun.again(args, text, {"CW_ESCALATED": "1", "CW_CONT": "1", **budget})
     end = contract.Event(kind="accept_end", t=int(time.time()) * 1000, ok=v.passed, rc=v.rc)
     runner.append_event(live.log, end)
     return v.meta, None

@@ -31,6 +31,33 @@ def setup(env: Env, priority: str = "api:claude", *, key: bool = True) -> None:
         env.vars["CW_API_KEY"] = SECRET
 
 
+def test_api_budget_applies_only_to_api(env: Env) -> None:
+    setup(env)
+    assert cw(env, "scout", CW_API_BUDGET_CENTS="135").rc == OK
+    args = env.args()
+    assert args[args.index("--max-budget-usd") + 1] == "1.35"
+    assert cw(env, "scout", "-P", "claude", CW_API_BUDGET_CENTS="135").rc == OK
+    assert "--max-budget-usd" not in env.args()
+
+
+@pytest.mark.parametrize("flags", [(), ("-X", "-e", "low", "-T", "false")])
+def test_retries_carry_remaining_api_budget(env: Env, flags: tuple[str, ...]) -> None:
+    setup(env)
+    _ = cw(env, "coder", *flags, CW_API_BUDGET_CENTS="100", FAKE_TURNS="0" if flags else "1")
+    args = env.args()
+    assert "--resume" in args
+    assert args[args.index("--max-budget-usd") + 1] == "0.99"
+
+
+def test_spent_worker_budget_cannot_restart_or_disable_the_provider(env: Env) -> None:
+    setup(env)
+    result = cw(env, "coder", CW_API_BUDGET_CENTS="1", FAKE_TURNS="1", FAKE_ERROR="true")
+    assert result.rc != OK
+    assert "--resume" not in env.args()
+    assert "budget" in result.err
+    assert not spent(env)
+
+
 def cw(env: Env, *args: str, **extra: str) -> Result:
     return env.run("cw", *args, stdin="x", env=extra)
 

@@ -105,6 +105,19 @@ def test_invalid_role_orders_are_rejected(bad: str) -> None:
         _ = load({"CW_ROUTING": bad}, None, None)
 
 
+def test_api_budget_is_user_controlled() -> None:
+    cap, override = 125, 50
+    user = json.dumps({"api_budget_cents": cap})
+    assert load({}, user, None).api_budget_cents == cap
+    assert load({"CW_API_BUDGET_CENTS": str(override)}, user, None).api_budget_cents == override
+    with pytest.raises(ConfigError, match="api_budget_cents"):
+        _ = load({}, user, user)
+    with pytest.raises(ConfigError, match="api_budget_cents"):
+        _ = load({}, user, None, user)
+    with pytest.raises(ConfigError, match="CW_API_BUDGET_CENTS"):
+        _ = load({"CW_API_BUDGET_CENTS": "0"}, None, None)
+
+
 @pytest.mark.parametrize("val", ["gpt", "claude:", "claude::api", ":claude"])
 def test_bad_priority(val: str) -> None:
     with pytest.raises(ConfigError, match="CW_PRIORITY"):

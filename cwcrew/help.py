@@ -37,6 +37,7 @@ MEANING: Final[dict[str, str]] = {
     "agy_home": "agy home dir (unset: ~/.claude/cw-agy). Tasks and files read go to Google",
     "api_key": "Anthropic API key for the `api` provider; billed per token; never logged",
     "api_keychain": "macOS keychain item to read the API key from",
+    "api_budget_cents": "estimated US cents per api worker including retries, user or env only. May overshoot",
     "accept": "default -T acceptance command for coders that get none",
     "mode": "strict or lean; cw only validates it, the orchestrate skill reads it",
     "log_dir": "run logs (unset: ~/.claude/cw-runs); runs older than 2 days move to <dir>-archive",
