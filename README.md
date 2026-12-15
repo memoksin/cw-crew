@@ -85,6 +85,8 @@ Limits of the Codex app:
 
 ### Future Work
 
+See the [provider roadmap](docs/provider-roadmap.md) for shared worker drivers, custom API profiles, daily budgets and host integration tests.
+
 #### Wake an idle Codex Desktop thread
 
 [Background hooks](https://learn.chatgpt.com/docs/hooks) can add context to an active turn. After the turn ends, delivery waits for the next user turn. The synchronous Stop fallback only runs as the turn ends.
