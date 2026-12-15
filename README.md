@@ -184,6 +184,10 @@ Claude Code only. `/crew` opens it; it also opens itself when a worker starts.
 
 ## Settings (env)
 
+Keep API keys in the macOS Keychain or the environment. Avoid putting a key in a shell command, a task or a tracked file. Use `cw config get [key]` to inspect settings. Both `get` and `set` mask `api_key`.
+
+The Claude Code and Codex hooks block Bash commands that explicitly name `cw.json`. Claude Code also blocks direct Read and Grep targets. This applies even with `CW_SHUNT=0`. Worker sandbox rules cover the settings files, and cw excludes them from inline files and reviewer diffs. These guards reduce accidental exposure. They cannot catch every indirect read, directory search or pasted secret.
+
 List values are separated like `PATH`: `:`, or `;` on Windows.
 
 | Var | Default | What |

@@ -196,3 +196,31 @@ def test_first_edit_preserves_legacy_settings(env: Env, scope: str) -> None:
     assert doc(new) == {"mode": "lean"}
     assert doc(old)["priority"] == ["api"]
     assert configured_order(env) == "claude"
+
+
+def test_key_is_masked_in_set_and_get(env: Env) -> None:
+    marker = "private-test-value"
+    for args in (("set", "api_key", marker), ("get", "api_key"), ("get",)):
+        result = cfg(env, *args)
+        assert result.rc == OK
+        assert marker not in result.out + result.err
+        assert "***" in result.out
+
+
+def test_settings_cannot_be_inlined_into_worker_tasks(env: Env) -> None:
+    put(project_json(env), '{"api_key":"private-test-value"}')
+    path = str(project_json(env))
+    for cmd in (("cw", "scout", "-n", "-f", path), ("cwgo", "demo", "scout", "-n", "--", path)):
+        result = env.run(*cmd, stdin="read")
+        assert result.rc == USAGE
+        assert "cw config get" in result.err
+        assert "private-test-value" not in result.out + result.err
+
+
+def test_review_does_not_send_raw_settings(env: Env) -> None:
+    put(project_json(env), '{"api_key":"private-test-value"}')
+    write(env.repo / "other.py", "changed = True\n")
+    result = env.run("cw", "reviewer", stdin="Check this.")
+    assert result.rc == OK, result.err
+    assert "changed = True" in env.prompt()
+    assert "private-test-value" not in env.prompt()

@@ -135,8 +135,19 @@ HARD: Final = (
     "Bash(cipher*/w*)",
     "Bash(cipher*/W*)",
 )
-HOME_DENY: Final = (".ssh", ".aws", ".azure", ".config/gcloud", ".gnupg", ".netrc", ".config/gh")
+HOME_DENY: Final = (
+    ".ssh",
+    ".aws",
+    ".azure",
+    ".config/gcloud",
+    ".gnupg",
+    ".netrc",
+    ".config/gh",
+    ".config/cw-crew/cw.json",
+    ".claude/cw.json",
+)
 GLOB_DENY: Final = (
+    "**/cw.json",
     "**/.env",
     "**/.env.*",
     "**/*.pem",

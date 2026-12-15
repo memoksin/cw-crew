@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
 SEGMENT = re.compile(r"&&|\|\||;|\n")
+COMMIT_MESSAGE = re.compile(r"""\bgit\s+commit\s+(?:-m|--message)\s+(?:'[^']*'|"[^"$`]*")""")
 THINK = re.compile(r"<think>.*?</think>", re.DOTALL)
 CHUNK = 1 << 16
 USAGE = "usage: cwshunt FILE < question | cwshunt --hook < PreToolUse event"
@@ -92,6 +93,17 @@ def targets(event: Mapping[str, object], readers: Sequence[str]) -> list[str]:
 
 def decide(event: Mapping[str, object], env: Mapping[str, str], home: Path | None = None) -> str | None:
     """The deny reason, or None when the call may run. Raises ConfigError on a bad setting."""
+    raw = event.get("tool_input")
+    if isinstance(raw, dict):
+        inp = cast("dict[str, object]", raw)
+        tool = event.get("tool_name")
+        command = str(inp.get("command", ""))
+        if tool == "Bash" and config.SETTINGS_REFERENCE.search(COMMIT_MESSAGE.sub("", command)):
+            return config.PRIVATE_SETTINGS
+        if tool in ("Read", "Grep"):
+            path = Path(str(inp.get("file_path") or inp.get("path") or ""))
+            if config.is_settings_file(Path(str(event.get("cwd") or ".")) / path):
+                return config.PRIVATE_SETTINGS
     if env.get("CW_WORKER"):
         return None  # workers must read files; denying them would send the read in a loop
     cwd = Path(str(event.get("cwd") or "."))
@@ -194,6 +206,9 @@ def run_scout(path: str, question: str) -> int:
 
 
 def ask(path: str, question: str, cfg: config.Config) -> int:
+    if config.is_settings_file(Path(path)):
+        err(config.PRIVATE_SETTINGS)
+        return 2
     if not cfg.local_cmd.strip():
         return run_scout(path, question)  # no local model set: the scout is the plan, not a fallback
     why = skip_reason(cfg.local_skip) or busy(cfg) or ""

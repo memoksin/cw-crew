@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from cwcrew import config, platform, runner, shunt
-from tests.py.harness import wait_for
+from tests.py.harness import USAGE, wait_for
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -227,3 +227,36 @@ def test_local_timeout_stops_the_whole_process_tree(tmp_path: Path) -> None:
     assert "timed out after 2s" in why
     pid = int(pidfile.read_text())
     wait_for(lambda: not platform.is_alive(pid), what="the model process to stop")
+
+
+@pytest.mark.parametrize(
+    ("tool", "params"),
+    [
+        ("Read", {"file_path": "/home/user/.config/cw-crew/cw.json", "limit": 1}),
+        ("Grep", {"path": ".claude/cw.json"}),
+        ("Bash", {"command": "jq '.providers' ~/.config/cw-crew/cw.json | head"}),
+        ("Bash", {"command": "python -c \"print(open('cw.json').read())\""}),
+        ("Bash", {"command": "rg key '.cw-crew/cw.json'"}),
+    ],
+)
+def test_settings_are_private_even_with_shunt_disabled(tmp_path: Path, tool: str, params: dict[str, object]) -> None:
+    reason = run(tmp_path, tool, params, {"CW_SHUNT": "0", "CW_WORKER": "1"})
+    assert reason
+    assert "cw config get" in reason
+
+
+def test_safe_settings_commands_stay_available(tmp_path: Path) -> None:
+    for command in (
+        "cw config get priority",
+        "cw config set mode lean",
+        "cat cw.json.example",
+        "git commit -m 'fix: guard cw.json reads'",
+    ):
+        assert run(tmp_path, "Bash", {"command": command}) is None
+
+
+def test_shunt_never_sends_settings_to_a_model(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = tmp_path / "cw.json"
+    _ = path.write_text("{}", encoding="utf-8")
+    assert shunt.ask(str(path), "read this", cfg_with(ANSWER)) == USAGE
+    assert "cw config get" in capsys.readouterr().err

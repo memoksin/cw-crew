@@ -11,9 +11,15 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 ENV_PREFIX = "CW_"
+PRIVATE_SETTINGS = "cw.json can contain secrets. Use cw config get [key] for masked settings."
+SETTINGS_REFERENCE = re.compile(r"(?<![\w.-])cw\.json(?![\w.-])", re.IGNORECASE)
 PROVIDERS = ("agy", "codex", "api", "claude")
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 TEST_PATHS = ("tests/", "test/", "__tests__/", "spec/", "test_*", "*_test.*", "*.test.*", "*.spec.*")
+
+
+def is_settings_file(path: Path) -> bool:
+    return path.name.lower() == "cw.json" or (path.is_symlink() and path.resolve().name.lower() == "cw.json")
 
 
 class ConfigError(ValueError):

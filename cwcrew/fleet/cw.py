@@ -288,6 +288,8 @@ def inline(task: str, workdir: str, files: Sequence[str], tag: str) -> str:
     """Inline files so the worker spends no tool turns (each turn resends the whole context) reading them."""
     for f in files:
         p = resolve(workdir, f)
+        if config.is_settings_file(p):
+            raise Stop(USAGE_RC, config.PRIVATE_SETTINGS)
         if not p.is_file():
             raise Stop(
                 USAGE_RC,
@@ -363,6 +365,11 @@ def review_diff(o: Opts, workdir: str, cfg: config.Config) -> str:
                 )
             src = f"changes since {o.base}"
         d = runner.git_out(wd, "diff", start, runner.tree_snapshot(wd))
+    # Reviewers receive the diff before their sandbox starts.
+    d = "".join(
+        "[cw.json omitted]\n" if config.SETTINGS_REFERENCE.search(part.partition("\n")[0]) else part
+        for part in re.split(r"(?m)(?=^diff --git )", d)
+    )
     d = cmdsub(d)
     if not d and o.files:
         return "\n\nNo diff (nothing changed): review the inlined files as they are."
@@ -753,9 +760,9 @@ def write_meta(p: Plan, live: Live) -> None:
 
 
 def worker_env(p: Plan) -> dict[str, str]:
-    unset: tuple[str, ...] = ()
+    unset: tuple[str, ...] = ("CW_API_KEY",)
     if p.cfg.priority_set:  # an explicit order owns the credentials; the default order keeps the caller's own key
-        unset = ("CW_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+        unset += ("ANTHROPIC_AUTH_TOKEN",)
         if p.route.provider is not routing.Provider.API:
             unset += ("ANTHROPIC_API_KEY",)
     return runner.scrubbed_env(dict(os.environ), unset)

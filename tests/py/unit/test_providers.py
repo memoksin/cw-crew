@@ -233,3 +233,11 @@ def test_api_spent_until_probes_only_after_the_window(tmp_path: Path) -> None:
     assert api.spent_until(mark, NOW, probe(ok=True)) is None
     assert not mark.exists()
     assert calls == [None, False, True]
+
+
+def test_config_files_are_private_to_the_launcher(tmp_path: Path) -> None:
+    cfg = config.Config()
+    paths = deny_paths(cfg, tmp_path)
+    assert f"{tmp_path}/.config/cw-crew/cw.json" in paths
+    assert f"{tmp_path}/.claude/cw.json" in paths
+    assert "**/cw.json" in deny_globs(cfg)

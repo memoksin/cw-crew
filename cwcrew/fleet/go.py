@@ -423,6 +423,8 @@ def dry_run(opts: Options) -> int:
 
 def run(argv: Sequence[str]) -> int:
     opts = parse_args(argv)
+    if any(config.is_settings_file(Path(f)) for f in opts.files):
+        raise GoError(config.PRIVATE_SETTINGS)
     if any(a in ("-n", "--dry-run") for a in opts.args):
         return dry_run(opts)
     cfg = config.current_for(*SETTINGS)

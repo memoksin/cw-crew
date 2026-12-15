@@ -155,7 +155,8 @@ def _set(src: config.Sources, key: str, raw: str, scope: str) -> None:
             first = first or e
             continue
         _write(path, doc)
-        out(f"cw config: {key} = {json.dumps(value)} in the {scope} cw.json ({path})\n")
+        shown = "***" if key in SECRET else json.dumps(value)
+        out(f"cw config: {key} = {shown} in the {scope} cw.json ({path})\n")
         return
     if first is not None:
         raise first
