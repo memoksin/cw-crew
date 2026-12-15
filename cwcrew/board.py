@@ -268,6 +268,19 @@ def pose_of(
     return {"asking": "ask", "ok": "done", "stopped": "sleep"}.get(state, "failed"), int(end * 1000)
 
 
+def metrics(effort: str, events: Sequence[contract.Event]) -> str:
+    ctx = next((e.ctx for e in reversed(events) if e.ctx is not None), None)
+    win = next((e.win for e in reversed(events) if e.win), None)
+    cost = next((e.cost for e in reversed(events) if e.cost is not None), None)
+    passed = next((e.ok for e in reversed(events) if e.kind == "accept_end"), None)
+    diff = next((e for e in reversed(events) if e.kind == "diff"), None)
+    context = f"{ctx / win:.0%}" if ctx is not None and win else "—"
+    price = f"${cost:.4f}" if cost is not None else "—"
+    tests = "—" if passed is None else "passed" if passed else "failed"
+    lines = f"+{diff.add}/-{diff.del_}" if diff and None not in (diff.add, diff.del_) else "—"
+    return f"Effort {effort or '—'} · Context {context} · Cost {price} · Tests {tests} · Lines {lines}"
+
+
 def worker(meta_file: Path, now: float) -> Json | None:
     base = str(meta_file).removesuffix(".meta")
     try:
@@ -314,6 +327,7 @@ def worker(meta_file: Path, now: float) -> Json | None:
         "end": int(end),
         "elapsed": max(0, int(end - meta.start)),
         "last": last_step(events),
+        "metrics": metrics(meta.effort, events),
         "task": meta.task[:LAST_MAX],
         "session": meta.session,
         "ask": None,

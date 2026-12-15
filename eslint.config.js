@@ -18,6 +18,10 @@ export default tseslint.config(
     },
   },
   {
+    files: ['tests/board-reply.mjs'],
+    ...tseslint.configs.disableTypeChecked,
+  },
+  {
     files: ['tests/**'],
     rules: {
       // Engine handlers (on(...), test bodies) must return a Promise even when the body is synchronous.

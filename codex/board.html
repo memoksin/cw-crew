@@ -305,6 +305,7 @@
       // UI state survives the 1 s poll: cards are keyed by run and rebuilt only when their signature changes.
       const expanded = new Set()
       const details = new Map() // run -> crew_detail structuredContent (or { ok: false, message })
+      const sending = new Set()
       const drafts = new Map() // run -> reply text
       const notes = new Map() // run -> last action message
       const armed = new Map() // run -> time of the first Stop click
@@ -385,6 +386,10 @@
         void poll()
       }
       async function send(w, text) {
+        if (sending.has(w.run)) return
+        sending.add(w.run)
+        notes.set(w.run, 'Sending your answer…')
+        refreshCard(w.run)
         const sid = sidOf(w)
         const prompt = 'Answer worker ' + w.name + ' (sid ' + (sid || 'unknown') + '): ' + text
         try {
@@ -407,8 +412,10 @@
             w.run,
             copied ? 'Could not message the lead; prompt copied, paste it into the chat.' : 'Could not message the lead: ' + prompt,
           )
+        } finally {
+          sending.delete(w.run)
+          refreshCard(w.run)
         }
-        refreshCard(w.run)
       }
 
       function toggle(w) {
@@ -504,11 +511,16 @@
           input.placeholder = 'Your answer'
           input.setAttribute('aria-label', 'Answer for ' + w.name)
           input.value = drafts.get(w.run) || ''
-          input.oninput = () => drafts.set(w.run, input.value)
-          const go = el('button', '', 'Send to lead')
+          input.disabled = sending.has(w.run)
+          const go = el('button', '', 'Send answer to lead')
+          go.disabled = input.disabled || !input.value.trim()
+          input.oninput = () => {
+            drafts.set(w.run, input.value)
+            go.disabled = input.disabled || !input.value.trim()
+          }
           const submit = () => {
             const t = input.value.trim()
-            if (t) void send(w, t)
+            if (t && !go.disabled) void send(w, t)
           }
           go.onclick = submit
           input.onkeydown = (ev) => {
@@ -542,6 +554,7 @@
           card.append(bar)
         }
         if (open) {
+          if (w.metrics) card.append(el('div', 'dim', w.metrics))
           const d = details.get(w.run)
           const box = el('div', 'detail')
           if (!d) box.append(el('div', 'dim', 'Loading…'))
@@ -599,7 +612,7 @@
         })
       }
       function sigOf(w) {
-        return JSON.stringify([w.name, w.role, w.provider, w.model, w.state, w.ask, w.resume])
+        return JSON.stringify([w.name, w.role, w.provider, w.model, w.state, w.ask, w.resume, w.metrics])
       }
       function paintLine(c) {
         c.root.querySelector('.time').textContent = dur(elapsedOf(c.w))
