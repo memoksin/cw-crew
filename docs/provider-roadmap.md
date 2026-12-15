@@ -34,6 +34,8 @@ References: [Codex provider settings](https://learn.chatgpt.com/docs/config-file
 
 ### 4. Close remaining host gaps
 
+- [ ] After v0.25.0, route each worker QUESTION to its own Codex lead once, without requiring a board reply. Follow the shared orchestration rules. Answer from the spec, code or context when clear, otherwise ask the user. Resume the same worker with the answer. Test both paths with the board closed and keep PERMISSION handling separate.
+- [ ] Clarify that "Send to lead" sends the user's answer. Disable it for blank input and show delivery or fallback status. Test click and Enter with empty, whitespace-only and filled replies in Codex Desktop.
 - [ ] Isolate fleet listing, waiting and pending questions across concurrent lead sessions, including workers that have not written a final result yet. Test two sessions in the same checkout and two repositories with the same basename.
 - [ ] Verify async completion in the installed Desktop plugin. Keep the Stop fallback until [idle wake-up](../README.md#future-work) works. Named waits now acknowledge the displayed report. If a continuation is still necessary, test a short prompt that preserves the main result and adds only new findings.
 - [ ] Compare the board with the Claude pane for effort, context, cost, test results and changed lines. Reuse one event contract and show missing measurements as unavailable.
