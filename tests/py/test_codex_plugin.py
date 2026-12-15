@@ -40,6 +40,8 @@ def test_codex_hooks_run_the_same_gates_as_claude() -> None:
     (post,) = hooks["PostToolUse"]
     assert post["matcher"] == "Bash"
     (handler,) = post["hooks"]
+    assert handler["type"] == "command"
+    assert hooks["Stop"][0]["hooks"][0]["type"] == "command"
     assert handler["async"] is True
     assert handler["timeout"] > WATCH_SECONDS
     assert handler["command"] == 'sh "${PLUGIN_ROOT}/bin/cwwake" --hook'

@@ -59,6 +59,15 @@ def test_spent_worker_budget_cannot_restart_or_disable_the_provider(env: Env) ->
     assert not spent(env)
 
 
+def test_spent_worker_budget_prevents_acceptance_escalation(env: Env) -> None:
+    setup(env)
+    result = cw(env, "coder", "-X", "-e", "low", "-T", "false", CW_API_BUDGET_CENTS="1")
+    assert [call.strip() for call in env.calls()] == ["api"]
+    assert "no confirmed API budget remaining for escalation" in result.err
+    assert "accept=FAIL" in result.err
+    assert not spent(env)
+
+
 def cw(env: Env, *args: str, **extra: str) -> Result:
     return env.run("cw", *args, stdin="x", env=extra)
 

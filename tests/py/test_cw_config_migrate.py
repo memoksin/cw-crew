@@ -124,6 +124,24 @@ def test_unknown_cw_var_stays_and_is_named(env: Env) -> None:
     assert "CW_FOO" in r.out + r.err
 
 
+@pytest.mark.parametrize(
+    ("value", "flags", "expected"),
+    [({"CW_MODE": "strict"}, ("--dry-run",), OK), ({"OTHER": "1"}, (), OK), ({"CW_MAX_TURNS": "abc"}, (), USAGE)],
+)
+def test_no_write_preserves_both_settings_files(
+    env: Env, value: dict[str, str], flags: tuple[str, ...], expected: int
+) -> None:
+    _ = put(settings_path(env), {"env": value})
+    current, legacy = cw_path(env), claude_dir(env) / "cw.json"
+    current.parent.mkdir(parents=True, exist_ok=True)
+    _ = put(current, {"mode": "lean"})
+    _ = put(legacy, {"priority": ["claude"]})
+    before = current.read_bytes(), legacy.read_bytes()
+    assert migrate(env, *flags).rc == expected
+    assert (current.read_bytes(), legacy.read_bytes()) == before
+    assert backups(env) == []
+
+
 def test_dry_run_changes_nothing(env: Env) -> None:
     original = put(settings_path(env), {"env": {"CW_PRIORITY": "claude"}})
     r = migrate(env, "--dry-run")
