@@ -102,6 +102,7 @@ class Config:
     escalate: bool = _bool(default=False)
     rules: bool = _bool(default=True)
     shunt: bool = _bool(default=True)
+    creatures: bool = _bool(default=True)
     test_review: bool = _bool(default=True)  # read from the environment only: see testreview.enabled
 
     scout_model: str = _str("haiku")

@@ -559,6 +559,14 @@ export function lookAt(role: Role, model: string, state: Pose, now: number, stat
   return { role, opus, state, frame, blink }
 }
 export const lookKey = (l: Look) => `${l.role}${l.opus ? '+' : ''}:${l.state}:${l.frame}${l.blink ? 'b' : ''}`
+// The frames one SVG loop plays: every `stride`-th frame of the state's loop (intro and blinks left out).
+// A state with no loop, or one `stride` does not divide, is the one current frame.
+export function loopLooks(l: Look, stride: number): Look[] {
+  const loop = LOOP[l.state],
+    intro = INTRO[l.state] ?? 0
+  if (loop <= 1 || stride >= loop || loop % stride) return [{ ...l, blink: false }]
+  return Array.from({ length: loop / stride }, (_, k) => ({ ...l, frame: intro + k * stride, blink: false }))
+}
 export const frameCount = (state: Pose) => (INTRO[state] ?? 0) + LOOP[state]
 
 export function drawLook({ role, opus, state, frame: f, blink }: Look): Canvas {

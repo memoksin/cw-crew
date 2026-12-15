@@ -1,4 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
+import type { On } from 'claude-code'
+import type { Engine } from 'claude-code/testing'
 
 const DIR = '/runs'
 // The repo's own bin/cw: the plugin under test is loaded from this checkout.
@@ -161,6 +163,72 @@ for (const surface of ['terminal', 'desktop'] as const)
     await ui.press({ key: 'back' })
     expect(await ui.find({ key: 'open-a' })).toBeDefined()
   })
+
+// A mounted pane over one running worker; `creatures` is what `cw config get creatures` answers.
+async function mountCrew($: Engine, on: On, surface: 'terminal' | 'desktop', creatures: boolean) {
+  const clock = mock.clock(on, { now: NOW })
+  mock.env(on, { CW_LOG_DIR: DIR, HOME: '/h' })
+  on(
+    'fs.list',
+    async () =>
+      ({ value: Object.entries(FILES).map(([name, text]) => ({ name, kind: 'file', size: text.length, mtimeMs: NOW - 1000 })) }) as never,
+  )
+  on('fs.stat', statOf(FILES))
+  on('fs.read', async (_$, e) => {
+    if (e.path.includes('/frames/')) return { value: { base64: `UE5H${e.path.length}` } }
+    const name = e.path.slice(DIR.length + 1)
+    return name in FILES ? ({ value: FILES[name] } as never) : { deny: `no ${name}` }
+  })
+  on('process.run', async () => ({
+    value: { exitCode: 0, stdout: `creatures = ${creatures}  [user]\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+  }))
+  on('session.id', async () => ({ value: 's' }))
+  on('session.start', async (_$, e) => e as never)
+  for (const ev of ['command.register', 'ui.status', 'ui.toast', 'ui.log'] as const) on(ev, async () => ({ value: undefined }) as never)
+  on('ui.open', async () => ({ value: { isPlaced: true } }) as never)
+  const blits: string[] = []
+  on('ui.blit', async (_$, e) => {
+    blits.push(e.key)
+    return { value: {} }
+  })
+  await $.session.start({ cwd: '/w' } as never)
+  await clock.advance(500)
+  const ui = await $.ui.mount({
+    plugin: 'cw-crew',
+    surface,
+    component: 'Pane',
+    requestId: 'cw-crew',
+    props: { title: 'Crew', isFocused: false, bodyColumns: 60, placement: 'dock' } as never,
+  })
+  await ui.drawn()
+  return { clock, ui, blits }
+}
+
+test('desktop: sprites animate inside one SVG, under the limit, with no per-frame blit', async ($, on) => {
+  const { clock, ui, blits } = await mountCrew($, on, 'desktop', true)
+  const source = String((await ui.find({ type: 'Svg' }))?.props['source'])
+  expect(source).toContain('<animate attributeName="href"')
+  expect(source).toContain('repeatCount="indefinite"')
+  expect(source.length).toBeLessThan(131_072)
+  await clock.advance(2000)
+  expect(blits).toEqual([])
+})
+
+test('creatures off: no sprites on the desktop and no frame blits on the terminal', async ($, on) => {
+  const desk = await mountCrew($, on, 'desktop', false)
+  const source = String((await desk.ui.find({ type: 'Svg' }))?.props['source'])
+  expect(source).not.toContain('<use')
+  expect(source).not.toContain('data:image/png')
+  expect(await desk.ui.find({ key: 'open-a' })).toBeDefined()
+})
+
+test('creatures off: the terminal draws the cards with no Image and never blits a frame', async ($, on) => {
+  const { clock, ui, blits } = await mountCrew($, on, 'terminal', false)
+  expect(await ui.find({ type: 'Image' })).toBeUndefined()
+  expect(await ui.find({ key: 'open-a' })).toBeDefined()
+  await clock.advance(2000)
+  expect(blits).toEqual([])
+})
 
 test('windows: with only USERPROFILE set the pane reads runs from ~/.claude/cw-runs', async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
@@ -678,6 +746,7 @@ test('/cw-crew:priority and sandbox run cw config themselves, with no model turn
     return { value: { ...r, isStdoutTruncated: false, isStderrTruncated: false } }
   })
   await $.session.start({ cwd: '/w' } as never)
+  calls.length = 0 // the start read `creatures` once
 
   replies.push(
     { exitCode: 0, stdout: 'cw config: priority = ["api", "codex", "claude"] in the user cw.json (/x)\n', stderr: '' },

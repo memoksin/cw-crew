@@ -55,6 +55,7 @@ MEANING: Final[dict[str, str]] = {
     "kill_allow": "command prefixes cwkill may also stop (env only; cw.json cannot widen it)",
     "test_review": "0 = turn off the test review gates (push hook, cw coder -L); env only, cw.json cannot turn it off",
     "test_paths": "test file patterns (`dir/` = any segment, no `/` = basename, else path); env or user cw.json only",
+    "creatures": "0 = hide the creature sprites in the crew pane and the Codex board (cards and text stay)",
     "shunt": "0 = turn off the shunt hook (the lead's whole reads of big files go to cwshunt)",
     "shunt_min_lines": "lines from which the shunt hook denies a whole-file Read or cat/head/tail/less/more/bat",
     "local_cmd": "local model command for cwshunt (prompt on stdin, answer on stdout); unset = a scout answers",

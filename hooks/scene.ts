@@ -1012,6 +1012,7 @@ export function drawScene(
   maxRows?: number,
   images = false,
   totals: Totals = {},
+  creatures = true,
 ): { rows: number; words: Uint32Array; spots: Spot[]; hits: Hit[] } {
   const fit = layout(ws.length, cols, maxRows, shelved(ws, now))
   const rows = fit.rows
@@ -1019,6 +1020,7 @@ export function drawScene(
   const spots: Spot[] = []
   const hits: Hit[] = []
   const place: Place = (look, x, y, alt) => {
+    if (!creatures) return
     if (images) spots.push({ key: `s${spots.length}`, x, y, look, alt })
     else g.pixels(smallSprite(look), x, y)
   }
@@ -1061,10 +1063,17 @@ export function drawScene(
 
 // The detail view's head: the worker's card, then a panel of its three limits as bars and its numbers.
 export const DETAIL_ROWS = CARD_H + 7
-export function drawDetail(w: Worker, cols: number, now: number, images = false): { rows: number; words: Uint32Array; spots: Spot[] } {
+export function drawDetail(
+  w: Worker,
+  cols: number,
+  now: number,
+  images = false,
+  creatures = true,
+): { rows: number; words: Uint32Array; spots: Spot[] } {
   const g = new Grid(cols, DETAIL_ROWS, PANE)
   const spots: Spot[] = []
   const place: Place = (look, x, y, alt) => {
+    if (!creatures) return
     if (images) spots.push({ key: `s${spots.length}`, x, y, look, alt })
     else g.pixels(smallSprite(look), x, y)
   }
@@ -1135,11 +1144,32 @@ const QUARTERS: Record<number, number> = {
 }
 
 // `sprites`: PNG frames laid over the blank cells drawScene(images = true) left, as data URIs.
+// One frame is still; more play as a SMIL loop of `loopMs` (each frame the same share of it), started `at` ms in.
+// Frames are stored once per distinct PNG, so workers that look alike share them.
 export interface SvgSprite {
   x: number
   y: number
-  base64: string
+  frames: string[]
+  loopMs?: number
+  at?: number
 }
+const SPRITE_STYLE = `width="${MW * CW}" height="${MH * CH}" style="image-rendering:pixelated"`
+function defs(sprites: SvgSprite[]): string {
+  const ids = new Map<string, number>()
+  for (const sp of sprites) for (const f of sp.frames) if (!ids.has(f)) ids.set(f, ids.size)
+  const head = [...ids.keys()].map((f, i) => `<image id="f${i}" ${SPRITE_STYLE} href="data:image/png;base64,${f}"/>`).join('')
+  const uses = sprites.map((sp) => {
+    const refs = sp.frames.map((f) => `#f${ids.get(f) ?? 0}`)
+    const loop = sp.loopMs
+    const anim =
+      refs.length > 1 && loop
+        ? `<animate attributeName="href" calcMode="discrete" values="${refs.join(';')}" dur="${loop}ms" begin="-${Math.round(sp.at ?? 0) % loop}ms" repeatCount="indefinite"/>`
+        : ''
+    return `<use x="${sp.x * CW}" y="${sp.y * CH}" href="${refs[0] ?? ''}">${anim}</use>`
+  })
+  return (head ? `<defs>${head}</defs>` : '') + uses.join('')
+}
+
 export function sceneSvg(words: Uint32Array, cols: number, rows: number, sprites: SvgSprite[] = [], scale = 1.5): string {
   const q = new Int32Array(cols * 2 * rows * 2).fill(-1)
   const texts: string[] = []
@@ -1208,12 +1238,7 @@ export function sceneSvg(words: Uint32Array, cols: number, rows: number, sprites
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${vw} ${vh}" width="${vw * scale}" height="${vh * scale}">` +
     `<rect width="${vw}" height="${vh}" rx="6" fill="${hex(PANE)}"/>` +
     [...paths].map(([c, d]) => `<path fill="${hex(c)}" d="${d}"/>`).join('') +
-    sprites
-      .map(
-        (s) =>
-          `<image x="${s.x * CW}" y="${s.y * CH}" width="${MW * CW}" height="${MH * CH}" style="image-rendering:pixelated" href="data:image/png;base64,${s.base64}"/>`,
-      )
-      .join('') +
+    defs(sprites) +
     `<g font-family="ui-monospace,Menlo,Consolas,monospace" font-size="10">${texts.join('')}</g></svg>`
   )
 }

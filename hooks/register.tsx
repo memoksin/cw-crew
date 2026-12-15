@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import { FRAME_MS, frameFile, imageSource, lookKey } from './creatures'
+import { FRAME_MS, frameFile, imageSource, lookKey, loopLooks } from './creatures'
 import {
   bandLines,
   buildWorkers,
@@ -82,6 +82,9 @@ let dirMtime: number | undefined
 // Nothing live or unfinished: poll() skips until this time (IDLE_MS), then looks again.
 let quietUntil = 0
 let paintFailed = false // log the first paint error only
+// `creatures` in cw.json / CW_CREATURES: false = no sprites and no frame timer. Read at session start, /crew and after /cw-crew:config.
+let creatures = true
+let frameTimer: { cancel: () => void } | undefined
 let beatAt = 0
 // Sessions this pane led before (/clear, /resume): their running workers stay ours.
 let owned = new Set<string>()
@@ -257,6 +260,7 @@ async function poll($: EngineInterface) {
 
     if (active && !opened) {
       opened = true
+      await readCreatures($)
       await openPane($)
     }
     // The person can close the pane by hand: ask the engine, at most once a second, so the band comes back.
@@ -370,30 +374,51 @@ function stepsOf(w: Worker) {
   return { steps: out.slice(-STEPS), older: Math.max(0, out.length - STEPS) }
 }
 
-// A drawn scene as one Svg, the sprites' PNG frames inlined; half-block pixels if a frame will not read.
-async function svgOf($: EngineInterface, draw: (images: boolean) => { rows: number; words: Uint32Array; spots: Spot[] }, cols: number) {
+// SVG loop strides tried in turn (frames of FRAME_MS skipped per step): 16 or 24 frames, then 8 or 12, 4 or 6, 2 or 3, then still.
+const STRIDES = [2, 4, 8, 16, 1000]
+const SVG_MAX = 131_072
+
+async function pngOf($: EngineInterface, file: string) {
+  let base64 = pngs.get(file)
+  if (base64 === undefined) {
+    base64 = await $.fs.read(`${$.plugin.root}/frames/${file}`, { as: 'bytes' }).then(
+      (r) => r.base64,
+      () => '',
+    )
+    pngs.set(file, base64)
+  }
+  return base64
+}
+
+// A drawn scene as one Svg. The sprites animate inside it (SMIL over a subsampled loop), so it changes only
+// when the scene does; the widest loop that fits the limit is used, else half-block pixels.
+async function svgOf(
+  $: EngineInterface,
+  draw: (images: boolean) => { rows: number; words: Uint32Array; spots: Spot[] },
+  cols: number,
+  now: number,
+) {
   const first = draw(true)
   const { spots } = first
-  let { rows, words } = first
-  const sprites = []
-  for (const s of spots) {
-    const file = frameFile(s.look)
-    let base64 = pngs.get(file)
-    if (base64 === undefined) {
-      base64 = await $.fs.read(`${$.plugin.root}/frames/${file}`, { as: 'bytes' }).then(
-        (r) => r.base64,
-        () => '',
-      )
-      pngs.set(file, base64)
+  const bare = sceneSvg(first.words, cols, first.rows).length
+  for (const stride of STRIDES) {
+    const plan = spots.map((s) => ({ s, looks: loopLooks(s.look, stride) }))
+    const files = new Set(plan.flatMap((p) => p.looks.map(frameFile)))
+    // A PNG frame is at least ~3000 chars of base64: skip a stride that cannot fit before reading its files.
+    if (bare + files.size * 3000 > SVG_MAX && stride !== STRIDES.at(-1)) continue
+    const sprites = []
+    for (const [i, { s, looks }] of plan.entries()) {
+      const frames = await Promise.all(looks.map((l) => pngOf($, frameFile(l))))
+      if (frames.some((f) => !f)) break
+      const loopMs = looks.length * stride * FRAME_MS
+      sprites.push({ x: s.x, y: s.y, frames, loopMs, at: now + i * 5 * FRAME_MS })
     }
-    if (base64) sprites.push({ x: s.x, y: s.y, base64 })
+    if (sprites.length < spots.length) break
+    const svg = sceneSvg(first.words, cols, first.rows, sprites)
+    if (svg.length <= SVG_MAX) return svg
   }
-  let svg = sceneSvg(words, cols, rows, sprites)
-  if (sprites.length < spots.length || svg.length > 131_072) {
-    ;({ rows, words } = draw(false))
-    svg = sceneSvg(words, cols, rows)
-  }
-  return svg
+  const { rows, words } = draw(false)
+  return sceneSvg(words, cols, rows)
 }
 
 // Ask for the rows the scene needs (room for two workers once any run), not the default third of the screen.
@@ -404,7 +429,41 @@ let lastSlot = -1
 // Rows of the last terminal scene: a shorter one must not leave the body scrolled past its end.
 let drawnRows = 0
 
+async function readCreatures($: EngineInterface) {
+  try {
+    const r = await $.process.run(['sh', `${$.plugin.root}/bin/cw`, 'config', 'get', 'creatures'], {
+      env: { CLAUDE_CODE_SESSION_ID: session },
+    })
+    if (r.exitCode === 0) creatures = !/= false\b/.test(r.stdout)
+  } catch {
+    // keep the last value: sprites on
+  }
+  if (!creatures) stopFrames()
+}
+
+function stopFrames() {
+  frameTimer?.cancel()
+  frameTimer = undefined
+}
+
+// The terminal animates by blitting a frame per tick; the Svg surfaces animate inside their source and need no timer.
+function startFrames($: EngineInterface) {
+  if (frameTimer || !creatures) return
+  frameTimer = $.clock.every(
+    FRAME_MS,
+    () =>
+      void paint($).catch((err: unknown) => {
+        mounted = undefined
+        if (!paintFailed) {
+          paintFailed = true
+          $.ui.log(`cw-crew paint: ${String(err)}`)
+        }
+      }),
+  )
+}
+
 async function paint($: EngineInterface) {
+  if (!creatures) return
   const at = mounted
   const root = $.plugin.root
   const now = await $.clock.now()
@@ -471,17 +530,7 @@ export const register: Register = (on) => {
           $.ui.log(`cw-crew poll: ${String(err)}`)
         }),
     )
-    $.clock.every(
-      FRAME_MS,
-      () =>
-        void paint($).catch((err: unknown) => {
-          mounted = undefined
-          if (!paintFailed) {
-            paintFailed = true
-            $.ui.log(`cw-crew paint: ${String(err)}`)
-          }
-        }),
-    )
+    await readCreatures($)
     return next(e)
   })
 
@@ -536,6 +585,7 @@ export const register: Register = (on) => {
         if (r.exitCode !== 0) return { text }
         out.push(text)
       }
+      if (kind === 'config' && words[0] !== 'get' && words.includes('creatures')) await readCreatures($)
       return { text: kind === 'config' ? out.filter(Boolean).join('\n') : settingLine(out.at(-1) ?? '') }
     } catch (err: unknown) {
       $.ui.log(`cw-crew ${e.command}: ${String(err)}`)
@@ -588,14 +638,14 @@ export const register: Register = (on) => {
       if (e.surface === 'terminal') {
         // Half-block sprites, not Image: the detail body scrolls (long reports), and a terminal image does not move with it.
         const { Raster } = $.ui.resolve(e)
-        const d = drawDetail(open, cols, now, false)
+        const d = drawDetail(open, cols, now, false, creatures)
         hero = <Raster key="detail" columns={cols} rows={d.rows} cells={encode(d.words)} />
       } else {
         const { Svg } = $.ui.resolve(e)
         hero = (
           <Svg
             key="detail"
-            source={await svgOf($, (im) => drawDetail(open, cols, now, im), cols)}
+            source={await svgOf($, (im) => drawDetail(open, cols, now, im, creatures), cols, now)}
             alt={`${open.name} ${LABEL[open.state]}`}
           />
         )
@@ -753,7 +803,7 @@ export const register: Register = (on) => {
       const now = await $.clock.now()
       svgAt = now
       const cols = Math.max(46, Math.min(138, e.props.bodyColumns))
-      const svg = await svgOf($, (im) => drawScene(workers, cols, now, 256, im, totals), cols)
+      const svg = await svgOf($, (im) => drawScene(workers, cols, now, 256, im, totals, creatures), cols, now)
       const alt = workers.length ? workers.map((w) => `${w.name} ${w.role} ${LABEL[w.state]}`).join(', ') : 'no workers'
       return (
         <Box flexDirection="column" gap={1}>
@@ -788,8 +838,9 @@ export const register: Register = (on) => {
     // Draw every card, even past the pane's height: the engine scrolls a body taller than its window.
     // Only the 256-row hard cap still folds workers into one-line rows.
     const maxRows = 256
-    const { rows, words, spots, hits } = drawScene(workers, cols, await $.clock.now(), maxRows, images, totals)
-    mounted = { cols, rows, maxRows, images, keys: new Set(spots.map((s) => s.key)) }
+    const { rows, words, spots, hits } = drawScene(workers, cols, await $.clock.now(), maxRows, images && creatures, totals, creatures)
+    startFrames($)
+    mounted = { cols, rows, maxRows, images: images && creatures, keys: new Set(spots.map((s) => s.key)) }
     if (rows < drawnRows)
       void $.ui.scroll({ in: PANE, to: 'start' }).then(
         (r) => {
@@ -834,7 +885,7 @@ export const register: Register = (on) => {
         </Box>
       )
     })
-    if (!images)
+    if (!images || !creatures)
       return (
         <Box width={cols} height={rows}>
           {raster}

@@ -151,6 +151,7 @@ List values are separated like `PATH`: `:`, or `;` on Windows.
 | `CW_SANDBOX_EXCLUDE` | `swift build:swift build *:swift test:swift test *` | list of Bash commands that run outside the sandbox (SwiftPM nests its own sandbox); set empty for none |
 | `CW_KILL_ALLOW` | — | list of command prefixes `cwkill` may also stop |
 | `CW_ACCEPT_FAIL_RE` | `^\s*(FAIL\b(?!:? *0\b)\|SCRIPT ERROR)` | Perl regex: a `-T` run that exits 0 but prints a matching line is `accept=FAIL(output)`. Empty turns it off |
+| `CW_CREATURES` | 1 | `0` = hide the creature sprites in the crew pane (cards and text stay); also `creatures` in `cw.json` |
 | `CW_SHUNT` | 1 | `0` = turn off the shunt hook (the lead's whole-file reads of big files go to `cwshunt`) |
 | `CW_SHUNT_MIN_LINES` | 350 | lines from which the shunt hook denies a whole-file Read or reader command (`CW_SHUNT_READERS`) |
 | `CW_SHUNT_READERS` | `cat:head:tail:less:more:bat` | list of Bash commands the shunt hook treats as whole-file readers (a pipe or `>` always passes) |

@@ -10,6 +10,7 @@ import {
   imageSource,
   lookAt,
   lookKey,
+  loopLooks,
   smallSprite,
   SMALL_H,
   SMALL_W,
@@ -794,4 +795,26 @@ test('band: asking first, max 4 lines then "+N more", finished workers left out'
 
 test('band: nothing for an empty or finished crew', () => {
   expect(bandLines([], T0 * 1000)).toEqual([])
+})
+
+test('sceneSvg animates a sprite with one SMIL loop over shared frames, and repeats byte for byte', () => {
+  const words = new Uint32Array(3 * 20 * 8)
+  const sprites = [
+    { x: 1, y: 1, frames: ['AAAA', 'BBBB', 'AAAA'], loopMs: 3000, at: 4500 },
+    { x: 8, y: 1, frames: ['AAAA'] },
+  ]
+  const svg = sceneSvg(words, 20, 8, sprites)
+  expect((svg.match(/<image /g) ?? []).length).toBe(2)
+  expect(svg).toContain('values="#f0;#f1;#f0" dur="3000ms" begin="-1500ms" repeatCount="indefinite"')
+  expect((svg.match(/<animate /g) ?? []).length).toBe(1)
+  expect(sceneSvg(words, 20, 8, sprites)).toBe(svg)
+  expect(svg.length).toBeLessThan(131_072)
+})
+
+test('loopLooks subsamples a loop and keeps a looping state to a whole number of frames', () => {
+  const look = lookAt('coder', 'sonnet', 'read', 0, 0, 0)
+  const all = loopLooks(look, 4)
+  expect(all.map((l) => l.frame)).toEqual(Array.from({ length: 12 }, (_, k) => k * 4))
+  expect(loopLooks(look, 1000)).toHaveLength(1)
+  expect(loopLooks(lookAt('coder', 'sonnet', 'done', 0, 0, 0), 2)).toHaveLength(1)
 })
