@@ -204,6 +204,10 @@ def test_crew_status_reports_running_asking_and_done_workers(env: Env) -> None:
     ws = workers(env)
     assert set(ws) == {"runner", "asker", "finisher"}  # the day-old one is out
     assert board.summary(list(ws.values())).startswith("1 running · 1 needs input\n")
+    (response,) = talk(env, [req(1, "tools/call", name="crew_status", arguments={})])
+    text = cast("str", cast("list[Json]", result(response)["content"])[0]["text"])
+    assert text.startswith("1 running · 1 needs input\n")
+    assert "runner" in text
     assert ws["runner"]["state"] == "running"
     assert ws["runner"]["last"] == "Edit /work/repo/src/main.py"
     assert ws["finisher"]["state"] == "ok"

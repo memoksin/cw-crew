@@ -196,6 +196,8 @@ def test_async_wait_stops_if_report_is_collected(
     (fleet / "a.2.err").touch()
 
     def collect(_: float) -> None:
+        assert not (fleet / "a.2.seen").exists()
+        finish(fleet, "a.2")
         (fleet / "a.2.seen").touch()
 
     _ = (fleet / "a.2.pid").write_text(str(os.getpid()), encoding="utf-8")
@@ -234,9 +236,9 @@ def test_async_timeout_preserves_stop_fallback(
 
     def advance(seconds: float) -> None:
         nonlocal elapsed
-        assert elapsed == 0
+        assert elapsed < wake.WATCH_SECONDS
         assert seconds > 0
-        elapsed += wake.WATCH_SECONDS
+        elapsed += wake.WATCH_SECONDS / 4
 
     monkeypatch.setattr(wake.time, "monotonic", lambda: elapsed)
     monkeypatch.setattr(wake.time, "sleep", advance)

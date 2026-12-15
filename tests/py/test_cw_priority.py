@@ -53,8 +53,9 @@ def test_spent_worker_budget_cannot_restart_or_disable_the_provider(env: Env) ->
     setup(env)
     result = cw(env, "coder", CW_API_BUDGET_CENTS="1", FAKE_TURNS="1", FAKE_ERROR="true")
     assert result.rc != OK
+    assert [call.strip() for call in env.calls()] == ["api"]
     assert "--resume" not in env.args()
-    assert "budget" in result.err
+    assert "no confirmed API budget remaining for auto-continuation" in result.err
     assert not spent(env)
 
 
