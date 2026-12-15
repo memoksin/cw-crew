@@ -162,6 +162,7 @@ def test_pose_follows_what_the_worker_does() -> None:
     now = 1_000_000 + 60_000
     t = now - 5000
     assert pose([], now - 59_000)[0] == "boot"  # no event yet, <1.5 s in
+    assert pose([], now)[0] == "think"
     assert pose([ev("init", t)], now)[0] == "think"
     for tool, arg, want in [
         ("Read", "a.py", "read"),
@@ -202,6 +203,7 @@ def test_crew_status_reports_running_asking_and_done_workers(env: Env) -> None:
     seed(env)
     ws = workers(env)
     assert set(ws) == {"runner", "asker", "finisher"}  # the day-old one is out
+    assert board.summary(list(ws.values())).startswith("1 running · 1 needs input\n")
     assert ws["runner"]["state"] == "running"
     assert ws["runner"]["last"] == "Edit /work/repo/src/main.py"
     assert ws["finisher"]["state"] == "ok"

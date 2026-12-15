@@ -65,8 +65,8 @@ Then ask for workers (`$orchestrate`, "use workers"). With a Codex lead:
 
 The plugin's MCP server `cwboard` (`codex/mcp.json`, `bin/cwboard`) serves the board. Tools:
 
-- `crew_board`: the live widget of worker cards (inline, fullscreen or picture-in-picture), polled every second. It shows the lead thread's workers.
-- `crew_status`: the same list as data.
+- `crew_board`: the live widget of worker cards (inline, fullscreen or picture-in-picture), polled every second. It shows the lead thread's running count, each worker's model, role, elapsed time and current action.
+- `crew_status`: the same list as data, with running and waiting counts in the text summary.
 - `crew_detail`: events and the report tail of one worker; click a card.
 - `crew_kill`: stops one worker.
 - `crew_close_ask`: lowers a `QUESTION` / `PERMISSION` hand. An ask banner sends the answer to the lead with `sendFollowUpMessage` (clipboard fallback).
@@ -75,8 +75,8 @@ The widget needs the Codex feature `enable_mcp_apps` (`codex features enable ena
 
 Limits of the Codex app:
 
-- There is no side panel API: the board is a chat widget; only the user can expand it.
-- No plugin API interrupts the lead's turn or wakes an idle thread.
+- The board runs inside the MCP widget. Chat progress updates can report counts, but the plugin cannot pin a live count to the chat header.
+- The Stop hook continues a turn with a follow-up prompt for unreported results. It cannot wake an idle thread.
 - Slash commands need a model turn.
 - Plugins cannot read the lead's usage or 5h limit.
 - Hooks inside nested `codex exec` workers are unconfirmed (workers start with plugins and hooks off).

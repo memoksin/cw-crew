@@ -110,7 +110,7 @@
       .top {
         width: 100%;
         display: grid;
-        grid-template-columns: 64px minmax(0, 1fr) auto 12px;
+        grid-template-columns: 60px minmax(0, 1fr) 10px;
         gap: 10px;
         align-items: center;
         text-align: left;
@@ -119,14 +119,24 @@
         font: inherit;
       }
       .avatar {
-        width: 64px;
-        height: 34px;
+        width: 60px;
+        height: 32px;
         overflow: hidden;
         text-align: center;
-        line-height: 34px;
+        line-height: 32px;
         image-rendering: pixelated;
         background-repeat: no-repeat;
       }
+      .sprite {
+        display: block;
+      }
+      .identity {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 6px;
+      }
+      .model,
       .name,
       .step {
         display: block;
@@ -145,12 +155,20 @@
         color: var(--dim);
         font-size: 12px;
       }
-      .step,
-      .time {
+      .model {
+        display: block;
+        line-height: 1.4;
+      }
+      .step {
         margin-top: 2px;
       }
+      #count {
+        color: var(--run);
+        font-size: 12px;
+        font-weight: 500;
+        letter-spacing: 0;
+      }
       .status {
-        text-align: right;
         font-size: 12px;
         font-weight: 500;
         color: var(--tone);
@@ -241,7 +259,7 @@
   </head>
   <body>
     <header>
-      <h1>Crew board</h1>
+      <h1>Crew board <span id="count"></span></h1>
       <button id="refresh" title="Refresh">Refresh</button>
       <button id="mode" title="Change display mode">Fullscreen</button>
     </header>
@@ -402,9 +420,8 @@
         refreshCard(w.run)
       }
 
-      // Creature animation: frames come from one sheet per role, picked from the clock, so a card rebuild
-      // or a poll never restarts it. Port of lookAt in hooks/creatures.ts (FRAME_MS 125); the pose comes from the server.
-      const AW = 64
+      // Move the sheet on the browser animation timeline, independently of status RPCs.
+      const AW = 60
       const AH = layout ? (AW * layout.h) / layout.w : 0
       const FRAME_MS = 125
       if (layout) {
@@ -418,27 +435,41 @@
         for (let i = 0; i < run.length; i++) h = (h * 31 + run.charCodeAt(i)) >>> 0
         return h % 997
       }
-      function frameIndex(w, now) {
+      function animate(sprite, w) {
+        if (!sprite || sprite.dataset.pose === w.pose) return
+        sprite.dataset.pose = w.pose
+        for (const animation of sprite.getAnimations()) animation.cancel()
         const p = layout.poses[w.pose] || layout.poses.think
-        const tick = Math.floor(now / FRAME_MS) + seedOf(w.run)
-        const step = Math.floor(Math.max(0, now - (w.poseAt || now)) / FRAME_MS)
-        const frame = step < p.intro ? step : p.loop ? p.intro + (p.loop > 1 ? tick % p.loop : 0) : p.intro - 1
-        const blink = p.blink && tick % 31 === 0
-        return p.start + frame * (p.blink ? 2 : 1) + (blink ? 1 : 0)
-      }
-      function animate(avatar, w, now) {
-        const i = frameIndex(w, now)
-        if (avatar.dataset.f === String(i)) return
-        avatar.dataset.f = i
-        avatar.style.backgroundPosition = -(i % layout.cols) * AW + 'px ' + -Math.floor(i / layout.cols) * AH + 'px'
-      }
-      function tickAvatars() {
-        if (!layout || document.visibilityState !== 'visible') return
-        const now = Date.now()
-        for (const a of list.querySelectorAll('.avatar[data-run]')) {
-          const c = cards.get(a.dataset.run)
-          if (c) animate(a, c.w, now)
+        const age = Math.max(0, Date.now() - (w.poseAt || Date.now()))
+        const seed = seedOf(w.run)
+        function frame(n) {
+          const blink = p.blink && (n + seed) % 31 === 0
+          const i = p.start + n * (p.blink ? 2 : 1) + Number(blink)
+          return 'translate(' + -(i % layout.cols) * AW + 'px,' + -Math.floor(i / layout.cols) * AH + 'px)'
         }
+        function play(first, count, delay, iterations) {
+          const keys = Array.from({ length: count + 1 }, (_, i) => ({
+            transform: frame(first + Math.min(i, count - 1)),
+            easing: 'steps(1, end)',
+          }))
+          sprite.animate(keys, { duration: count * FRAME_MS, delay, iterations })
+        }
+        const remaining = p.intro * FRAME_MS - age
+        if (remaining > 0) play(0, p.intro, -age, 1)
+        if (p.loop > 1) {
+          const phase = ((Math.floor(Date.now() / FRAME_MS) + seed) % p.loop) * FRAME_MS
+          play(p.intro, p.loop, remaining > 0 ? remaining : -phase, Infinity)
+        } else sprite.style.transform = frame(p.intro + p.loop - 1)
+      }
+
+      function modelLabel(w) {
+        const model = (w.model || '').replace(/^[^/]*\//, '').replace(/^claude-(haiku|sonnet|opus|fable)-(\d+)-(\d+).*$/i, '$1 $2.$3')
+        return [w.role, w.provider === 'api' ? 'api' : '', model || w.provider].filter(Boolean).join(' · ')
+      }
+      const actions = {
+        boot: 'Starting', resumed: 'Resuming', think: 'Thinking', read: 'Reading', write: 'Writing',
+        bash: 'Running', web: 'Browsing', test: 'Testing', blocked: 'Blocked', error: 'Error',
+        ask: 'Needs input', done: 'Done', failed: 'Failed', sleep: 'Stopped',
       }
 
       function buildCard(w) {
@@ -450,21 +481,20 @@
         const avatar = el('span', 'avatar')
         avatar.setAttribute('aria-hidden', 'true')
         if (layout && sheets[w.role]) {
-          avatar.className = 'avatar spr-' + w.role
-          avatar.dataset.run = w.run
-          avatar.style.backgroundSize = layout.cols * AW + 'px ' + Math.ceil(layout.count / layout.cols) * AH + 'px'
-          animate(avatar, w, Date.now())
+          const sprite = el('span', 'sprite spr-' + w.role)
+          sprite.style.width = layout.cols * AW + 'px'
+          sprite.style.height = Math.ceil(layout.count / layout.cols) * AH + 'px'
+          sprite.style.backgroundSize = '100% 100%'
+          avatar.append(sprite)
         } else avatar.textContent = w.role[0].toUpperCase()
         const text = el('span')
+        const identity = el('span', 'identity')
+        identity.append(el('span', 'name', w.name), el('span', 'time'))
+        const model = el('span', 'model dim', modelLabel(w))
+        model.title = [w.provider, w.model].filter(Boolean).join(' · ')
         const line = el('span', 'step')
-        text.append(el('span', 'name', w.name), line)
-        const status = el(
-          'span',
-          'status',
-          { ok: 'Done', running: 'Running', asking: 'Needs input', failed: 'Failed', stopped: 'Stopped' }[w.state] || w.state,
-        )
-        status.append(el('span', 'time'))
-        top.append(avatar, text, status, el('span', 'arrow'))
+        text.append(identity, model, line)
+        top.append(avatar, text, el('span', 'arrow'))
         card.append(top)
         if (w.ask) {
           const ask = el('div', 'ask', w.ask.kind + ': ' + w.ask.text)
@@ -573,7 +603,14 @@
       }
       function paintLine(c) {
         c.root.querySelector('.time').textContent = dur(elapsedOf(c.w))
-        c.line.textContent = c.w.last || c.w.role
+        const w = c.w
+        animate(c.root.querySelector('.sprite'), w)
+        const action = actions[w.pose] || w.state
+        const target = ['read', 'write', 'bash', 'web', 'test', 'blocked', 'error'].includes(w.pose)
+          ? (w.last || '').replace(/^(Read|Edit|Write|Bash|WebFetch)\s+/, '')
+          : ''
+        c.line.replaceChildren(el('span', 'status', action), target ? ' · ' + target : '')
+        c.line.title = c.line.textContent
       }
 
       function render(data) {
@@ -581,6 +618,7 @@
         if (typeof data.thread === 'string' && data.thread) thread = data.thread
         document.getElementById('error').hidden = true
         const workers = data.workers.slice()
+        document.getElementById('count').textContent = workers.filter((w) => w.state === 'running').length + ' running'
         // Open asks first; sort is stable so the rest keeps the server order.
         workers.sort((a, b) => (b.ask ? 1 : 0) - (a.ask ? 1 : 0))
         lastWorkers = workers
@@ -680,7 +718,6 @@
       setInterval(() => {
         if (document.visibilityState === 'visible') void poll()
       }, 1000)
-      setInterval(tickAvatars, FRAME_MS)
     </script>
   </body>
 </html>

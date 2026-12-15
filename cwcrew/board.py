@@ -247,7 +247,7 @@ def running_pose(meta: contract.Meta, events: Sequence[contract.Event], ms: int)
         (recent(testing, ms, acc_ms), "test", testing.t if testing else 0),
         (tr.result is not None, "think", tr.result.t if tr.result else 0),
         (bool(meta.resume) and ms - start < RESUMED_MS, "resumed", start),
-        (last is None or ms - start < BOOT_MS, "boot", start),
+        (ms - start < BOOT_MS, "boot", start),
         (recent(tr.denied, ms, 4000), "blocked", tr.denied.t if tr.denied else 0),
         (recent(tr.error, ms, 2500), "error", tr.error.t if tr.error else 0),
         (bool(busy), tr.trail[-1] if tr.trail else "bash", tr.last_tool.t if tr.last_tool else 0),
@@ -365,7 +365,9 @@ def summary(ws: Sequence[Json]) -> str:
         for w in ws
     ]
     lines += [f"ASK {w['name']}: {cast('Json', w['ask'])['text']} -> {w['resume']}" for w in ws if w["ask"]]
-    return "\n".join(lines)
+    running = sum(w["state"] == "running" for w in ws)
+    asking = sum(w["state"] == "asking" for w in ws)
+    return "\n".join([f"{running} running · {asking} needs input", *lines])
 
 
 def status_result(thread: str) -> Json:
