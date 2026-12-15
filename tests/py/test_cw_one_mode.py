@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -103,7 +106,12 @@ def test_codex_dry_mid_run_without_changes_hops_to_claude(env: Env, mode: str) -
 def test_codex_worker_without_claude(env: Env, priority: str) -> None:
     env.hide("claude")
     del env.vars["CW_CODEX"]
-    extra = {"PATH": str(env.bin), "CODEX_THREAD_ID": "thread", "CW_PRIORITY": priority}
+    path = str(env.bin)
+    if os.name == "nt":
+        path += os.pathsep + str(Path(os.environ["SYSTEMROOT"]) / "System32")
+        assert shutil.which("taskkill", path=path)
+    assert shutil.which("claude", path=path) is None
+    extra = {"PATH": path, "CODEX_THREAD_ID": "thread", "CW_PRIORITY": priority}
     if priority:
         extra.update(CW_API_KEY="fake-key")
     r = env.run("cw", "scout", stdin="x", env=extra)
