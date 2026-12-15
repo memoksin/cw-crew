@@ -162,7 +162,9 @@ def test_async_context_does_not_consume_report_or_stop_fallback(
     assert "log=" not in message
     assert not (fleet / "a.2.seen").exists()
     assert not (fleet / "a.2.woke").exists()
-    assert json.loads(stop(monkeypatch, capsys, ev(fleet))[1])["decision"] == "block"
+    fallback = json.loads(stop(monkeypatch, capsys, ev(fleet))[1])
+    assert fallback["decision"] == "block"
+    assert "- a.2:" in fallback["reason"]
     assert stop(monkeypatch, capsys, event)[1].strip() == "{}"
 
 
@@ -181,6 +183,9 @@ def test_async_ignores_other_sessions_and_unmatched_launches(
     fleet: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], extra: dict[str, object]
 ) -> None:
     finish(fleet, "a.2")
+    # The traversal target would be a valid completion if names could escape the fleet.
+    _ = (fleet.parent / "a.2.pid").write_text("123\n", encoding="utf-8")
+    _ = (fleet.parent / "a.2.err").write_bytes((fleet / "a.2.err").read_bytes())
     assert stop(monkeypatch, capsys, post(fleet, **extra))[1].strip() == "{}"
 
 

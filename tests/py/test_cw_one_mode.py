@@ -99,11 +99,11 @@ def test_codex_dry_mid_run_without_changes_hops_to_claude(env: Env, mode: str) -
     assert "rerunning on Claude" not in r.err
 
 
-def test_codex_worker_without_claude(env: Env) -> None:
+@pytest.mark.parametrize("priority", ["", "api:claude:codex"])
+def test_codex_worker_without_claude(env: Env, priority: str) -> None:
     env.hide("claude")
     del env.vars["CW_CODEX"]
-    for priority in ("", "api:claude:codex"):
-        extra = {"PATH": str(env.bin), "CODEX_THREAD_ID": "thread", "CW_PRIORITY": priority}
-        r = env.run("cw", "scout", stdin="x", env=extra)
-        assert r.rc == OK, r.err
-        assert LUNA in env.read("cxargs")
+    extra = {"PATH": str(env.bin), "CODEX_THREAD_ID": "thread", "CW_PRIORITY": priority}
+    r = env.run("cw", "scout", stdin="x", env=extra)
+    assert r.rc == OK, r.err
+    assert LUNA in env.read("cxargs")
