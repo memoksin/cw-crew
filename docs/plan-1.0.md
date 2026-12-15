@@ -1,6 +1,6 @@
 # cw-crew 1.0 plan: system-independent rewrite
 
-Status: approved 2026-12-07 (decisions below are Memo's).
+Status: approved 2026-12-07 (decisions below are the maintainer's).
 
 ## Goal
 
@@ -129,7 +129,7 @@ Done 2026-12-07: bash bodies and `tests/*.sh` gone; docs updated (version bump l
 - Update AGENTS.md (checks, rules), the orchestrate skill, the verify skill.
 - Version 1.0.0.
 
-## Decisions (Memo, 2026-12-07)
+## Decisions (2026-12-07)
 
 1. Python floor 3.11 with a uv fallback launcher.
 2. One routing mode; the order stays configurable (env, settings.json env, cw.json).
