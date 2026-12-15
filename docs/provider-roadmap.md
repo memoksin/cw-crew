@@ -36,7 +36,7 @@ Use `cw scout -P personal -n --json <<< "check routing"` to inspect the decision
 
 For OpenRouter use `https://openrouter.ai/api/v1`, a separate key reference and its full model ID. For OpenCode, keep separate profiles per model and protocol. Declare only capabilities verified on that endpoint. `chat_completions` is recognized and skipped because the Codex driver requires Responses. Optional `schema` and `web` capabilities gate those flags.
 
-The daily ledger lives beside the user settings in `budget.sqlite3`. Each paid launch reserves `api_budget_cents` for its start day. Final usage replaces the reservation, rounded up to cents. A crash or unknown usage retains the full hold until local midnight. The client cannot stop an in-flight Responses turn at an exact dollar amount. Use a provider spending limit for a hard cap. Credit probes are disabled while a budget is active.
+The daily ledger lives beside the user settings in `budget.sqlite3`. UTC works on every platform. Other time zones require IANA data from the system or the Python `tzdata` package. Each paid launch reserves `api_budget_cents` for its start day. Final usage replaces the reservation, rounded up to cents. A crash or unknown usage retains the full hold until local midnight. The client cannot stop an in-flight Responses turn at an exact dollar amount. Use a provider spending limit for a hard cap. Credit probes are disabled while a budget is active.
 
 ## Verification
 

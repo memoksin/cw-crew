@@ -6,7 +6,7 @@ import math
 import re
 import sqlite3
 from contextlib import closing, contextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, cast
 from uuid import uuid4
@@ -43,7 +43,7 @@ class Ledger:
         super().__init__()
         _validate_cents(daily_cents, 1)
         try:
-            self._timezone = ZoneInfo(timezone)
+            self._timezone = UTC if timezone == "UTC" else ZoneInfo(timezone)
         except (TypeError, ValueError, ZoneInfoNotFoundError) as exc:
             msg = f"Invalid budget timezone: {timezone!r}"
             raise BudgetError(msg) from exc
