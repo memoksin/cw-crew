@@ -5,12 +5,15 @@ from __future__ import annotations
 import http.server
 import json
 import re
+import sqlite3
 import threading
 import time
+from contextlib import closing
 from typing import TYPE_CHECKING
 
 import pytest
 
+from cwcrew import budget, config
 from cwcrew.providers import api, codex
 from cwcrew.routing import HANDOFF
 from tests.py.harness import FAIL, OK, USAGE, Result
@@ -455,3 +458,28 @@ def test_expired_spent_mark_asks_a_probe_not_a_task(env: Env, status: int) -> No
     else:
         assert key(env) == "set"
         assert not spent(env)
+
+
+@pytest.mark.parametrize(
+    "mode", [{}, {"FAKE_DRY": "api"}, {"FAKE_TURNS": "1"}, {"FAKE_STOP": "142"}, {"FAKE_OMIT_COST": "1"}]
+)
+def test_failed_settlement_closes_worker_without_retry(env: Env, mode: dict[str, str]) -> None:
+    setup(env)
+    path = config.user_config_path(env.root / "home")
+    ledger = budget.Ledger(path.parent, 100, "UTC")
+    ledger.settle(ledger.reserve(1), 0)
+    data = {"daily_budget": {"cents": 100, "timezone": "UTC"}, "api_budget_cents": 50}
+    _ = path.write_text(json.dumps(data), encoding="utf-8")
+    with closing(sqlite3.connect(path.parent / "budget.sqlite3")) as db:
+        _ = db.execute("""CREATE TRIGGER broken_settlement BEFORE UPDATE ON reservations
+                          BEGIN SELECT RAISE(ABORT, 'private-storage-detail'); END""")
+        result = env.run("cw", "coder", "-T", "echo ran > checked", stdin="test", env=mode)
+        assert result.rc == int(mode.get("FAKE_STOP", "1"))
+        assert "budget settlement failed" in result.err
+        assert "private-storage-detail" not in result.err + result.out
+        assert f"rc={result.rc}" in result.err
+        assert [int(f.read_text()) for f in env.logs.glob("*.done")] == [result.rc]
+        assert not list((env.logs / "live").glob("*"))
+        assert not (env.repo / "checked").exists()
+        assert len(env.calls()) == 1
+        assert db.execute("SELECT cents FROM reservations WHERE settled = 0").fetchall() == [(50,)]

@@ -1226,6 +1226,10 @@ def no_json(p: Plan, live: Live) -> int:
         err(tail)
     sid = init_sid(live)
     record_session(replace(p, route=replace(p.route, provider=routing.Provider.CLAUDE)), live, sid)
+    return short_result(p, live, sid)
+
+
+def short_result(p: Plan, live: Live, sid: str) -> int:
     secs = int(time.time()) - live.start
     log = f"{live.log}.err"
     sid_part = f" sid={sid}" if sid else ""
@@ -1622,7 +1626,16 @@ def run(argv: Sequence[str]) -> int:
         cost = dict(run_result.extra).get("total_cost_usd") if run_result else None
         cents = spending.to_cents(cost)
         if ledger and token:
-            ledger.settle(token, cents)
+            try:
+                ledger.settle(token, cents)
+            except spending.BudgetError:
+                live.rc = platform.TIMEOUT_RC if live.rc == platform.TIMEOUT_RC else FAIL
+                err("cw: budget settlement failed; reservation retained, no automatic retry")
+                write_done(live)
+                drop_live(plan, live)
+                sid = run_result.session_id if run_result else init_sid(live)
+                record_session(plan, live, sid)
+                return short_result(plan, live, sid)
         if cents is None:
             live.rc = live.rc or 1
             err("cw: missing usage; cannot confirm remaining budget")

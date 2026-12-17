@@ -341,7 +341,7 @@ def apply(t: Tree) -> int:
         out(f"{lines[-1]}\n")
     # next apply/diff only shows what comes after this
     try:
-        platform.atomic_write(t.basef, f"{snap(t)}\n")
+        platform.atomic_write(t.basef, f"{cur}\n")
     except OSError:
         die(f"could not update base for {t.name}; patch applied. Do not apply again; run `cwwt rm {t.name}` when done")
     patch.unlink(missing_ok=True)

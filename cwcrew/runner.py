@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import queue
 import shutil
 import signal
 import subprocess
@@ -22,7 +23,7 @@ from typing import TYPE_CHECKING, Final
 from cwcrew import contract, platform
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Iterator
     from types import FrameType
 
     from cwcrew.streams import Stream
@@ -184,50 +185,69 @@ def _result_line(line: str) -> str | None:
 
 
 class _Watch:
-    """Timeout and exit-grace timers for one process; both stop its whole tree."""
+    """Bound both stdout and process exit, even if a descendant inherits the pipe."""
 
     def __init__(self, proc: subprocess.Popen[str], log: Path, job: Job) -> None:
         super().__init__()
         self.proc = proc
         self.log = log
         self.job = job
-        self.timed_out = False
-        self._timers: list[threading.Timer] = []
-        self._grace_started = False
-
-    def start(self) -> None:
-        self._arm(self.job.timeout, self._on_timeout)
-
-    def _arm(self, seconds: float, fn: Callable[[], None]) -> None:
-        t = threading.Timer(seconds, fn)
-        t.daemon = True
-        self._timers.append(t)
-        t.start()
-
-    def _on_timeout(self) -> None:
-        if self.proc.poll() is None:
-            self.timed_out = True
-            _ = platform.kill_tree(self.proc.pid)
+        self.deadline = time.monotonic() + job.timeout
+        self.grace = False
+        self.lines: queue.Queue[str | OSError | None] = queue.Queue(maxsize=64)
+        self.stopped = threading.Event()
 
     def saw_result(self) -> None:
-        if self.job.exit_grace is None or self._grace_started:
-            return
-        self._grace_started = True
-        self._arm(self.job.exit_grace, self._on_grace)
+        if self.job.exit_grace is not None and not self.grace:
+            deadline = time.monotonic() + self.job.exit_grace
+            if deadline < self.deadline:
+                self.grace = True
+                self.deadline = deadline
 
-    def _on_grace(self) -> None:
-        if self.proc.poll() is not None:
-            return
-        with Path(f"{self.log}.err").open("a", encoding="utf-8", newline="\n") as f:
-            _ = f.write(
-                f"cw: claude did not exit {self.job.exit_grace}s after its result; "
-                f"stopping leftover tool processes: {self.proc.pid}\n"
-            )
-        _ = platform.kill_tree(self.proc.pid)
+    def _read(self) -> None:
+        assert self.proc.stdout is not None  # noqa: S101 - spawned with PIPE
+        try:
+            with self.proc.stdout as pipe:
+                for line in pipe:
+                    if self.stopped.is_set():
+                        return
+                    self.lines.put(line)
+        except OSError as exc:
+            self.lines.put(exc)
+        else:
+            self.lines.put(None)
 
     def stop(self) -> None:
-        for t in self._timers:
-            t.cancel()
+        self.stopped.set()
+        # Release a producer blocked on a full queue when the consumer stops.
+        with contextlib.suppress(queue.Empty):
+            _ = self.lines.get_nowait()
+
+    def output(self) -> Iterator[str]:
+        threading.Thread(target=self._read, daemon=True).start()
+        while True:
+            remaining = self.deadline - time.monotonic()
+            if remaining <= 0:
+                raise queue.Empty
+            line = self.lines.get(timeout=remaining)
+            if line is None:
+                return
+            if isinstance(line, OSError):
+                raise line
+            yield line
+
+    def wait(self) -> int:
+        return self.proc.wait(timeout=max(0, self.deadline - time.monotonic()))
+
+    def expire(self) -> int:
+        # Keep the POSIX leader unreaped until its private group has been signalled.
+        _ = platform.kill_tree(self.proc.pid, leader=self.proc)
+        rc = self.proc.wait()
+        if not self.grace:
+            return platform.TIMEOUT_RC
+        with Path(f"{self.log}.err").open("a", encoding="utf-8", newline="\n") as f:
+            _ = f.write(f"cw: stopping leftover tool processes after {self.job.exit_grace}s: {self.proc.pid}\n")
+        return rc
 
 
 def _feed_stdin(proc: subprocess.Popen[str], text: str) -> None:
@@ -244,6 +264,19 @@ def _redact_errors(proc: subprocess.Popen[str], path: Path, key: str | tuple[str
         with proc.stderr, path.open("a", encoding="utf-8", newline="\n") as output:
             for line in proc.stderr:
                 _ = output.write(_redact(line, key))
+
+
+def _start_io(proc: subprocess.Popen[str], job: Job, log: Path) -> list[threading.Thread]:
+    threads: list[threading.Thread] = []
+    if job.redact:
+        threads.append(
+            threading.Thread(target=_redact_errors, args=(proc, Path(f"{log}.err"), job.redact), daemon=True)
+        )
+    if job.stdin is not None:
+        threads.append(threading.Thread(target=_feed_stdin, args=(proc, job.stdin), daemon=True))
+    for thread in threads:
+        thread.start()
+    return threads
 
 
 def run(job: Job, log: Path, stream: Stream) -> Outcome:
@@ -265,26 +298,16 @@ def run(job: Job, log: Path, stream: Stream) -> Outcome:
             for ext in ("jsonl", "events"):
                 Path(f"{log}.{ext}").touch()
             return Outcome(SPAWN_FAILED, None)
-    errors = None
-    if job.redact:
-        errors = threading.Thread(target=_redact_errors, args=(proc, Path(f"{log}.err"), job.redact), daemon=True)
-        errors.start()
+    threads = _start_io(proc, job, log)
     watch = _Watch(proc, log, job)
     previous = _forward_signals(proc)
-    feeder = None
-    if job.stdin is not None:
-        feeder = threading.Thread(target=_feed_stdin, args=(proc, job.stdin), daemon=True)
-        feeder.start()
-    watch.start()
     result_line: str | None = None
-    assert proc.stdout is not None  # noqa: S101 - spawned with PIPE
     try:
         with (
-            proc.stdout,
             Path(f"{log}.jsonl").open("w", encoding="utf-8", newline="\n") as raw,
             events.open("w", encoding="utf-8", newline="\n") as ev,
         ):
-            for line in proc.stdout:
+            for line in watch.output():
                 text = _redact(line, job.redact)
                 _ = raw.write(text)
                 raw.flush()
@@ -295,15 +318,15 @@ def run(job: Job, log: Path, stream: Stream) -> Outcome:
                     ev.flush()
                     if e.kind == "result":
                         watch.saw_result()
-        rc = proc.wait()
+        rc = watch.wait()
+    except (queue.Empty, subprocess.TimeoutExpired):
+        rc = watch.expire()
     finally:
         watch.stop()
         _restore_signals(previous)
-    if errors is not None:
-        errors.join(timeout=1)
-    if feeder is not None:
-        feeder.join(timeout=1)
-    return Outcome(platform.TIMEOUT_RC if watch.timed_out else platform.signal_exit_code(rc), result_line)
+    for thread in threads:
+        thread.join(timeout=1)
+    return Outcome(platform.signal_exit_code(rc), result_line)
 
 
 _SIGNALS: Final = (signal.SIGTERM, signal.SIGINT)

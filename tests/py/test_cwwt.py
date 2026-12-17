@@ -131,11 +131,14 @@ def test_create_skips_a_nested_repo_so_the_diff_stays_clean(env: Env, proj: Path
 
 def test_apply_without_changes_says_so_and_leaves_tmpdir_empty(env: Env, proj: Path) -> None:
     _ = create(env, proj, "first", "-K", ".")
+    base = proj / ".crew" / ".first.base"
+    before = base.read_bytes()
     tmp = env.root / "tmp"
     tmp.mkdir()
     r = env.run("cwwt", "apply", "first", env={"TMPDIR": str(tmp)}, cwd=proj)
     assert r.rc == OK
     assert "cwwt: first has no changes" in r.out
+    assert base.read_bytes() == before
     assert list(tmp.iterdir()) == []
 
 
@@ -301,3 +304,38 @@ def test_create_refuses_an_incomplete_worktree(env: Env, plain: Path) -> None:
     assert r.rc != OK
     assert "cwwt rm broken" in r.err
     assert "incomplete worktree broken" in r.err
+
+
+def test_apply_keeps_edits_made_after_snapshot(env: Env, proj: Path) -> None:
+    wt = create(env, proj, "first")
+    write(wt / "worker.txt", "first\n")
+    hook = f"""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+a = sys.argv[1:]
+if {APPLY_FAIL}:
+    Path(os.environ["LATE_EDIT"]).write_text("second\\n", encoding="utf-8")
+sys.exit(subprocess.call([os.environ["REAL_GIT"], *a]))
+"""
+    overrides = shim(env, "git", hook)
+    overrides["LATE_EDIT"] = str(wt / "worker.txt")
+    assert env.run("cwwt", "apply", "first", cwd=proj, env=overrides).rc == OK
+    assert (proj / "worker.txt").read_text(encoding="utf-8") == "first\n"
+    assert "+second" in env.run("cwwt", "diff", "first", cwd=proj).out.splitlines()
+    assert env.run("cwwt", "apply", "first", cwd=proj).rc == OK
+    assert (proj / "worker.txt").read_text(encoding="utf-8") == "second\n"
+    assert (proj / "a.txt").read_text(encoding="utf-8") == "one\ntwo\n"
+
+
+def test_apply_conflict_preserves_base_and_user_edit(env: Env, proj: Path) -> None:
+    wt = create(env, proj, "first")
+    base = proj / ".crew" / ".first.base"
+    before = base.read_bytes()
+    write(wt / "a.txt", "worker\n")
+    write(proj / "a.txt", "user\n")
+    assert env.run("cwwt", "apply", "first", cwd=proj, env={"TMPDIR": str(env.root)}).rc != OK
+    assert base.read_bytes() == before
+    assert (proj / "a.txt").read_text(encoding="utf-8") == "user\n"

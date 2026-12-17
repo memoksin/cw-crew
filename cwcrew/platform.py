@@ -119,9 +119,12 @@ def _group_alive(pgid: int) -> bool:
     return True
 
 
-def _reap(pid: int) -> None:
+def _reap(pid: int, leader: subprocess.Popen[str] | None) -> None:
     """Collect pid if it is our own exited child, so a zombie leader does not keep its group 'alive'."""
     assert sys.platform != "win32"  # noqa: S101 - POSIX path of kill_tree
+    if leader is not None:
+        _ = leader.poll()
+        return
     with contextlib.suppress(ChildProcessError):
         _ = os.waitpid(pid, os.WNOHANG)
 
@@ -140,9 +143,11 @@ def taskkill_outcome(pid: int, rc: int, stderr: str, *, alive: bool) -> bool:
     return True
 
 
-def kill_tree(pid: int, *, grace: float = 5.0) -> bool:
+def kill_tree(pid: int, *, grace: float = 5.0, leader: subprocess.Popen[str] | None = None) -> bool:
     """Stop pid and everything it started. POSIX: TERM to the group, KILL after grace. False if nothing was there."""
     if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
+        if leader is not None and leader.poll() is not None:
+            return False
         done = run(
             ["taskkill", "/T", "/F", "/PID", str(pid)],
             capture_output=True,
@@ -155,17 +160,17 @@ def kill_tree(pid: int, *, grace: float = 5.0) -> bool:
     except ProcessLookupError:
         return False
     except PermissionError:  # macOS: a group holding only zombies answers EPERM
-        _reap(pid)
+        _reap(pid, leader)
         return False
     deadline = time.monotonic() + grace
     while time.monotonic() < deadline:
-        _reap(pid)
+        _reap(pid, leader)
         if not _group_alive(pid):
             return True
         time.sleep(_POLL)
     with contextlib.suppress(ProcessLookupError):
         os.killpg(pid, signal.SIGKILL)
-    _reap(pid)
+    _reap(pid, leader)
     return True
 
 
