@@ -24,6 +24,8 @@ if TYPE_CHECKING:
 
     from tests.py.harness import Env
 
+RETURN_LIMIT = 1 + 5 + 2  # deadline, POSIX cleanup grace, scheduling margin
+
 PROVIDER = """
 import os
 import socket
@@ -73,8 +75,20 @@ def provider(env: Env) -> Iterator[tuple[str, list[float]]]:
                 ready.append(time.monotonic())
                 return proc
 
-            with patch.object(platform, "spawn", side_effect=spawn_ready):
+            kill_tree = platform.kill_tree
+            expirations: list[float] = []
+
+            def observe(pid: int, *, leader: subprocess.Popen[str]) -> bool:
+                expirations.append(time.monotonic())
+                return kill_tree(pid, leader=leader)
+
+            with (
+                patch.object(platform, "spawn", side_effect=spawn_ready),
+                patch.object(platform, "kill_tree", side_effect=observe),
+            ):
                 yield str(script), ready
+            assert len(expirations) == 1
+            assert 1 <= expirations[0] - ready[0] < 5  # noqa: PLR2004 - before the cleanup allowance
             assert len(ready) == 1
             child = peers[0]
             child.settimeout(2)
@@ -87,12 +101,15 @@ def provider(env: Env) -> Iterator[tuple[str, list[float]]]:
                 assert child.recv(1) == b""
 
 
-@pytest.mark.usefixtures("provider")
-def test_timeout_when_exited_provider_left_stdout_open(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_timeout_when_exited_provider_left_stdout_open(
+    env: Env, monkeypatch: pytest.MonkeyPatch, provider: tuple[str, list[float]]
+) -> None:
+    _, ready = provider
     monkeypatch.chdir(env.repo)
     with patch.dict(os.environ, env.vars, clear=True), io.TextIOWrapper(io.BytesIO(b"test")) as stdin:
         monkeypatch.setattr(sys, "stdin", stdin)
         assert cw.main(["scout", "-t", "1"]) == platform.TIMEOUT_RC
+    assert time.monotonic() - ready[0] < RETURN_LIMIT
     assert next(env.logs.glob("*.done")).read_text().strip() == str(platform.TIMEOUT_RC)
     assert not list((env.logs / "live").glob("*"))
     output = next(env.logs.glob("*-scout-*.jsonl")).read_text()
@@ -107,18 +124,8 @@ def test_grace_preserves_result_after_provider_exit(env: Env, provider: tuple[st
     script, ready = provider
     job = runner.Job([sys.executable, script], env.repo, env.vars, "", 10, exit_grace=1)
     stream = ClaudeStream(runner.now_ms)
-    kill_tree = platform.kill_tree
-    expirations: list[float] = []
-
-    def observe(pid: int, *, leader: subprocess.Popen[str]) -> bool:
-        expirations.append(time.monotonic())
-        return kill_tree(pid, leader=leader)
-
-    # Measure grace before POSIX waits for the signalled process group to disappear.
-    with patch.object(platform, "kill_tree", side_effect=observe):
-        done = runner.run(job, env.root / "worker", stream)
-    assert len(expirations) == 1
-    assert 1 <= expirations[0] - ready[0] < job.timeout / 2
+    done = runner.run(job, env.root / "worker", stream)
+    assert time.monotonic() - ready[0] < RETURN_LIMIT
     assert done.rc == rc
     assert done.result_line
     assert "DONE" in done.result_line
