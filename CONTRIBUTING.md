@@ -62,6 +62,8 @@ Format: `<type>: <description>`, for example `fix: spent api waits 1 h before th
 
 ## Release
 
+Add a short [Unreleased](CHANGELOG.md#unreleased) note with each user-facing change. On release approval, archive the notes under the dated version and use the same text for the GitHub Release. A release is incomplete without both.
+
 1. Bump `version` in `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json`. A test checks that they match.
 2. Run `uv run tools/check.py`, `claude plugin validate .` and `claude plugin test .`.
 3. Commit and tag.
