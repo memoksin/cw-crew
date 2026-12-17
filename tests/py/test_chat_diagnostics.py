@@ -79,7 +79,9 @@ def test_failure_codes(reply: object, code: str) -> None:
 @pytest.mark.parametrize("requested", [None, 16, 128])
 def test_optional_details_and_cap(details: object, requested: int | None) -> None:
     reply: dict[str, object] = {**REPLY, "usage": {**USAGE, "prompt_tokens_details": details}}
-    assert b"response.completed" in chat.events(reply)
+    completed = json.loads(chat.events(reply).splitlines()[-2][6:])
+    assert completed["type"] == "response.completed"
+    assert completed["response"]["usage"]["input_tokens_details"]["cached_tokens"] == 0
     cap = 32
     profile = profiles.parse({"local": {**CHAT, "max_output_tokens": cap}}, ())["local"]
     with patch("http.client.HTTPSConnection") as client:
@@ -91,7 +93,16 @@ def test_optional_details_and_cap(details: object, requested: int | None) -> Non
         assert json.loads(client.return_value.request.call_args.args[2])["max_tokens"] == min(cap, requested or cap)
 
 
-@pytest.mark.parametrize("body", [b"{", b"{}", b'{"input":"bad"}', b'{"input":[{}]}'])
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"{",
+        b"{}",
+        b'{"input":"bad"}',
+        b'{"input":[{}]}',
+        b'{"input":[{"type":"message","role":"user","content":[{"type":"input_image"}]}]}',
+    ],
+)
 def test_bad_request_stays_local(body: bytes) -> None:
     profile = profiles.parse({"local": CHAT}, ())["local"]
     with patch("http.client.HTTPSConnection") as client, pytest.raises(chat.ChatError) as failure:
@@ -120,3 +131,16 @@ def test_upstream_http_status(status: int, capsys: pytest.CaptureFixture[str]) -
 def test_cap_is_positive_integer_only(cap: object) -> None:
     with pytest.raises(ValueError, match=r"^$"):
         _ = profiles.parse({"local": {**CHAT, "max_output_tokens": cap}}, ())
+
+
+def test_oversized_reply_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    profile = profiles.parse({"local": CHAT}, ())["local"]
+    body = json.dumps(REPLY).encode()
+    monkeypatch.setattr(chat, "MAX_BYTES", len(body) - 1)
+    with patch("http.client.HTTPSConnection") as client:
+        response = client.return_value.getresponse.return_value
+        response.status = 200
+        response.read.return_value = body
+        with pytest.raises(chat.ChatError) as failure:
+            _ = chat.forward(profile, SECRET, "test", json.dumps(REQUEST).encode(), 1)
+    assert failure.value.code == "response_size"

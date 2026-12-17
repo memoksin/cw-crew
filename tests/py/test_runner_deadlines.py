@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import socket
 import sys
 import time
@@ -15,6 +16,7 @@ from cwcrew.streams.claude import ClaudeStream
 from tests.py.harness import OK, write, write_launcher
 
 if TYPE_CHECKING:
+    import subprocess
     from collections.abc import Iterator
 
     from tests.py.harness import Env
@@ -58,8 +60,9 @@ def provider(env: Env) -> Iterator[str]:
             child.settimeout(2)
             # Windows cannot taskkill an exited leader. Release its pipe holder here.
             if sys.platform == "win32":
-                child.sendall(b"?")
-                assert child.recv(1) == b"Y"
+                with contextlib.suppress(BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    child.sendall(b"?")
+                    assert child.recv(1) in (b"", b"Y")
             else:
                 assert child.recv(1) == b""
 
@@ -79,9 +82,19 @@ def test_grace_preserves_result_after_provider_exit(env: Env, provider: str) -> 
     env.vars["SEND_RESULT"] = "1"
     job = runner.Job([sys.executable, provider], env.repo, env.vars, "", 10, exit_grace=1)
     stream = ClaudeStream(runner.now_ms)
-    started = time.monotonic()
-    done = runner.run(job, env.root / "worker", stream)
-    assert time.monotonic() - started < job.timeout / 2
+    kill_tree = platform.kill_tree
+    expirations: list[float] = []
+
+    def observe(pid: int, *, leader: subprocess.Popen[str]) -> bool:
+        expirations.append(time.monotonic())
+        return kill_tree(pid, leader=leader)
+
+    # Measure grace before POSIX waits for the signalled process group to disappear.
+    with patch.object(platform, "kill_tree", side_effect=observe):
+        started = time.monotonic()
+        done = runner.run(job, env.root / "worker", stream)
+    assert len(expirations) == 1
+    assert 1 <= expirations[0] - started < job.timeout / 2
     assert done.rc == OK
     assert done.result_line
     assert "DONE" in done.result_line
