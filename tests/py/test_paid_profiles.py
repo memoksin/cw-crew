@@ -7,6 +7,7 @@ import http.client
 import http.server
 import json
 import re
+import socket
 import threading
 import time
 from typing import TYPE_CHECKING
@@ -280,7 +281,7 @@ def test_chat_redacts_and_preserves_cooldown(env: Env) -> None:
         _ = path.write_text(json.dumps(data), encoding="utf-8")
         threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
         try:
-            env.vars.update(FAKE_CX="chat", FAKE_TXT=TOKEN)
+            env.vars.update(FAKE_CX="chat", FAKE_TXT=TOKEN, CW_TIMEOUT="10")
             result = env.run("cw", "scout", stdin="hello")
             assert result.rc == 0, result.err
             assert handler.authenticated
@@ -323,7 +324,7 @@ def test_chat_redacts_and_preserves_cooldown(env: Env) -> None:
             )
 
 
-def test_chat_timeout_auth_and_interrupt() -> None:
+def test_chat_timeout_auth_and_interrupt(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[int] = []
     release = threading.Event()
 
@@ -333,7 +334,12 @@ def test_chat_timeout_auth_and_interrupt() -> None:
             calls.append(1)
             _ = release.wait(timeout=10)
 
-    connections: list[http.client.HTTPConnection] = []
+    listeners: list[socket.socket] = []
+    original_listen = socket.socket.listen
+
+    def track_listener(sock: socket.socket, backlog: int) -> None:
+        original_listen(sock, backlog)
+        listeners.append(sock)
 
     def interrupt(profile: profiles.Profile) -> None:
         with chat.bridge(profile, SECRET, "test", 1) as (target, token):
@@ -354,7 +360,8 @@ def test_chat_timeout_auth_and_interrupt() -> None:
             assert response.status == http.client.GATEWAY_TIMEOUT
             assert json.loads(response.read()) == {"error": {"message": "chat_error=timeout"}}
             conn.close()
-            connections.append(conn)
+            assert len(listeners) == 1
+            assert listeners[0].fileno() >= 0
             raise KeyboardInterrupt
 
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), HeldReply) as server:
@@ -363,13 +370,13 @@ def test_chat_timeout_auth_and_interrupt() -> None:
         profile = profiles.parse({"local": data}, ())["local"]
         threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
         try:
+            monkeypatch.setattr(socket.socket, "listen", track_listener)
             with pytest.raises(KeyboardInterrupt):
                 interrupt(profile)
         finally:
             release.set()
             server.shutdown()
-    with pytest.raises(ConnectionRefusedError):
-        connections[0].connect()
+    assert listeners[0].fileno() == -1
 
 
 def test_chat_function_translation() -> None:
@@ -419,3 +426,13 @@ def test_chat_transport(status: int) -> None:
     assert code == status
     assert TOKEN.encode() not in content
     assert (b"DONE smoke" in content) == (status == http.client.OK)
+
+
+def test_loopback_bridge_starts_without_reverse_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unexpected_lookup(_address: str) -> str:
+        pytest.fail("The local bridge must not wait on hostname resolution")
+
+    monkeypatch.setattr(socket, "getfqdn", unexpected_lookup)
+    profile = profiles.parse({"local": {**PROFILE, "protocol": "chat_completions", "chat_bridge": True}}, ())["local"]
+    with chat.bridge(profile, SECRET, "test", 1) as (target, _token):
+        assert target.base_url.startswith("http://127.0.0.1:")

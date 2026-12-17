@@ -8,6 +8,7 @@ import http.server
 import json
 import secrets
 import socket
+import socketserver
 import ssl
 import threading
 from dataclasses import replace
@@ -223,8 +224,10 @@ def bridge(profile: Profile, key: str, model: str, timeout: int) -> Generator[tu
                 self.end_headers()
                 _ = self.wfile.write(content or json.dumps({"error": {"message": f"chat_error={code}"}}).encode())
 
-    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-        local = replace(profile, protocol="responses", base_url=f"http://127.0.0.1:{server.server_port}/v1")
+    # HTTPServer performs a blocking reverse DNS lookup even for a numeric loopback address.
+    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler) as server:
+        server.daemon_threads = True
+        local = replace(profile, protocol="responses", base_url=f"http://127.0.0.1:{server.socket.getsockname()[1]}/v1")
         threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
         try:
             yield local, token
