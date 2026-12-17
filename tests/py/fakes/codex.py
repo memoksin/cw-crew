@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.client
+import itertools
 import json
 import os
 import sys
@@ -59,18 +60,32 @@ def app_server() -> int:
 
 
 def chat_roundtrip(args: list[str]) -> int:
-    setting = next(arg for arg in args if arg.startswith("model_providers.cwprofile.base_url="))
-    url = urlsplit(str(json.loads(setting.split("=", 1)[1])))
-    if url.hostname != "127.0.0.1" or not url.port:
+    settings: dict[str, str] = {}
+    for flag, value in itertools.pairwise(args):
+        if flag == "-c":
+            name, _, raw = value.partition("=")
+            settings[name] = raw
+    provider = json.loads(settings["model_provider"])
+    if provider != "cwprofile":
         raise ValueError
-    token = ENV["CW_RESPONSES_KEY"]
+    prefix = f"model_providers.{provider}."
+    wire = str(json.loads(settings[prefix + "wire_api"]))
+    key = str(json.loads(settings[prefix + "env_key"]))
+    if wire != "responses" or key != "CW_RESPONSES_KEY":
+        raise ValueError
+    url = urlsplit(str(json.loads(settings[prefix + "base_url"])))
+    if url.scheme != "http" or url.hostname != "127.0.0.1" or not url.port:
+        raise ValueError
+    token = ENV[key]
+    if not token or token == ENV["FAKE_TXT"] or any(token in arg for arg in args):
+        raise ValueError
     body = {
         "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "test"}]}],
         "tools": [{"type": "function", "name": "read"}],
     }
     conn = http.client.HTTPConnection("127.0.0.1", url.port, timeout=3)
     try:
-        conn.request("POST", url.path + "/responses", json.dumps(body), {"Authorization": f"Bearer {token}"})
+        conn.request("POST", url.path + "/" + wire, json.dumps(body), {"Authorization": f"Bearer {token}"})
         response = conn.getresponse()
         if response.status == http.client.TOO_MANY_REQUESTS:
             say(json.dumps({"type": "turn.failed", "error": {"message": f"{response.status} {response.reason}"}}))

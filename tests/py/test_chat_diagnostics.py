@@ -59,8 +59,8 @@ def test_failure_codes(reply: object, code: str) -> None:
 
 
 @pytest.mark.parametrize("details", [None, {"cached_tokens": None}])
-@pytest.mark.parametrize("requested", [16, 128])
-def test_optional_details_and_cap(details: object, requested: int) -> None:
+@pytest.mark.parametrize("requested", [None, 16, 128])
+def test_optional_details_and_cap(details: object, requested: int | None) -> None:
     reply: dict[str, object] = {**REPLY, "usage": {**USAGE, "prompt_tokens_details": details}}
     assert b"response.completed" in chat.events(reply)
     cap = 32
@@ -69,8 +69,9 @@ def test_optional_details_and_cap(details: object, requested: int) -> None:
         response = client.return_value.getresponse.return_value
         response.status = 200
         response.read.return_value = json.dumps(reply).encode()
-        _ = chat.forward(profile, SECRET, "test", json.dumps({**REQUEST, "max_output_tokens": requested}).encode(), 1)
-        assert json.loads(client.return_value.request.call_args.args[2])["max_tokens"] == min(cap, requested)
+        body = REQUEST if requested is None else {**REQUEST, "max_output_tokens": requested}
+        _ = chat.forward(profile, SECRET, "test", json.dumps(body).encode(), 1)
+        assert json.loads(client.return_value.request.call_args.args[2])["max_tokens"] == min(cap, requested or cap)
 
 
 @pytest.mark.parametrize("body", [b"{", b"{}", b'{"input":"bad"}', b'{"input":[{}]}'])
