@@ -58,7 +58,7 @@ def app_server() -> int:
     return 0
 
 
-def chat_roundtrip(args: list[str]) -> bool:
+def chat_roundtrip(args: list[str]) -> int:
     setting = next(arg for arg in args if arg.startswith("model_providers.cwprofile.base_url="))
     url = urlsplit(str(json.loads(setting.split("=", 1)[1])))
     if url.hostname != "127.0.0.1" or not url.port:
@@ -74,14 +74,26 @@ def chat_roundtrip(args: list[str]) -> bool:
         response = conn.getresponse()
         if response.status == http.client.TOO_MANY_REQUESTS:
             say(json.dumps({"type": "turn.failed", "error": {"message": f"{response.status} {response.reason}"}}))
-            return False
-        if response.status != http.client.OK or b"response.completed" not in response.read():
+            return 1
+        if response.status != http.client.OK:
             raise ValueError
+        events = [json.loads(line[6:]) for line in response.read().splitlines() if line.startswith(b"data: ")]
+        if events[-1]["type"] != "response.completed":
+            raise ValueError
+        text = events[-2]["item"]["content"][0]["text"]
+        counts = events[-1]["response"]["usage"]
+        usage = {
+            "input_tokens": counts["input_tokens"],
+            "cached_input_tokens": counts["input_tokens_details"]["cached_tokens"],
+            "output_tokens": counts["output_tokens"],
+        }
     finally:
         conn.close()
-    ENV["FAKE_TXT"] = f"{ENV['FAKE_TXT']} {token}"
-    print(ENV["FAKE_TXT"], file=sys.stderr)
-    return True
+    report = f"{text} {ENV['FAKE_TXT']} {token}"
+    print(report, file=sys.stderr)
+    say(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": report}}))
+    say(json.dumps({"type": "turn.completed", "usage": usage}))
+    return 0
 
 
 def run_exec(args: list[str]) -> int:
@@ -92,8 +104,8 @@ def run_exec(args: list[str]) -> int:
     if ENV.get("FAKE_STDERR"):
         print(ENV["FAKE_STDERR"], file=sys.stderr)
     mode = ENV.get("FAKE_CX", "ok")
-    if mode == "chat" and not chat_roundtrip(args):
-        return 1
+    if mode == "chat":
+        return chat_roundtrip(args)
     if mode == "missing_usage":
         say('{"type":"item.completed","item":{"type":"agent_message","text":"DONE"}}')
         say('{"type":"turn.completed"}')

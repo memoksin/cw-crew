@@ -5,6 +5,7 @@ from __future__ import annotations
 import socket
 import sys
 from typing import TYPE_CHECKING
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -29,7 +30,8 @@ if "child" in sys.argv:
     with socket.create_connection(("127.0.0.1", int(os.environ["TOOL_PORT"])), timeout=10) as sock:
         print("child holds stdout", flush=True)
         try:
-            sock.recv(1)
+            if sock.recv(1) == b"?":
+                sock.sendall(b"Y")
         except TimeoutError:
             sock.sendall(b"!")
             print("late output", flush=True)
@@ -55,7 +57,8 @@ def provider(env: Env) -> Iterator[str]:
             child.settimeout(2)
             # Windows cannot taskkill an exited leader. Release its pipe holder here.
             if sys.platform == "win32":
-                child.close()
+                child.sendall(b"?")
+                assert child.recv(1) == b"Y"
             else:
                 assert child.recv(1) == b""
 
@@ -83,3 +86,22 @@ def test_grace_preserves_result_after_provider_exit(env: Env, provider: str) -> 
     assert "child holds stdout" in output
     assert "late output" not in output
     assert "leftover" in (env.root / "worker.err").read_text()
+
+
+def test_result_shortens_deadline_once_without_extending_timeout(env: Env) -> None:
+    job = runner.Job(["provider"], env.repo, env.vars, "", 10, exit_grace=1)
+    with patch("cwcrew.runner.time") as clock:
+        clock.monotonic.return_value = 100
+        watch = runner._Watch(Mock(), env.root / "worker", job)  # pyright: ignore[reportPrivateUsage]  # noqa: SLF001
+        clock.monotonic.return_value = 102
+        watch.saw_result()
+        assert watch.deadline == 102 + 1
+        clock.monotonic.return_value = 102.5
+        watch.saw_result()
+        assert watch.deadline == 102 + 1
+        clock.monotonic.return_value = 200
+        other = runner._Watch(Mock(), env.root / "other", job)  # pyright: ignore[reportPrivateUsage]  # noqa: SLF001
+        clock.monotonic.return_value = 209.5
+        other.saw_result()
+        assert other.deadline == 200 + job.timeout
+        assert not other.grace

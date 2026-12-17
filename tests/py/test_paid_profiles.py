@@ -240,11 +240,22 @@ def test_session_cannot_enable_metered_api(env: Env, session: dict[str, object])
 def test_chat_opt_in(env: Env) -> None:
     setup_profiles(env)
     path = config.user_config_path(env.root / "home")
-    profile = {**PROFILE, "protocol": "chat_completions", "chat_bridge": True}
+    profile = {
+        **PROFILE,
+        "protocol": "chat_completions",
+        "chat_bridge": True,
+        "capabilities": ["tools", "stream", "usage", "sandbox", "resume", "schema", "web"],
+    }
     _ = path.write_text(json.dumps({"profiles": {"chat": profile}}), encoding="utf-8")
     result = env.run("cw", "scout", "-P", "chat", "-n", "--json", stdin="hello")
     assert result.rc == 0, result.err
     assert json.loads(result.out.splitlines()[-1])["protocol"] == "chat_completions"
+    schema = env.repo / "schema.json"
+    _ = schema.write_text('{"type":"object"}', encoding="utf-8")
+    for args in (("-w",), ("-S", str(schema))):
+        denied = env.run("cw", "scout", "-P", "chat", "-n", *args, stdin="hello")
+        assert denied.rc != 0
+        assert "Chat bridge supports fresh text and function calls only" in denied.err
 
 
 def test_chat_redacts_and_preserves_cooldown(env: Env) -> None:
@@ -260,6 +271,7 @@ def test_chat_redacts_and_preserves_cooldown(env: Env) -> None:
             "protocol": "chat_completions",
             "chat_bridge": True,
             "models": {"1": "gpt-5"},
+            "prices": {"gpt-5": [100, 10, 200]},
         }
         data = {"profiles": {"chat": profile}, "priority": ["chat", "claude"]}
         _ = path.write_text(json.dumps(data), encoding="utf-8")
@@ -269,9 +281,15 @@ def test_chat_redacts_and_preserves_cooldown(env: Env) -> None:
             result = env.run("cw", "scout", stdin="hello")
             assert result.rc == 0, result.err
             assert handler.authenticated
-            assert "[api-key] [api-key]" in result.out
+            assert "DONE smoke [api-key] [api-key]" in result.out
+            events = next(env.logs.glob("*.events")).read_text(encoding="utf-8").splitlines()
+            final = next(json.loads(line) for line in events if json.loads(line)["e"] == "result")
+            assert final["cost"] == pytest.approx((8 * 100 + 2 * 10 + 4 * 200) / 100_000_000)
             assert "[api-key] [api-key]" in next(env.logs.glob("*.err")).read_text()
             assert TOKEN not in result.err + result.out + env.read("cxargs")
+            resume = env.run("cw", "scout", "-r", "cx-1", "-n", stdin="more")
+            assert resume.rc != 0
+            assert "Chat bridge supports fresh text and function calls only" in resume.err
             handler.mode = "429"
             handler.authenticated = False
             limited = env.run("cw", "scout", stdin="hello")
