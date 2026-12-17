@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from cwcrew import platform, profiles, runner
-from cwcrew.providers import codex
+from cwcrew.providers import chat, codex
 from cwcrew.streams.codex import CodexStream
 
 if TYPE_CHECKING:
@@ -67,12 +67,13 @@ class Endpoint(http.server.BaseHTTPRequestHandler):
         _ = self.wfile.write(f"event: {kind}\ndata: {data}\n\n".encode())
 
 
-def invoke(tmp_path: Path, port: int, mode: str) -> tuple[int, str]:
+def invoke(tmp_path: Path, port: int, mode: str, target: tuple[profiles.Profile, str] | None = None) -> tuple[int, str]:
     prompt = tmp_path / "sp"
     _ = prompt.write_text("Only reply DONE", encoding="utf-8")
     profile = profiles.Profile(
         "local", "responses", f"http://127.0.0.1:{port}/v1", "env:TEST", {}, (), {}, allow_fallback=False
     )
+    profile, credential = target or (profile, TOKEN)
     args = codex.argv(
         slug="gpt-5",
         effort="medium",
@@ -86,9 +87,14 @@ def invoke(tmp_path: Path, port: int, mode: str) -> tuple[int, str]:
         sandboxed=True,
     )
     args[-1:-1] = profile.flags()
-    child = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "CODEX_HOME": str(tmp_path), profiles.KEY_VAR: TOKEN}
+    child = {
+        "HOME": str(tmp_path),
+        "PATH": os.environ["PATH"],
+        "CODEX_HOME": str(tmp_path),
+        profiles.KEY_VAR: credential,
+    }
     stream = CodexStream(runner.now_ms, model="local/gpt-5", rates=(100, 10, 200))
-    job = runner.Job(args, tmp_path, child, "local test", 3 if mode == "cancel" else 20, redact=TOKEN)
+    job = runner.Job(args, tmp_path, child, "local test", 3 if mode == "cancel" else 20, redact=credential)
     done = runner.run(job, tmp_path / "worker", stream)
     result = stream.finish().run
     assert result is not None
@@ -126,3 +132,59 @@ def test_local_responses(tmp_path: Path, mode: str, expected: str) -> None:
         assert rc == platform.TIMEOUT_RC
     else:
         assert (rc == 0) == (mode == "success")
+
+
+class ChatEndpoint(Endpoint):
+    tools_seen = False
+
+    def do_POST(self) -> None:  # type: ignore[reportImplicitOverride]
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        type(self).authenticated = (
+            self.path == "/v1/chat/completions"
+            and self.headers.get("Authorization") == f"Bearer {TOKEN}"
+            and request["model"] == "gpt-5"
+            and bool(request["messages"])
+            and bool(request["tools"])
+        )
+        if self.mode == "cancel":
+            _ = self.release.wait(timeout=10)
+            return
+        self.send_response(int(self.mode) if self.mode.isdigit() else 200)
+        self.end_headers()
+        reply: dict[str, object] = {
+            "choices": [{"message": {"content": "DONE smoke"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 10, "prompt_tokens_details": {"cached_tokens": 2}, "completion_tokens": 4},
+        }
+        if self.mode == "tool":
+            if request["messages"][-1]["role"] == "tool":
+                type(self).tools_seen = request["messages"][-1]["tool_call_id"] == "call_test"
+            elif not any(m.get("tool_calls") for m in request["messages"]):
+                fn = {"name": "update_plan", "arguments": '{"plan":[{"step":"check","status":"completed"}]}'}
+                call = {"id": "call_test", "type": "function", "function": fn}
+                reply["choices"] = [{"message": {"tool_calls": [call]}, "finish_reason": "tool_calls"}]
+        _ = self.wfile.write(json.dumps({"error": TOKEN} if self.mode.isdigit() else reply).encode())
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [("tool", "success"), ("success", "success"), ("401", "failed"), ("429", "usage_limit"), ("cancel", "failed")],
+)
+def test_local_chat(tmp_path: Path, mode: str, expected: str) -> None:
+    handler = type("LocalChat", (ChatEndpoint,), {"mode": mode, "release": threading.Event()})
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_port}/v1"
+        profile = profiles.Profile(
+            "local", "chat_completions", url, "env:TEST", {}, (), {}, allow_fallback=False, chat_bridge=True
+        )
+        try:
+            with chat.bridge(profile, TOKEN, "gpt-5", 10) as target:
+                rc, subtype = invoke(tmp_path, server.server_port, mode, target)
+        finally:
+            handler.release.set()
+            server.shutdown()
+    assert handler.authenticated
+    assert subtype == expected
+    if mode == "tool":
+        assert handler.tools_seen
+    assert rc == platform.TIMEOUT_RC if mode == "cancel" else (rc == 0) == (expected == "success")

@@ -32,15 +32,17 @@ Add these fields to the **user** file at `~/.config/cw-crew/cw.json`. The exampl
 }
 ```
 
-Use `cw scout -P personal -n --json <<< "check routing"` to inspect the decision without reading the key. Remove `-n --json` only for a paid run. A user priority list can place a profile first. A later paid profile requires `allow_fallback: true`. A budgeted paid run cannot start a second allowance automatically. Resume keeps the saved profile and model. Keep each ID bound to one account.
+Use `cw scout -P personal -n --json <<< "check routing"` to inspect the decision without reading the key. Remove `-n --json` only for a paid run. Only user settings, the environment or an explicit CLI selection can activate a paid profile. Project and session settings cannot select one. A user priority list can place a profile first. A later paid profile requires `allow_fallback: true`. A budgeted paid run cannot start a second allowance automatically. Resume keeps the saved profile and model. Keep each ID bound to one account.
 
-For OpenRouter use `https://openrouter.ai/api/v1`, a separate key reference and its full model ID. For OpenCode, keep separate profiles per model and protocol. Declare only capabilities verified on that endpoint. `chat_completions` is recognized and skipped because the Codex driver requires Responses. Optional `schema` and `web` capabilities gate those flags.
+For OpenRouter use `https://openrouter.ai/api/v1`, a separate key reference and its full model ID. For OpenCode, keep separate profiles per model and protocol. Declare only capabilities verified on that endpoint. Optional `schema` and `web` capabilities gate those flags for Responses.
 
-The daily ledger lives beside the user settings in `budget.sqlite3`. UTC works on every platform. Other time zones require IANA data from the system or the Python `tzdata` package. Each paid launch reserves `api_budget_cents` for its start day. Final usage replaces the reservation, rounded up to cents. A crash or unknown usage retains the full hold until local midnight. The client cannot stop an in-flight Responses turn at an exact dollar amount. Use a provider spending limit for a hard cap. Credit probes are disabled while a budget is active.
+For Chat Completions, set `"protocol": "chat_completions"` and `"chat_bridge": true` together in a user profile. Without the second field the profile stays disabled. Use a base URL such as `https://gateway.example/v1` and the endpoint's model ID. Codex connects to an authenticated loopback adapter. The adapter posts to `/chat/completions` and converts each complete reply to a Responses event stream. Only Codex executes tools. Use fresh text tasks and one function call at a time. The endpoint must return token usage. Resume, web, schema, images and incremental upstream streaming are unsupported. A 429 pauses that profile for an hour. The next eligible run retries directly because the Anthropic credit probe uses a different protocol.
+
+The daily ledger lives beside the user settings in `budget.sqlite3`. UTC works on every platform. Other time zones require IANA data from the system or the Python `tzdata` package. Each paid launch reserves `api_budget_cents` for its start day. Final usage replaces the reservation, rounded up to cents. A crash or unknown usage retains the full hold until local midnight. The client cannot stop an in-flight paid turn at an exact dollar amount. Use a provider spending limit for a hard cap. Credit probes are disabled while a budget is active.
 
 ## Verification
 
-Run `uv run pytest tests/py/responses_smoke.py` with Codex installed. It uses a temporary home, a dummy credential and a loopback Responses server. The regular fake CLI suite covers tool errors, profile routing and resumes. No paid provider has been certified by these checks. The board reply harness simulates the Desktop bridge in Node. Installed Desktop and live OpenCode checks remain open below.
+Run `uv run pytest tests/py/responses_smoke.py` with Codex installed. It uses a temporary home, a dummy credential and loopback Responses and Chat Completions servers. The regular fake CLI suite covers tool errors, profile routing and resumes. No paid provider has been certified by these checks. The board reply harness simulates the Desktop bridge in Node. Installed Desktop and live OpenCode checks remain open below.
 
 ## Checklist
 

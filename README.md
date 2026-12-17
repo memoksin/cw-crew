@@ -186,7 +186,7 @@ Claude Code only. `/crew` opens it; it also opens itself when a worker starts.
 
 ## Settings (env)
 
-For the `api` provider, `api_budget_cents` uses [Claude Code's estimated spending limit](https://code.claude.com/docs/en/cli-reference). Responses profiles use local estimates from the configured model prices. Actual charges may exceed estimates. Automatic retries subtract reported costs rounded up to cents and stop if cost is missing or the balance is exhausted. Separate launches, including manual resumes and test reviewers, reserve a fresh allowance against the optional shared `daily_budget`. Subscription workers are excluded. With a budget active, cw skips paid credit probes.
+For the `api` provider, `api_budget_cents` uses [Claude Code's estimated spending limit](https://code.claude.com/docs/en/cli-reference). Responses and Chat Completions profiles use local estimates from the configured model prices. Actual charges may exceed estimates. Automatic retries subtract reported costs rounded up to cents and stop if cost is missing or the balance is exhausted. Separate launches, including manual resumes and test reviewers, reserve a fresh allowance against the optional shared `daily_budget`. Subscription workers are excluded. With a budget active, cw skips paid credit probes.
 
 Keep API keys in the macOS Keychain or the environment. Avoid putting a key in a shell command, a task or a tracked file. Use `cw config get [key]` to inspect settings. Both `get` and `set` mask `api_key`.
 

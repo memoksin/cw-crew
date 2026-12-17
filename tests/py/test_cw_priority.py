@@ -419,7 +419,10 @@ class _Credit(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         type(self).hits += 1
-        _ = self.rfile.read(int(self.headers.get("content-length", "0")))
+        payload = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        assert self.path == "/v1/messages"
+        assert payload["max_tokens"] == 1
+        assert payload["messages"] == [{"role": "user", "content": "."}]
         body = b'{"error":{"message":"Your credit balance is too low"}}' if self.status == NO_CREDIT else b"{}"
         self.send_response(self.status)
         self.end_headers()

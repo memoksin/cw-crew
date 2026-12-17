@@ -72,7 +72,19 @@ from cwcrew import help as help_
 from cwcrew.failure import Failure
 from cwcrew.fleet import config_cmd, doctor
 from cwcrew.out import err, out
-from cwcrew.providers import CODER_ASK, HARD, RO_ALLOW, agy, api, claude, codex, deny_globs, deny_paths, sandbox_write
+from cwcrew.providers import (
+    CODER_ASK,
+    HARD,
+    RO_ALLOW,
+    agy,
+    api,
+    chat,
+    claude,
+    codex,
+    deny_globs,
+    deny_paths,
+    sandbox_write,
+)
 from cwcrew.providers.probe import Prober
 from cwcrew.streams.agy import AgyStream
 from cwcrew.streams.claude import ClaudeStream
@@ -890,9 +902,7 @@ def run_codex(p: Plan, live: Live, models: contract.CodexModels | None, key: str
         network=b.network, sandboxed=b.enabled,
     )  # fmt: skip
     env = {**worker_env(p), **uvenv, "SHELL": bash_path()}
-    if profile := p.route.profile:
-        env[profiles.KEY_VAR] = key
-        argv[-1:-1] = profile.flags()
+    profile = p.route.profile
     stream = CodexStream(
         runner.now_ms,
         model=p.route.model,
@@ -900,7 +910,17 @@ def run_codex(p: Plan, live: Live, models: contract.CodexModels | None, key: str
         schema=bool(p.schema),
         rates=profile.prices.get(p.route.slug) if profile else None,
     )
-    done = runner.run(runner.Job(argv, Path(p.workdir), env, p.task, p.tmo, redact=key), live.log, stream)
+    with contextlib.ExitStack() as stack:
+        if profile:
+            target, credential = (
+                stack.enter_context(chat.bridge(profile, key, p.route.slug, p.tmo))
+                if profile.chat_bridge
+                else (profile, key)
+            )
+            env[profiles.KEY_VAR] = credential
+            argv[-1:-1] = target.flags()
+        redactions = (key, env[profiles.KEY_VAR]) if profile and profile.chat_bridge else key
+        done = runner.run(runner.Job(argv, Path(p.workdir), env, p.task, p.tmo, redact=redactions), live.log, stream)
     live.rc = done.rc
     run = stream.finish().run
     _ = run_file(live.log, "json").write_text(

@@ -60,8 +60,12 @@ class Prober:
     def _profile_reason(self, p: profiles.Profile, r: routing.Request) -> str:
         if r.resume_id and not r.pinned:
             return "cannot switch a session to a paid profile"
-        if p.protocol != "responses":
-            return "Chat Completions unsupported by Codex"
+        if p.protocol != "responses" and (not p.chat_bridge or r.web or r.schema or r.resume_id):
+            return (
+                "Chat bridge supports fresh text and function calls only"
+                if p.chat_bridge
+                else "Chat Completions unsupported by Codex"
+            )
         if r.grants or not codex.installed():
             return "Codex unavailable or unsupported grants"
         required = profiles.REQUIRED | {

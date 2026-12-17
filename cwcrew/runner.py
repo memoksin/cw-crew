@@ -150,7 +150,7 @@ class Job:
     env: dict[str, str]
     stdin: str | None
     timeout: int
-    redact: str = ""
+    redact: str | tuple[str, ...] = ""
     exit_grace: int | None = None
 
 
@@ -160,7 +160,11 @@ class Outcome:
     result_line: str | None
 
 
-def _redact(line: str, key: str) -> str:
+def _redact(line: str, key: str | tuple[str, ...]) -> str:
+    if isinstance(key, tuple):
+        for value in key:
+            line = _redact(line, value)
+        return line
     if not key:
         return line
     for literal in (json.dumps(key)[1:-1], json.dumps(key, ensure_ascii=False)[1:-1], key):
@@ -235,7 +239,7 @@ def _feed_stdin(proc: subprocess.Popen[str], text: str) -> None:
         pass  # the worker does not read its stdin (or died): nothing to deliver
 
 
-def _redact_errors(proc: subprocess.Popen[str], path: Path, key: str) -> None:
+def _redact_errors(proc: subprocess.Popen[str], path: Path, key: str | tuple[str, ...]) -> None:
     if proc.stderr is not None:
         with proc.stderr, path.open("a", encoding="utf-8", newline="\n") as output:
             for line in proc.stderr:

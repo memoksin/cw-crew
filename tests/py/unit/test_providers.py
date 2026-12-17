@@ -243,3 +243,23 @@ def test_config_files_are_private_to_the_launcher(tmp_path: Path) -> None:
     assert "**/cw.json" in deny_globs(cfg)
     assert "Read(**/cw.json)" in claude.deny_rules(paths, deny_globs(cfg), str(tmp_path), coder=False)
     assert '"**/cw.json"="deny"' in codex.filesystem_config(paths, deny_globs(cfg))
+
+
+def test_credit_clock_boundary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    mark = tmp_path / ".spent"
+    mark.touch()
+    start = mark.stat().st_mtime
+    calls: list[float] = []
+
+    def probe() -> bool:
+        calls.append(now)
+        return True
+
+    now = start + 3599
+    monkeypatch.setattr("cwcrew.platform.time.time", lambda: now)
+    assert api.spent_until(mark, now, probe) == start + 3600
+    assert not calls
+    now += 1
+    assert api.spent_until(mark, now, probe) is None
+    assert calls == [now]
+    assert not mark.exists()

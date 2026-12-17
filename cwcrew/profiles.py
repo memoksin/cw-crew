@@ -27,6 +27,7 @@ class Profile:
     capabilities: tuple[str, ...]
     prices: dict[str, Price]
     allow_fallback: bool
+    chat_bridge: bool = False
 
     @property
     def value(self) -> str:
@@ -100,10 +101,14 @@ def _profile(name: str, data: dict[str, object]) -> Profile:
         "capabilities",
         "prices",
         "allow_fallback",
+        "chat_bridge",
     }:
         raise ValueError
     protocol = _string(data.get("protocol"))
     if data.get("driver") != "codex" or protocol not in ("responses", "chat_completions"):
+        raise ValueError
+    bridge = data.get("chat_bridge", False)
+    if not isinstance(bridge, bool) or (bridge and protocol != "chat_completions"):
         raise ValueError
     ref = _string(data.get("key_ref"))
     if not re.fullmatch(r"env:[A-Z_][A-Z0-9_]*|keychain:[A-Za-z0-9_.-]+", ref):
@@ -123,4 +128,4 @@ def _profile(name: str, data: dict[str, object]) -> Profile:
     if set(features) - CAPS:
         raise ValueError
     prices = {k: _price(v) for k, v in object_fields(data.get("prices", {})).items()}
-    return Profile(name, protocol, _endpoint(data.get("base_url")), ref, models, features, prices, fallback)
+    return Profile(name, protocol, _endpoint(data.get("base_url")), ref, models, features, prices, fallback, bridge)
