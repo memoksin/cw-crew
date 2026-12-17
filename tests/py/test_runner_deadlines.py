@@ -31,6 +31,7 @@ if "child" in sys.argv:
         try:
             sock.recv(1)
         except TimeoutError:
+            sock.sendall(b"!")
             print("late output", flush=True)
 else:
     tool = subprocess.Popen([sys.executable, __file__, "child"], stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -48,6 +49,15 @@ def provider(env: Env) -> Iterator[str]:
     with socket.create_server(("127.0.0.1", 0)) as server:
         env.vars["TOOL_PORT"] = str(server.getsockname()[1])
         yield str(script)
+        server.settimeout(2)
+        child, _ = server.accept()
+        with child:
+            child.settimeout(2)
+            # Windows cannot taskkill an exited leader. Release its pipe holder here.
+            if sys.platform == "win32":
+                child.close()
+            else:
+                assert child.recv(1) == b""
 
 
 @pytest.mark.usefixtures("provider")

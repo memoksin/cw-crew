@@ -222,8 +222,19 @@ def test_untrusted_routes(layer: str, field: dict[str, object]) -> None:
     "session",
     [{"priority": ["api"]}, {"routing": {"coder": ["api"]}}, {"api_keychain": "test-item"}, {"api_key": SECRET}],
 )
-def test_session_cannot_enable_metered_api(session: dict[str, object]) -> None:
+def test_session_cannot_enable_metered_api(env: Env, session: dict[str, object]) -> None:
     assert config.load({}, None, None, json.dumps(session)).project_paid
+    env.vars.update(CW_API_KEY=SECRET, CW_PRIORITY="api", CODEX_THREAD_ID="test-session")
+    assert env.run("cw", "coder", stdin="hello").rc == 0
+    assert env.calls() == ["api "]
+    src = config.sources(env.vars, env.repo, env.root / "home")
+    assert src.session_path is not None
+    src.session_path.parent.mkdir(exist_ok=True, parents=True)
+    _ = src.session_path.write_text(json.dumps(session), encoding="utf-8")
+    blocked = env.run("cw", "coder", stdin="hello")
+    assert blocked.rc != 0
+    assert "project or session cannot enable a paid account" in blocked.err
+    assert env.calls() == ["api "]
 
 
 def test_chat_opt_in(env: Env) -> None:
@@ -254,25 +265,39 @@ def test_chat_redacts_and_preserves_cooldown(env: Env) -> None:
         _ = path.write_text(json.dumps(data), encoding="utf-8")
         threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
         try:
-            result = env.run("cw", "scout", stdin="hello", env={"FAKE_CX": "chat", "FAKE_TXT": TOKEN})
+            env.vars.update(FAKE_CX="chat", FAKE_TXT=TOKEN)
+            result = env.run("cw", "scout", stdin="hello")
+            assert result.rc == 0, result.err
+            assert handler.authenticated
+            assert "[api-key] [api-key]" in result.out
+            assert "[api-key] [api-key]" in next(env.logs.glob("*.err")).read_text()
+            assert TOKEN not in result.err + result.out + env.read("cxargs")
+            handler.mode = "429"
+            handler.authenticated = False
+            limited = env.run("cw", "scout", stdin="hello")
+            assert handler.authenticated
+            assert "chat_error=upstream_http_429" in limited.err
+            dry = env.run("cw", "scout", "-n", "--json", stdin="hello")
+            assert json.loads(dry.out.splitlines()[-1])["provider"] == "claude"
+            mark = env.logs / "dirs" / ".spent-chat"
+            assert mark.exists()
+            env.age(mark, 3601)
+            handler.mode = "success"
+            handler.authenticated = False
+            assert env.run("cw", "scout", stdin="hello").rc == 0
+            assert handler.authenticated
         finally:
             server.shutdown()
-    assert result.rc == 0, result.err
-    assert handler.authenticated
-    assert "[api-key] [api-key]" in result.out
-    assert "[api-key] [api-key]" in next(env.logs.glob("*.err")).read_text()
-    assert TOKEN not in result.err + result.out + env.read("cxargs")
     assert all(TOKEN.encode() not in f.read_bytes() for f in env.logs.rglob("*") if f.is_file())
-    _ = env.run("cw", "scout", stdin="hello", env={"FAKE_CX": "limit"})
-    dry = env.run("cw", "scout", "-n", "--json", stdin="hello")
-    assert json.loads(dry.out.splitlines()[-1])["provider"] == "claude"
-    assert (env.logs / "dirs" / ".spent-chat").exists()
 
 
 def test_chat_timeout_auth_and_interrupt(monkeypatch: pytest.MonkeyPatch) -> None:
     profile = profiles.parse({"local": {**PROFILE, "protocol": "chat_completions", "chat_bridge": True}}, ())["local"]
 
+    calls: list[int] = []
+
     def timeout(*_args: object, **_kwargs: object) -> None:
+        calls.append(1)
         raise TimeoutError
 
     monkeypatch.setattr(http.client.HTTPSConnection, "request", timeout)
@@ -281,11 +306,16 @@ def test_chat_timeout_auth_and_interrupt(monkeypatch: pytest.MonkeyPatch) -> Non
     def interrupt() -> None:
         with chat.bridge(profile, SECRET, "test", 1) as (target, token):
             conn = http.client.HTTPConnection(target.base_url.split("/")[2], timeout=2)
+            assert token != SECRET
             conn.request("POST", "/v1/responses", b"{}")
             assert conn.getresponse().status == http.client.FORBIDDEN
             body = {"input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "test"}]}]}
+            conn.request("POST", "/v1/responses", json.dumps(body), {"Authorization": "Bearer invalid"})
+            assert conn.getresponse().status == http.client.FORBIDDEN
+            assert not calls
             conn.request("POST", "/v1/responses", json.dumps(body), {"Authorization": f"Bearer {token}"})
             response = conn.getresponse()
+            assert calls == [1]
             assert response.status == http.client.GATEWAY_TIMEOUT
             assert json.loads(response.read()) == {"error": {"message": "chat_error=timeout"}}
             conn.close()

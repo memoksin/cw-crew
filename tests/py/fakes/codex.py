@@ -58,7 +58,7 @@ def app_server() -> int:
     return 0
 
 
-def chat_roundtrip(args: list[str]) -> None:
+def chat_roundtrip(args: list[str]) -> bool:
     setting = next(arg for arg in args if arg.startswith("model_providers.cwprofile.base_url="))
     url = urlsplit(str(json.loads(setting.split("=", 1)[1])))
     if url.hostname != "127.0.0.1" or not url.port:
@@ -72,12 +72,16 @@ def chat_roundtrip(args: list[str]) -> None:
     try:
         conn.request("POST", url.path + "/responses", json.dumps(body), {"Authorization": f"Bearer {token}"})
         response = conn.getresponse()
+        if response.status == http.client.TOO_MANY_REQUESTS:
+            say(json.dumps({"type": "turn.failed", "error": {"message": f"{response.status} {response.reason}"}}))
+            return False
         if response.status != http.client.OK or b"response.completed" not in response.read():
             raise ValueError
     finally:
         conn.close()
     ENV["FAKE_TXT"] = f"{ENV['FAKE_TXT']} {token}"
     print(ENV["FAKE_TXT"], file=sys.stderr)
+    return True
 
 
 def run_exec(args: list[str]) -> int:
@@ -88,8 +92,8 @@ def run_exec(args: list[str]) -> int:
     if ENV.get("FAKE_STDERR"):
         print(ENV["FAKE_STDERR"], file=sys.stderr)
     mode = ENV.get("FAKE_CX", "ok")
-    if mode == "chat":
-        chat_roundtrip(args)
+    if mode == "chat" and not chat_roundtrip(args):
+        return 1
     if mode == "missing_usage":
         say('{"type":"item.completed","item":{"type":"agent_message","text":"DONE"}}')
         say('{"type":"turn.completed"}')
