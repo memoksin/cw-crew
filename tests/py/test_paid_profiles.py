@@ -297,6 +297,9 @@ def test_chat_redacts_and_preserves_cooldown(env: Env) -> None:
             limited = env.run("cw", "scout", stdin="hello")
             assert handler.authenticated
             assert "chat_error=upstream_http_429" in limited.err
+            assert limited.rc == 0, limited.err
+            assert env.calls() == [" "]
+            assert "DONE review: clean" in limited.out
             dry = env.run("cw", "scout", "-n", "--json", stdin="hello")
             assert json.loads(dry.out.splitlines()[-1])["provider"] == "claude"
             mark = env.logs / "dirs" / ".spent-chat"

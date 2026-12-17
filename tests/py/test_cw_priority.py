@@ -3,17 +3,22 @@
 from __future__ import annotations
 
 import http.server
+import io
 import json
+import os
 import re
 import sqlite3
+import sys
 import threading
 import time
 from contextlib import closing
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 
 import pytest
 
 from cwcrew import budget, config
+from cwcrew.fleet import cw as worker
 from cwcrew.providers import api, codex
 from cwcrew.routing import HANDOFF
 from tests.py.harness import FAIL, OK, USAGE, Result
@@ -483,3 +488,30 @@ def test_failed_settlement_closes_worker_without_retry(env: Env, mode: dict[str,
         assert not (env.repo / "checked").exists()
         assert len(env.calls()) == 1
         assert db.execute("SELECT cents FROM reservations WHERE settled = 0").fetchall() == [(50,)]
+
+
+def test_settlement_attempted_once(
+    env: Env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    setup(env)
+    path = config.user_config_path(env.root / "home")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = {"daily_budget": {"cents": 100, "timezone": "UTC"}, "api_budget_cents": 50}
+    _ = path.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.chdir(env.repo)
+    attempts: list[int | None] = []
+
+    def fail(_ledger: budget.Ledger, _token: str, actual_cents: int | None) -> None:
+        attempts.append(actual_cents)
+        raise budget.BudgetError(SECRET)
+
+    monkeypatch.setattr(budget.Ledger, "settle", fail)
+    with patch.dict(os.environ, env.vars, clear=True), io.TextIOWrapper(io.BytesIO(b"test")) as stdin:
+        monkeypatch.setattr(sys, "stdin", stdin)
+        assert worker.main(["coder"]) == FAIL
+    assert attempts == [1]
+    assert env.calls() == ["api "]
+    output = capsys.readouterr()
+    assert "budget settlement failed" in output.err
+    assert SECRET not in output.err + output.out
+    assert budget.Ledger(path.parent, 100, "UTC").remaining() == data["api_budget_cents"]
