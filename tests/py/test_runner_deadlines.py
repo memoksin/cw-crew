@@ -96,6 +96,7 @@ def test_result_shortens_deadline_once_without_extending_timeout(env: Env) -> No
     with patch("cwcrew.runner.time") as clock:
         clock.monotonic.return_value = 100
         watch = runner._Watch(Mock(), env.root / "worker", job)  # pyright: ignore[reportPrivateUsage]  # noqa: SLF001
+        assert watch.deadline == 100 + job.timeout
         clock.monotonic.return_value = 102
         watch.saw_result()
         assert watch.deadline == 102 + 1

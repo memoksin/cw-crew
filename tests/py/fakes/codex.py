@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import itertools
 import json
@@ -77,6 +78,8 @@ def chat_roundtrip(args: list[str]) -> int:
     if url.scheme != "http" or url.hostname != "127.0.0.1" or not url.port:
         raise ValueError
     token = ENV[key]
+    with (FAKE / "token-hashes").open("a", encoding="utf-8") as hashes:
+        _ = hashes.write(hashlib.sha256(token.encode()).hexdigest() + "\n")
     if not token or token == ENV["FAKE_TXT"] or any(token in arg for arg in args):
         raise ValueError
     body = {

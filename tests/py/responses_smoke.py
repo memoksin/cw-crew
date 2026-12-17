@@ -141,9 +141,11 @@ def test_local_responses(tmp_path: Path, mode: str, expected: str) -> None:
 
 class ChatEndpoint(Endpoint):
     tools_seen = False
+    payload: dict[str, object] | None = None
 
     def do_POST(self) -> None:  # type: ignore[reportImplicitOverride]
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        type(self).payload = request
         type(self).authenticated = (
             self.path == "/v1/chat/completions"
             and self.headers.get("Authorization") == f"Bearer {TOKEN}"

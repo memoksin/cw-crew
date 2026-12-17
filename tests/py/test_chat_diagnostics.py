@@ -26,6 +26,23 @@ REPLY = {"choices": [CHOICE], "usage": USAGE}
     ("reply", "code"),
     [
         (b"bad json", "response_json"),
+        (
+            {
+                **REPLY,
+                "choices": [
+                    {
+                        "finish_reason": "tool_calls",
+                        "message": {
+                            "tool_calls": [
+                                {"id": "a", "function": {"name": "read", "arguments": "{}"}},
+                                {"id": "b", "function": {"name": "read", "arguments": "{}"}},
+                            ]
+                        },
+                    }
+                ],
+            },
+            "response_shape",
+        ),
         ([], "response_shape"),
         ({"choices": []}, "response_shape"),
         ({"error": {"message": SECRET}}, "upstream_error"),

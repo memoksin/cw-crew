@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import http.server
 import json
+import re
 import threading
 from typing import TYPE_CHECKING
 
@@ -306,7 +308,15 @@ def test_chat_redacts_and_preserves_cooldown(env: Env) -> None:
             assert handler.authenticated
         finally:
             server.shutdown()
-    assert all(TOKEN.encode() not in f.read_bytes() for f in env.logs.rglob("*") if f.is_file())
+    digests = env.read("token-hashes").splitlines()
+    assert len(set(digests)) == 3  # noqa: PLR2004 - one credential per launch
+    for path in env.logs.rglob("*"):
+        if path.is_file():
+            content = path.read_bytes()
+            assert TOKEN.encode() not in content
+            assert not any(
+                hashlib.sha256(value).hexdigest() in digests for value in re.findall(rb"[0-9a-f]{64}", content)
+            )
 
 
 def test_chat_timeout_auth_and_interrupt(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -368,10 +378,15 @@ def test_chat_transport(status: int) -> None:
         profile = profiles.Profile(
             "local", "chat_completions", url, "env:TEST", {}, (), {}, allow_fallback=False, chat_bridge=True
         )
+        function = {
+            "name": "read",
+            "description": "Read a file",
+            "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
+        }
         request = {
             "instructions": "check",
             "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "test"}]}],
-            "tools": [{"type": "function", "name": "read"}],
+            "tools": [{"type": "function", **function}],
         }
         threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
         try:
@@ -379,6 +394,12 @@ def test_chat_transport(status: int) -> None:
         finally:
             server.shutdown()
     assert handler.authenticated
+    assert handler.payload == {
+        "model": "gpt-5",
+        "messages": [{"role": "system", "content": "check"}, {"role": "user", "content": "test"}],
+        "tools": [{"type": "function", "function": function}],
+        "parallel_tool_calls": False,
+    }
     assert code == status
     assert TOKEN.encode() not in content
     assert (b"DONE smoke" in content) == (status == http.client.OK)
