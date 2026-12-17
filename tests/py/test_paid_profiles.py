@@ -8,6 +8,7 @@ import http.server
 import json
 import re
 import threading
+import time
 from typing import TYPE_CHECKING
 
 import pytest
@@ -322,19 +323,19 @@ def test_chat_redacts_and_preserves_cooldown(env: Env) -> None:
             )
 
 
-def test_chat_timeout_auth_and_interrupt(monkeypatch: pytest.MonkeyPatch) -> None:
-    profile = profiles.parse({"local": {**PROFILE, "protocol": "chat_completions", "chat_bridge": True}}, ())["local"]
-
+def test_chat_timeout_auth_and_interrupt() -> None:
     calls: list[int] = []
+    release = threading.Event()
 
-    def timeout(*_args: object, **_kwargs: object) -> None:
-        calls.append(1)
-        raise TimeoutError
+    class HeldReply(http.server.BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            _ = self.rfile.read(int(self.headers["Content-Length"]))
+            calls.append(1)
+            _ = release.wait(timeout=10)
 
-    monkeypatch.setattr(http.client.HTTPSConnection, "request", timeout)
     connections: list[http.client.HTTPConnection] = []
 
-    def interrupt() -> None:
+    def interrupt(profile: profiles.Profile) -> None:
         with chat.bridge(profile, SECRET, "test", 1) as (target, token):
             conn = http.client.HTTPConnection(target.base_url.split("/")[2], timeout=2)
             assert token != SECRET
@@ -344,8 +345,11 @@ def test_chat_timeout_auth_and_interrupt(monkeypatch: pytest.MonkeyPatch) -> Non
             conn.request("POST", "/v1/responses", json.dumps(body), {"Authorization": "Bearer invalid"})
             assert conn.getresponse().status == http.client.FORBIDDEN
             assert not calls
+            start = time.monotonic()
             conn.request("POST", "/v1/responses", json.dumps(body), {"Authorization": f"Bearer {token}"})
             response = conn.getresponse()
+            assert conn.timeout is not None
+            assert 1 <= time.monotonic() - start < conn.timeout
             assert calls == [1]
             assert response.status == http.client.GATEWAY_TIMEOUT
             assert json.loads(response.read()) == {"error": {"message": "chat_error=timeout"}}
@@ -353,8 +357,17 @@ def test_chat_timeout_auth_and_interrupt(monkeypatch: pytest.MonkeyPatch) -> Non
             connections.append(conn)
             raise KeyboardInterrupt
 
-    with pytest.raises(KeyboardInterrupt):
-        interrupt()
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), HeldReply) as server:
+        url = f"http://127.0.0.1:{server.server_port}/v1"
+        data = {**PROFILE, "base_url": url, "protocol": "chat_completions", "chat_bridge": True}
+        profile = profiles.parse({"local": data}, ())["local"]
+        threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
+        try:
+            with pytest.raises(KeyboardInterrupt):
+                interrupt(profile)
+        finally:
+            release.set()
+            server.shutdown()
     with pytest.raises(ConnectionRefusedError):
         connections[0].connect()
 

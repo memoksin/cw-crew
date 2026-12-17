@@ -169,14 +169,14 @@ class ChatEndpoint(Endpoint):
                 result = request["messages"][-1]
                 type(self).tools_seen = (
                     result["tool_call_id"] == "call_test"
-                    and "CW_TOOL_OK" in result["content"]
+                    and result["content"].partition("Output:")[2].strip() == "42"
                     and "exited with code 0" in result["content"]
                 )
                 if not self.tools_seen:
                     reply["choices"] = [{"finish_reason": "error"}]
             elif not any(m.get("tool_calls") for m in request["messages"]):
                 assert "exec_command" in {tool["function"]["name"] for tool in request["tools"]}
-                fn = {"name": "exec_command", "arguments": '{"cmd":"echo CW_TOOL_OK"}'}
+                fn = {"name": "exec_command", "arguments": '{"cmd":"echo $((19 + 23))"}'}
                 call = {"id": "call_test", "type": "function", "function": fn}
                 reply["choices"] = [{"message": {"tool_calls": [call]}, "finish_reason": "tool_calls"}]
         _ = self.wfile.write(json.dumps({"error": TOKEN} if self.mode.isdigit() else reply).encode())
