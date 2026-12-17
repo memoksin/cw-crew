@@ -38,6 +38,12 @@ For OpenRouter use `https://openrouter.ai/api/v1`, a separate key reference and 
 
 For Chat Completions, set `"protocol": "chat_completions"` and `"chat_bridge": true` together in a user profile. Without the second field the profile stays disabled. Use a base URL such as `https://gateway.example/v1` and the endpoint's model ID. Codex connects to an authenticated loopback adapter. The adapter posts to `/chat/completions` and converts each complete reply to a Responses event stream. Only Codex executes tools. Use fresh text tasks and one function call at a time. The endpoint must return token usage. Resume, web, schema, images and incremental upstream streaming are unsupported. A 429 pauses that profile for an hour. The next eligible run retries directly because the Anthropic credit probe uses a different protocol.
 
+A Chat profile may set `"max_output_tokens": 256`. The bridge sends the lower of this cap and the request limit as `max_tokens` per call. Reasoning may consume the entire allowance. A truncated reply fails with `finish_length` even if it contains text.
+
+Read `cw: chat_error=<code>` on stderr. Codex may omit the body for 429. `upstream_http_502` means the remote endpoint returned 502. Other codes distinguish client input (`client_payload`), transport (`dns`, `connection`, `timeout`, `tls`, `tls_verify`), remote errors (`upstream_error`), invalid replies (`response_json`, `response_shape`, `response_size`), incomplete turns (`finish_*`) and missing or invalid accounting (`usage_missing`, `usage_invalid`).
+
+For `tls_verify`, use a Python 3.11+ runtime with a trusted CA store. The launcher tries `python3` first on PATH. From a checkout with a verified project environment, run `.venv/bin/python -m cwcrew cw scout -P personal -n --json <<< "check routing"` to check routing only. Keep certificate and hostname verification enabled.
+
 The daily ledger lives beside the user settings in `budget.sqlite3`. UTC works on every platform. Other time zones require IANA data from the system or the Python `tzdata` package. Each paid launch reserves `api_budget_cents` for its start day. Final usage replaces the reservation, rounded up to cents. A crash or unknown usage retains the full hold until local midnight. The client cannot stop an in-flight paid turn at an exact dollar amount. Use a provider spending limit for a hard cap. Credit probes are disabled while a budget is active.
 
 ## Verification

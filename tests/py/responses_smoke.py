@@ -21,6 +21,9 @@ TOKEN = "dummy-local-test"  # noqa: S105
 
 
 class Endpoint(http.server.BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args: object) -> None:  # type: ignore[reportImplicitOverride]  # noqa: A002, ARG002
+        return
+
     mode = ""
     authenticated = False
     release = threading.Event()
@@ -155,6 +158,8 @@ class ChatEndpoint(Endpoint):
             "choices": [{"message": {"content": "DONE smoke"}, "finish_reason": "stop"}],
             "usage": {"prompt_tokens": 10, "prompt_tokens_details": {"cached_tokens": 2}, "completion_tokens": 4},
         }
+        if self.mode == "length":
+            reply["choices"] = [{"message": {"content": TOKEN}, "finish_reason": "length"}]
         if self.mode == "tool":
             if request["messages"][-1]["role"] == "tool":
                 type(self).tools_seen = request["messages"][-1]["tool_call_id"] == "call_test"
@@ -167,9 +172,17 @@ class ChatEndpoint(Endpoint):
 
 @pytest.mark.parametrize(
     ("mode", "expected"),
-    [("tool", "success"), ("success", "success"), ("401", "failed"), ("429", "usage_limit"), ("cancel", "failed")],
+    [
+        ("length", "failed"),
+        ("502", "failed"),
+        ("tool", "success"),
+        ("success", "success"),
+        ("401", "failed"),
+        ("429", "usage_limit"),
+        ("cancel", "failed"),
+    ],
 )
-def test_local_chat(tmp_path: Path, mode: str, expected: str) -> None:
+def test_local_chat(tmp_path: Path, mode: str, expected: str, capsys: pytest.CaptureFixture[str]) -> None:
     handler = type("LocalChat", (ChatEndpoint,), {"mode": mode, "release": threading.Event()})
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -185,6 +198,11 @@ def test_local_chat(tmp_path: Path, mode: str, expected: str) -> None:
             server.shutdown()
     assert handler.authenticated
     assert subtype == expected
+    if mode.isdigit() or mode == "length":
+        code = "finish_length" if mode == "length" else f"upstream_http_{mode}"
+        assert capsys.readouterr().err == f"cw: chat_error={code}\n"
+        if mode != "429":
+            assert f"chat_error={code}" in (tmp_path / "worker.jsonl").read_text(encoding="utf-8")
     if mode == "tool":
         assert handler.tools_seen
     assert rc == platform.TIMEOUT_RC if mode == "cancel" else (rc == 0) == (expected == "success")

@@ -28,6 +28,7 @@ class Profile:
     prices: dict[str, Price]
     allow_fallback: bool
     chat_bridge: bool = False
+    max_output_tokens: int | None = None
 
     @property
     def value(self) -> str:
@@ -102,6 +103,7 @@ def _profile(name: str, data: dict[str, object]) -> Profile:
         "prices",
         "allow_fallback",
         "chat_bridge",
+        "max_output_tokens",
     }:
         raise ValueError
     protocol = _string(data.get("protocol"))
@@ -109,6 +111,9 @@ def _profile(name: str, data: dict[str, object]) -> Profile:
         raise ValueError
     bridge = data.get("chat_bridge", False)
     if not isinstance(bridge, bool) or (bridge and protocol != "chat_completions"):
+        raise ValueError
+    cap = data.get("max_output_tokens")
+    if "max_output_tokens" in data and (not bridge or type(cap) is not int or cap < 1):
         raise ValueError
     ref = _string(data.get("key_ref"))
     if not re.fullmatch(r"env:[A-Z_][A-Z0-9_]*|keychain:[A-Za-z0-9_.-]+", ref):
@@ -128,4 +133,15 @@ def _profile(name: str, data: dict[str, object]) -> Profile:
     if set(features) - CAPS:
         raise ValueError
     prices = {k: _price(v) for k, v in object_fields(data.get("prices", {})).items()}
-    return Profile(name, protocol, _endpoint(data.get("base_url")), ref, models, features, prices, fallback, bridge)
+    return Profile(
+        name,
+        protocol,
+        _endpoint(data.get("base_url")),
+        ref,
+        models,
+        features,
+        prices,
+        fallback,
+        bridge,
+        cast("int | None", cap),
+    )
