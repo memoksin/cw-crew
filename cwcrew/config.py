@@ -376,7 +376,7 @@ def _trusted(doc: dict[str, object], source: str) -> dict[str, object]:
     return custom
 
 
-def _read_doc(text: str | None, source: str, names: tuple[str, ...] = ()) -> dict[str, object]:
+def _read_doc(text: str | None, source: str) -> dict[str, object]:
     if text is None:
         return {}
     try:
@@ -386,7 +386,7 @@ def _read_doc(text: str | None, source: str, names: tuple[str, ...] = ()) -> dic
     if not isinstance(doc, dict):
         raise _err(source, "top level must be an object")
     custom = _trusted(cast("dict[str, object]", doc), source)
-    names = tuple(cast("dict[str, profiles.Profile]", custom.get("profiles", {}))) or names
+    names = tuple(cast("dict[str, profiles.Profile]", custom.get("profiles", {})))
     known = set(field_names(Config))
     out: dict[str, object] = {}
     for key, val in cast("dict[str, object]", doc).items():
@@ -481,7 +481,7 @@ def read_layers(
     user = _read_doc(user_json, "user cw.json")
     names = tuple(cast("dict[str, profiles.Profile]", user.get("profiles", {})))
     return (
-        ("session", _read_doc(session_json, "session cw.json", names)),
+        ("session", _read_doc(session_json, "session cw.json")),
         ("env", _read_env(env, names)),
         ("project", _read_doc(project_json, "project cw.json")),
         ("user", user),
@@ -535,14 +535,15 @@ def load(
         if "sandbox" in layer:
             sandbox = merge_sandbox(sandbox, cast("SandboxSetting", layer["sandbox"]))
         merged.update(layer)
-    project = dict(layers)["project"]
-    merged["project_paid"] = (
-        "api" in cast("tuple[str,...]", project.get("priority", ()))
-        or any("api" in order for _, order in cast("RoleOrders", project.get("routing", ())))
-        or bool({"api_key", "api_keychain"} & project.keys())
+    untrusted = [layer for source, layer in layers if source in ("project", "session")]
+    merged["project_paid"] = any(
+        "api" in cast("tuple[str,...]", layer.get("priority", ()))
+        or any("api" in order for _, order in cast("RoleOrders", layer.get("routing", ())))
+        or bool({"api_key", "api_keychain"} & layer.keys())
+        for layer in untrusted
     )
-    if "profiles" in merged and "log_dir" in project:
-        msg = "project"
+    if "profiles" in merged and any("log_dir" in layer for layer in untrusted):
+        msg = "project or session"
         raise _err(msg, "log_dir cannot supply paid profile metadata")
     merged["sandbox"] = sandbox
     merged["routing"] = tuple((role, order) for role, (_, order) in role_sources(layers).items())

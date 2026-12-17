@@ -45,7 +45,7 @@ class Prober:
 
     def _paid_reason(self, p: routing.Candidate, r: routing.Request) -> str:
         if p is routing.Provider.API and self.cfg.project_paid:
-            return "project cannot enable a paid account"
+            return "project or session cannot enable a paid account"
         if self.cfg.daily_budget:
             if not self.cfg.api_budget_cents:
                 return "daily budget requires api_budget_cents"

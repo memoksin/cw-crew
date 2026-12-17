@@ -177,3 +177,36 @@ def test_profile_tool_error_does_not_poison_the_account(env: Env) -> None:
     events = next(env.logs.glob("*.events")).read_text(encoding="utf-8").splitlines()
     assert "error" in [json.loads(line)["e"] for line in events]
     assert not (env.logs / "dirs" / ".spent-first").exists()
+
+
+@pytest.mark.parametrize("role", ["scout", "coder", "reviewer"])
+@pytest.mark.parametrize("url", ["https://api.openai.com/v1", PROFILE["base_url"], "https://example.test/v1"])
+def test_responses_routes(env: Env, role: str, url: str) -> None:
+    setup_profiles(env)
+    path = config.user_config_path(env.root / "home")
+    profile = {**PROFILE, "base_url": url, "models": {"1": "test-model", "2": "test-model"}}
+    data = {"profiles": {"custom": profile}, "priority": ["claude"], "routing": {role: ["custom"]}}
+    _ = path.write_text(json.dumps(data), encoding="utf-8")
+    _ = (env.repo / "a.txt").write_text("changed", encoding="utf-8")
+    result = env.run("cw", role, stdin="hello")
+    assert result.rc == 0, result.err
+    args = env.read("cxargs")
+    assert f'model_providers.cwprofile.base_url="{url}"' in args
+    assert 'model_providers.cwprofile.wire_api="responses"' in args
+    assert SECRET not in args + result.err + result.out
+
+
+@pytest.mark.parametrize("layer", ["project", "session"])
+@pytest.mark.parametrize(
+    "field", [{"priority": ["first"]}, {"routing": {"coder": ["first"]}}, {"profiles": {"first": PROFILE}}]
+)
+def test_untrusted_routes(layer: str, field: dict[str, object]) -> None:
+    user = json.dumps({"profiles": {"first": PROFILE}, "priority": ["claude"]})
+    doc = json.dumps(field)
+    with pytest.raises(config.ConfigError):
+        _ = config.load({}, user, doc if layer == "project" else None, doc if layer == "session" else None)
+
+
+@pytest.mark.parametrize("session", [{"priority": ["api"]}, {"api_keychain": "test-item"}, {"api_key": SECRET}])
+def test_session_cannot_enable_metered_api(session: dict[str, object]) -> None:
+    assert config.load({}, None, None, json.dumps(session)).project_paid
