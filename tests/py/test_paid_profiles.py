@@ -366,7 +366,7 @@ def test_chat_function_translation() -> None:
     item = json.loads(chat.events(reply).splitlines()[4][6:])["item"]
     history = [item, {"type": "function_call_output", "call_id": "c", "output": "done"}]
     wire = json.loads(chat.translate({"input": history, "tools": [{"type": "function", "name": "read"}]}, "test"))
-    assert wire["messages"][0]["tool_calls"][0]["function"] == fn
+    assert wire["messages"][0] == {"role": "assistant", "tool_calls": [{"id": "c", "type": "function", "function": fn}]}
     assert wire["messages"][1] == {"role": "tool", "tool_call_id": "c", "content": "done"}
 
 

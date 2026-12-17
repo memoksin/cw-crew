@@ -306,7 +306,7 @@ def test_create_refuses_an_incomplete_worktree(env: Env, plain: Path) -> None:
     assert "incomplete worktree broken" in r.err
 
 
-def test_apply_keeps_edits_made_after_snapshot(env: Env, proj: Path) -> None:
+def apply_with_late_edit(env: Env, proj: Path) -> None:
     wt = create(env, proj, "first")
     write(wt / "worker.txt", "first\n")
     hook = f"""
@@ -325,19 +325,23 @@ sys.exit(subprocess.call([os.environ["REAL_GIT"], *a]))
     assert env.run("cwwt", "apply", "first", cwd=proj, env=overrides).rc == OK
     assert (proj / "worker.txt").read_text(encoding="utf-8") == "first\n"
     assert "+second" in env.run("cwwt", "diff", "first", cwd=proj).out.splitlines()
+
+
+def test_apply_keeps_edits_made_after_snapshot(env: Env, proj: Path) -> None:
+    apply_with_late_edit(env, proj)
     assert env.run("cwwt", "apply", "first", cwd=proj).rc == OK
     assert (proj / "worker.txt").read_text(encoding="utf-8") == "second\n"
     assert (proj / "a.txt").read_text(encoding="utf-8") == "one\ntwo\n"
 
 
 def test_apply_conflict_preserves_base_and_user_edit(env: Env, proj: Path) -> None:
-    wt = create(env, proj, "first")
+    apply_with_late_edit(env, proj)
     base = proj / ".crew" / ".first.base"
     before = base.read_bytes()
-    write(wt / "a.txt", "worker\n")
-    write(proj / "a.txt", "user\n")
+    write(proj / "worker.txt", "user\n")
     result = env.run("cwwt", "apply", "first", cwd=proj, env={"TMPDIR": str(env.root)})
     assert result.rc != OK
     assert "does not apply cleanly to the main tree (nothing changed)" in result.err
     assert base.read_bytes() == before
-    assert (proj / "a.txt").read_text(encoding="utf-8") == "user\n"
+    assert (proj / "worker.txt").read_text(encoding="utf-8") == "user\n"
+    assert "+second" in env.run("cwwt", "diff", "first", cwd=proj).out.splitlines()

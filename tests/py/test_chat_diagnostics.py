@@ -129,6 +129,7 @@ def test_upstream_http_status(status: int, capsys: pytest.CaptureFixture[str]) -
 
 @pytest.mark.parametrize("cap", [0, -1, True, 3.2, None, "5"])
 def test_cap_is_positive_integer_only(cap: object) -> None:
+    assert profiles.parse({"local": {**CHAT, "max_output_tokens": 1}}, ())["local"].max_output_tokens == 1
     with pytest.raises(ValueError, match=r"^$"):
         _ = profiles.parse({"local": {**CHAT, "max_output_tokens": cap}}, ())
 

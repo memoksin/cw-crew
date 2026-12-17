@@ -42,7 +42,7 @@ else:
     tool = subprocess.Popen([sys.executable, __file__, "child"], stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
     if os.environ.get("SEND_RESULT"):
         print('{"type":"result","subtype":"success","result":"DONE"}', flush=True)
-    os._exit(0)
+    os._exit(int(os.environ.get("PROVIDER_RC","0")))
 """
 
 
@@ -78,7 +78,9 @@ def test_timeout_when_exited_provider_left_stdout_open(env: Env) -> None:
     assert "late output" not in output
 
 
-def test_grace_preserves_result_after_provider_exit(env: Env, provider: str) -> None:
+@pytest.mark.parametrize("rc", [OK, 7])
+def test_grace_preserves_result_after_provider_exit(env: Env, provider: str, rc: int) -> None:
+    env.vars["PROVIDER_RC"] = str(rc)
     env.vars["SEND_RESULT"] = "1"
     job = runner.Job([sys.executable, provider], env.repo, env.vars, "", 10, exit_grace=1)
     stream = ClaudeStream(runner.now_ms)
@@ -95,7 +97,7 @@ def test_grace_preserves_result_after_provider_exit(env: Env, provider: str) -> 
         done = runner.run(job, env.root / "worker", stream)
     assert len(expirations) == 1
     assert 1 <= expirations[0] - started < job.timeout / 2
-    assert done.rc == OK
+    assert done.rc == rc
     assert done.result_line
     assert "DONE" in done.result_line
     output = (env.root / "worker.jsonl").read_text()

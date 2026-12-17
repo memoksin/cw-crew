@@ -7,11 +7,13 @@ import os
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
+from unittest.mock import patch
 
 import pytest
 
-from cwcrew import config, contract
+from cwcrew import config, contract, profiles, routing
 from cwcrew.providers import CODER_ASK, HARD, agy, api, claude, codex, deny_globs, deny_paths, sandbox_write
+from cwcrew.providers.probe import Prober
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -263,3 +265,33 @@ def test_credit_clock_boundary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     assert api.spent_until(mark, now, probe) is None
     assert calls == [now]
     assert not mark.exists()
+
+
+def test_chat_retries_at_one_hour_without_anthropic_probe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    profile = profiles.Profile(
+        "chat",
+        "chat_completions",
+        "https://example.test/v1",
+        "env:TEST",
+        {"1": "model"},
+        ("tools", "stream", "sandbox"),
+        {},
+        allow_fallback=False,
+        chat_bridge=True,
+    )
+    request = routing.Request(routing.Role.SCOUT, 1, (profile,))
+    mark = tmp_path / "dirs" / ".spent-chat"
+    mark.parent.mkdir()
+    mark.touch()
+    start = mark.stat().st_mtime
+    monkeypatch.setattr(codex, "installed", lambda: True)
+    with patch("cwcrew.platform.time.time") as clock, patch.object(api, "probe_credit") as probe:
+        clock.return_value = start + 3599
+        blocked = Prober(config.Config(), tmp_path, tmp_path, codex_max=100).route(request)
+        assert isinstance(blocked, routing.NoProvider)
+        assert blocked.skipped[0].reason == "profile quota cooldown"
+        clock.return_value = start + 3600
+        ready = Prober(config.Config(), tmp_path, tmp_path, codex_max=100).route(request)
+        assert isinstance(ready, routing.Decision)
+        assert ready.provider == profile
+        probe.assert_not_called()
