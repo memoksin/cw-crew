@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import socket
 import sys
+import time
 from typing import TYPE_CHECKING
 from unittest.mock import Mock, patch
 
@@ -78,7 +79,9 @@ def test_grace_preserves_result_after_provider_exit(env: Env, provider: str) -> 
     env.vars["SEND_RESULT"] = "1"
     job = runner.Job([sys.executable, provider], env.repo, env.vars, "", 10, exit_grace=1)
     stream = ClaudeStream(runner.now_ms)
+    started = time.monotonic()
     done = runner.run(job, env.root / "worker", stream)
+    assert time.monotonic() - started < job.timeout / 2
     assert done.rc == OK
     assert done.result_line
     assert "DONE" in done.result_line

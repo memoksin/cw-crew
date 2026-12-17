@@ -103,6 +103,8 @@ def invoke(tmp_path: Path, port: int, mode: str, target: tuple[profiles.Profile,
     assert result is not None
     assert TOKEN not in result.result
     assert all(TOKEN not in f.read_text(encoding="utf-8") for f in tmp_path.glob("worker.*"))
+    if mode == "tool":
+        assert result.result == "DONE smoke"
     if mode == "success":
         assert result.result == "DONE smoke"
         assert dict(result.extra)["total_cost_usd"] == pytest.approx(0.0000162)
@@ -162,9 +164,17 @@ class ChatEndpoint(Endpoint):
             reply["choices"] = [{"message": {"content": TOKEN}, "finish_reason": "length"}]
         if self.mode == "tool":
             if request["messages"][-1]["role"] == "tool":
-                type(self).tools_seen = request["messages"][-1]["tool_call_id"] == "call_test"
+                result = request["messages"][-1]
+                type(self).tools_seen = (
+                    result["tool_call_id"] == "call_test"
+                    and "CW_TOOL_OK" in result["content"]
+                    and "exited with code 0" in result["content"]
+                )
+                if not self.tools_seen:
+                    reply["choices"] = [{"finish_reason": "error"}]
             elif not any(m.get("tool_calls") for m in request["messages"]):
-                fn = {"name": "update_plan", "arguments": '{"plan":[{"step":"check","status":"completed"}]}'}
+                assert "exec_command" in {tool["function"]["name"] for tool in request["tools"]}
+                fn = {"name": "exec_command", "arguments": '{"cmd":"echo CW_TOOL_OK"}'}
                 call = {"id": "call_test", "type": "function", "function": fn}
                 reply["choices"] = [{"message": {"tool_calls": [call]}, "finish_reason": "tool_calls"}]
         _ = self.wfile.write(json.dumps({"error": TOKEN} if self.mode.isdigit() else reply).encode())
