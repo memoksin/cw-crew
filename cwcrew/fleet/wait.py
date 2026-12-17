@@ -73,13 +73,11 @@ def sweep(fleet: Path, limit: int, session: str = "") -> tuple[bool, int]:
     """One pass over the unreported workers: (reported any, still running)."""
     reported, running = False, 0
     for f in sorted(fleet.glob("*.err")):
-        if not visible(f, session):
-            continue
         base = str(f).removesuffix(".err")
-        name = Path(base).name
         seen = Path(f"{base}.seen")
-        if seen.exists():
+        if seen.exists() or not visible(f, session):
             continue
+        name = Path(base).name
         text = read_text(f)
         if fleet_result(Path(base), text) is None and worker_alive(Path(base)):
             running += 1
