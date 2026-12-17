@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import http.client
+import json
 import os
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 FAKE = Path(os.environ["FAKE"])
 ENV = os.environ
@@ -55,6 +58,28 @@ def app_server() -> int:
     return 0
 
 
+def chat_roundtrip(args: list[str]) -> None:
+    setting = next(arg for arg in args if arg.startswith("model_providers.cwprofile.base_url="))
+    url = urlsplit(str(json.loads(setting.split("=", 1)[1])))
+    if url.hostname != "127.0.0.1" or not url.port:
+        raise ValueError
+    token = ENV["CW_RESPONSES_KEY"]
+    body = {
+        "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "test"}]}],
+        "tools": [{"type": "function", "name": "read"}],
+    }
+    conn = http.client.HTTPConnection("127.0.0.1", url.port, timeout=3)
+    try:
+        conn.request("POST", url.path + "/responses", json.dumps(body), {"Authorization": f"Bearer {token}"})
+        response = conn.getresponse()
+        if response.status != http.client.OK or b"response.completed" not in response.read():
+            raise ValueError
+    finally:
+        conn.close()
+    ENV["FAKE_TXT"] = f"{ENV['FAKE_TXT']} {token}"
+    print(ENV["FAKE_TXT"], file=sys.stderr)
+
+
 def run_exec(args: list[str]) -> int:
     _ = (FAKE / "cxargs").write_text("".join(a + "\n" for a in args), encoding="utf-8")
     _ = (FAKE / "cxprompt").write_text(sys.stdin.read(), encoding="utf-8")
@@ -63,6 +88,8 @@ def run_exec(args: list[str]) -> int:
     if ENV.get("FAKE_STDERR"):
         print(ENV["FAKE_STDERR"], file=sys.stderr)
     mode = ENV.get("FAKE_CX", "ok")
+    if mode == "chat":
+        chat_roundtrip(args)
     if mode == "missing_usage":
         say('{"type":"item.completed","item":{"type":"agent_message","text":"DONE"}}')
         say('{"type":"turn.completed"}')

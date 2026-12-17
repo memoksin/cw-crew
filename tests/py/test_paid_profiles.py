@@ -203,7 +203,13 @@ def test_responses_routes(env: Env, role: str, url: str) -> None:
 
 @pytest.mark.parametrize("layer", ["project", "session"])
 @pytest.mark.parametrize(
-    "field", [{"priority": ["first"]}, {"routing": {"coder": ["first"]}}, {"profiles": {"first": PROFILE}}]
+    "field",
+    [
+        {"priority": ["first"]},
+        {"routing": {"coder": ["first"]}},
+        {"profiles": {"first": PROFILE}},
+        {"log_dir": "untrusted"},
+    ],
 )
 def test_untrusted_routes(layer: str, field: dict[str, object]) -> None:
     user = json.dumps({"profiles": {"first": PROFILE}, "priority": ["claude"]})
@@ -212,7 +218,10 @@ def test_untrusted_routes(layer: str, field: dict[str, object]) -> None:
         _ = config.load({}, user, doc if layer == "project" else None, doc if layer == "session" else None)
 
 
-@pytest.mark.parametrize("session", [{"priority": ["api"]}, {"api_keychain": "test-item"}, {"api_key": SECRET}])
+@pytest.mark.parametrize(
+    "session",
+    [{"priority": ["api"]}, {"routing": {"coder": ["api"]}}, {"api_keychain": "test-item"}, {"api_key": SECRET}],
+)
 def test_session_cannot_enable_metered_api(session: dict[str, object]) -> None:
     assert config.load({}, None, None, json.dumps(session)).project_paid
 
@@ -230,13 +239,30 @@ def test_chat_opt_in(env: Env) -> None:
 def test_chat_redacts_and_preserves_cooldown(env: Env) -> None:
     setup_profiles(env)
     path = config.user_config_path(env.root / "home")
-    profile = {**PROFILE, "base_url": "http://127.0.0.1:9/v1", "protocol": "chat_completions", "chat_bridge": True}
-    data = {"profiles": {"chat": profile}, "priority": ["chat", "claude"]}
-    _ = path.write_text(json.dumps(data), encoding="utf-8")
-    result = env.run("cw", "scout", stdin="hello", env={"FAKE_TXT": SECRET, "FAKE_STDERR": SECRET})
+    handler = type("Chat", (ChatEndpoint,), {"authenticated": False})
+    env.vars["TEST_PROVIDER_KEY"] = TOKEN
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        url = f"http://127.0.0.1:{server.server_port}/v1"
+        profile = {
+            **PROFILE,
+            "base_url": url,
+            "protocol": "chat_completions",
+            "chat_bridge": True,
+            "models": {"1": "gpt-5"},
+        }
+        data = {"profiles": {"chat": profile}, "priority": ["chat", "claude"]}
+        _ = path.write_text(json.dumps(data), encoding="utf-8")
+        threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
+        try:
+            result = env.run("cw", "scout", stdin="hello", env={"FAKE_CX": "chat", "FAKE_TXT": TOKEN})
+        finally:
+            server.shutdown()
     assert result.rc == 0, result.err
-    assert SECRET not in result.err + result.out + env.read("cxargs")
-    assert all(SECRET.encode() not in f.read_bytes() for f in env.logs.rglob("*") if f.is_file())
+    assert handler.authenticated
+    assert "[api-key] [api-key]" in result.out
+    assert "[api-key] [api-key]" in next(env.logs.glob("*.err")).read_text()
+    assert TOKEN not in result.err + result.out + env.read("cxargs")
+    assert all(TOKEN.encode() not in f.read_bytes() for f in env.logs.rglob("*") if f.is_file())
     _ = env.run("cw", "scout", stdin="hello", env={"FAKE_CX": "limit"})
     dry = env.run("cw", "scout", "-n", "--json", stdin="hello")
     assert json.loads(dry.out.splitlines()[-1])["provider"] == "claude"
@@ -246,10 +272,10 @@ def test_chat_redacts_and_preserves_cooldown(env: Env) -> None:
 def test_chat_timeout_auth_and_interrupt(monkeypatch: pytest.MonkeyPatch) -> None:
     profile = profiles.parse({"local": {**PROFILE, "protocol": "chat_completions", "chat_bridge": True}}, ())["local"]
 
-    def timeout(*_args: object) -> None:
+    def timeout(*_args: object, **_kwargs: object) -> None:
         raise TimeoutError
 
-    monkeypatch.setattr(chat, "forward", timeout)
+    monkeypatch.setattr(http.client.HTTPSConnection, "request", timeout)
     connections: list[http.client.HTTPConnection] = []
 
     def interrupt() -> None:
@@ -257,10 +283,11 @@ def test_chat_timeout_auth_and_interrupt(monkeypatch: pytest.MonkeyPatch) -> Non
             conn = http.client.HTTPConnection(target.base_url.split("/")[2], timeout=2)
             conn.request("POST", "/v1/responses", b"{}")
             assert conn.getresponse().status == http.client.FORBIDDEN
-            conn.request("POST", "/v1/responses", b"{}", {"Authorization": f"Bearer {token}"})
+            body = {"input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "test"}]}]}
+            conn.request("POST", "/v1/responses", json.dumps(body), {"Authorization": f"Bearer {token}"})
             response = conn.getresponse()
             assert response.status == http.client.GATEWAY_TIMEOUT
-            assert SECRET.encode() not in response.read()
+            assert json.loads(response.read()) == {"error": {"message": "chat_error=timeout"}}
             conn.close()
             connections.append(conn)
             raise KeyboardInterrupt

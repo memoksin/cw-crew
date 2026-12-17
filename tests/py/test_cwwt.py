@@ -336,6 +336,8 @@ def test_apply_conflict_preserves_base_and_user_edit(env: Env, proj: Path) -> No
     before = base.read_bytes()
     write(wt / "a.txt", "worker\n")
     write(proj / "a.txt", "user\n")
-    assert env.run("cwwt", "apply", "first", cwd=proj, env={"TMPDIR": str(env.root)}).rc != OK
+    result = env.run("cwwt", "apply", "first", cwd=proj, env={"TMPDIR": str(env.root)})
+    assert result.rc != OK
+    assert "does not apply cleanly to the main tree (nothing changed)" in result.err
     assert base.read_bytes() == before
     assert (proj / "a.txt").read_text(encoding="utf-8") == "user\n"
