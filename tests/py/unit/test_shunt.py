@@ -117,16 +117,32 @@ def test_bash_reader_of_big_file_is_denied(tmp_path: Path, big: Path, cmd: str) 
         "tail -20 big.py",
         "tail -n +380 big.py",
         "bat -r 10:60 big.py",
+        "bat --line-range=60: big.py",
         "sed -n 10,60p big.py",
+        "sed -n 380,900p big.py",
         "sed -n /x/p big.py",
         "sed -i s/x/y/ big.py",
-        "command -v cat",
+        "command -v cat big.py",
     ],
 )
 def test_bash_pipes_other_tools_and_small_files_pass(tmp_path: Path, big: Path, cmd: str) -> None:
     assert big.exists()
     _ = (tmp_path / "small.py").write_text("x\n", encoding="utf-8")
     assert run(tmp_path, "Bash", {"command": cmd}) is None
+
+
+def test_byte_count_is_not_a_line_count(tmp_path: Path, big: Path) -> None:
+    env = {"CW_SHUNT_MIN_LINES": "10"}
+    assert big.exists()
+    assert run(tmp_path, "Bash", {"command": "head big.py"}, env) is not None
+    assert run(tmp_path, "Bash", {"command": "head -c 1 big.py"}, env) is None
+
+
+@pytest.mark.parametrize(("size", "denied"), [(52_499, False), (52_500, True)])
+def test_wide_file_cutoff(tmp_path: Path, size: int, denied: bool) -> None:  # noqa: FBT001 - a parametrized expectation
+    f = tmp_path / "wide.json"
+    _ = f.write_text("x" * size, encoding="utf-8")
+    assert (run(tmp_path, "Read", {"file_path": str(f)}) is not None) is denied
 
 
 def test_worker_context_passes(tmp_path: Path, big: Path) -> None:
