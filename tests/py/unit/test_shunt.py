@@ -42,9 +42,27 @@ def test_big_whole_read_is_denied_with_a_scout_command(tmp_path: Path, big: Path
     assert "offset" in reason
 
 
-@pytest.mark.parametrize("extra", [{"offset": 10}, {"limit": 50}, {"offset": 1, "limit": 20}, {"pages": "1-3"}])
+@pytest.mark.parametrize(
+    "extra",
+    [{"offset": 60}, {"limit": 349}, {"offset": 1, "limit": 20}, {"offset": 390, "limit": 2000}, {"pages": "1-3"}],
+)
 def test_targeted_read_passes(tmp_path: Path, big: Path, extra: dict[str, object]) -> None:
     assert run(tmp_path, "Read", {"file_path": str(big), **extra}) is None
+
+
+@pytest.mark.parametrize("extra", [{"offset": 10}, {"limit": 2000}, {"offset": 1, "limit": 350}])
+def test_wide_range_counts_as_a_whole_read(tmp_path: Path, big: Path, extra: dict[str, object]) -> None:
+    assert run(tmp_path, "Read", {"file_path": str(big), **extra}) is not None
+
+
+def test_few_but_very_long_lines_are_denied(tmp_path: Path) -> None:
+    f = tmp_path / "wide.json"
+    _ = f.write_text("x" * 200_000, encoding="utf-8")
+    reason = run(tmp_path, "Read", {"file_path": str(f)})
+    assert reason is not None
+    assert "KB" in reason
+    assert run(tmp_path, "Bash", {"command": "cat wide.json"}) is not None
+    assert run(tmp_path, "Read", {"file_path": str(f), "limit": 1}) is None
 
 
 def test_small_file_passes(tmp_path: Path) -> None:
@@ -61,7 +79,23 @@ def test_binary_and_missing_files_pass(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "cmd", ["cat big.py", "head -n 400 big.py", "cd . && tail big.py", "bat big.py", "less ./big.py"]
+    "cmd",
+    [
+        "cat big.py",
+        "head -n 400 big.py",
+        "cd . && tail -400 big.py",
+        "tail -n +2 big.py",
+        "bat big.py",
+        "bat -pp -r 1:380 big.py",
+        "bat --line-range=20: big.py",
+        "less ./big.py",
+        "command cat big.py",
+        "LC_ALL=C cat -n big.py",
+        "sed -n 1,350p big.py",
+        "sed -n '1,$p' big.py",
+        "sed 's/x/y/' big.py",
+        "sed -n -e 1,200p -e 201,400p big.py",
+    ],
 )
 def test_bash_reader_of_big_file_is_denied(tmp_path: Path, big: Path, cmd: str) -> None:
     assert big.exists()
@@ -69,7 +103,25 @@ def test_bash_reader_of_big_file_is_denied(tmp_path: Path, big: Path, cmd: str) 
 
 
 @pytest.mark.parametrize(
-    "cmd", ["cat big.py | rg x", "rg x big.py", "cat small.py", "cat big.py > copy.py", "cat 'unclosed", "wc -l big.py"]
+    "cmd",
+    [
+        "cat big.py | rg x",
+        "rg x big.py",
+        "cat small.py",
+        "cat big.py > copy.py",
+        "cat 'unclosed",
+        "wc -l big.py",
+        "head big.py",
+        "head -n 50 big.py",
+        "head -c 200 big.py",
+        "tail -20 big.py",
+        "tail -n +380 big.py",
+        "bat -r 10:60 big.py",
+        "sed -n 10,60p big.py",
+        "sed -n /x/p big.py",
+        "sed -i s/x/y/ big.py",
+        "command -v cat",
+    ],
 )
 def test_bash_pipes_other_tools_and_small_files_pass(tmp_path: Path, big: Path, cmd: str) -> None:
     assert big.exists()

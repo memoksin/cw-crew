@@ -4,6 +4,8 @@ See [GitHub Releases](https://github.com/memoksin/cw-crew/releases) for v0.26.0 
 
 ## Unreleased
 
+- The shunt hook now judges how much a call prints. It denies wide ranges (`Read` with `limit: 2000`, `sed -n 1,350p`), `command cat` and whole files of very long lines. Narrow `head`, `tail` and `bat -r` calls on big files now pass.
+
 ## 0.27.0 - 2026-12-17
 
 Chat Completions is opt-in. The default provider order and sandbox settings are unchanged.

@@ -15,6 +15,7 @@ import shlex
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -28,6 +29,10 @@ SEGMENT = re.compile(r"&&|\|\||;|\n")
 COMMIT_MESSAGE = re.compile(r"""\bgit\s+commit\s+(?:-m|--message)\s+(?:'[^']*'|"[^"$`]*")""")
 THINK = re.compile(r"<think>.*?</think>", re.DOTALL)
 CHUNK = 1 << 16
+WIDE_LINE = 150  # bytes per line: a file with few but very long lines costs as much as a long one
+MAX_SCAN = 1 << 26  # the hook must stay fast on a huge file
+WRAPPERS = ("command", "builtin", "nohup", "time")
+ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
 USAGE = "usage: cwshunt FILE < question | cwshunt --hook < PreToolUse event"
 PROMPT = (
     "Answer the question about the file below. Be short and exact; cite line numbers. "
@@ -38,57 +43,179 @@ PROMPT = (
 # --- hook ----------------------------------------------------------------------------------------------------------
 
 
-def count_lines(path: Path, cap: int) -> int:
-    """Newlines, counted up to cap; 0 for a binary (NUL byte), missing or unreadable file."""
-    n = 0
+def size(path: Path, cap: int, max_bytes: int) -> tuple[int, int]:
+    """(lines, bytes), counted until either limit; (0, 0) for a binary (NUL byte), missing or unreadable file."""
+    lines = total = 0
     try:
         with path.open("rb") as f:
             while chunk := f.read(CHUNK):
                 if b"\0" in chunk:
-                    return 0
-                n += chunk.count(b"\n")
-                if n >= cap:
-                    return n
+                    return 0, 0
+                lines += chunk.count(b"\n")
+                total += len(chunk)
+                if lines >= cap or total >= max_bytes:
+                    break
     except OSError:
-        return 0
-    return n
+        return 0, 0
+    return lines, total
 
 
-def bash_files(command: str, readers: Sequence[str]) -> list[str]:
-    """Files a plain reader (cat, head ...) prints whole; a pipe or redirect sends the output elsewhere."""
+@dataclass(frozen=True, slots=True)
+class Span:
+    """The part of a file a call prints: from line `first`, at most `count` lines (None = to the end)."""
+
+    path: str
+    first: int = 1
+    count: int | None = None
+    from_end: bool = False
+
+    @property
+    def whole(self) -> bool:
+        return self.first <= 1 and self.count is None
+
+    def lines(self, total: int) -> int:
+        left = total if self.from_end else max(total - self.first + 1, 0)
+        return left if self.count is None else min(left, self.count)
+
+
+def _number(text: str) -> int | None:
+    return int(text) if text.isdecimal() else None
+
+
+def _head_tail(tool: str, args: Sequence[str]) -> list[Span]:
+    first, count, from_end = 1, 10, tool == "tail"
+    files: list[str] = []
+    rest = iter(args)
+    for a in rest:
+        value = ""
+        if a in ("-n", "--lines"):
+            value = next(rest, "")
+        elif a.startswith(("-c", "--bytes")):
+            return []  # a byte count is already a narrow read
+        elif a.startswith("--lines="):
+            value = a.removeprefix("--lines=")
+        elif re.fullmatch(r"-n?\d+|-n\+\d+", a):
+            value = a.removeprefix("-").removeprefix("n")
+        elif not a.startswith("-"):
+            files.append(a)
+        if tool == "tail" and value.startswith("+"):
+            return [
+                Span(f, first=_number(value[1:]) or 1) for f in [*files, *(x for x in rest if not x.startswith("-"))]
+            ]
+        count = _number(value) or count
+    return [Span(f, first, count, from_end) for f in files]
+
+
+def _ranged(args: Sequence[str]) -> list[Span]:
+    """cat, less, bat ...: whole files, but bat's -r A:B prints a range."""
+    first, count = 1, None
+    files: list[str] = []
+    rest = iter(args)
+    for a in rest:
+        value = next(rest, "") if a in ("-r", "--line-range") else ""
+        if a.startswith("--line-range="):
+            value = a.removeprefix("--line-range=")
+        if m := re.fullmatch(r"(\d*):(\d*)", value):
+            first = int(m[1] or 1)
+            count = int(m[2]) - first + 1 if m[2] else None
+        elif not value and not a.startswith("-"):
+            files.append(a)
+    return [Span(f, first, count) for f in files]
+
+
+def _sed(args: Sequence[str]) -> list[Span]:
+    """`sed -n A,Bp` prints a range, plain sed the whole file; other -n scripts are searches and pass."""
+    scripts: list[str] = []
+    words: list[str] = []
+    quiet = False
+    rest = iter(args)
+    for a in rest:
+        if a in ("-e", "--expression"):
+            scripts.append(next(rest, ""))
+        elif a.startswith(("-i", "--in-place", "-f", "--file")):
+            return []
+        elif a.startswith("-"):
+            quiet = quiet or a in ("-n", "--quiet", "--silent") or bool(re.fullmatch(r"-[nEr]*n[nEr]*", a))
+        else:
+            words.append(a)
+    if not scripts:
+        scripts, words = words[:1], words[1:]
+    if not quiet:
+        return [Span(f) for f in words]
+    total, end, first = 0, False, 0
+    for script in scripts:
+        m = re.fullmatch(r"(\d+)(?:,(\d+|\$))?p", script.strip())
+        if not m:
+            return []
+        first = min(first or int(m[1]), int(m[1]))
+        end = end or m[2] == "$"
+        total += 1 if m[2] is None or m[2] == "$" else int(m[2]) - int(m[1]) + 1
+    return [Span(f, first, None if end else total) for f in words]
+
+
+def bash_files(command: str, readers: Sequence[str]) -> list[Span]:
+    """What plain readers (cat, head ...) print; a pipe or redirect sends the output elsewhere."""
     if "|" in command or ">" in command:
         return []
-    files: list[str] = []
+    spans: list[Span] = []
     for seg in SEGMENT.split(command):
         try:
             words = shlex.split(seg)
         except ValueError:
             continue
-        if words and Path(words[0]).name in readers:
-            files += [w for w in words[1:] if not w.startswith("-")]
-    return files
+        while words and (words[0] in WRAPPERS or ASSIGNMENT.match(words[0])):
+            words = words[1:]
+        if not words or Path(words[0]).name not in readers:
+            continue
+        tool, args = Path(words[0]).name, words[1:]
+        spans += _head_tail(tool, args) if tool in ("head", "tail") else _sed(args) if tool == "sed" else _ranged(args)
+    return spans
 
 
-def message(path: str, lines: int, cap: int) -> str:
+def message(path: str, amount: str, cap: int) -> str:
     return (
-        f"{path} has {lines}+ lines (cw-crew shunt: whole reads of {cap}+ lines go to a cheap reader). "
+        f"{path}: this call prints {amount} (cw-crew shunt: reads of {cap}+ lines go to a cheap reader). "
         f"Ask one narrow question: cwshunt {shlex.quote(path)} <<< 'question about this file'. "
-        "To edit, Read only the section you need with offset/limit. Off: CW_SHUNT=0 before the session starts."
+        f"To edit, Read only the section you need with offset and a limit under {cap}. "
+        "Off: CW_SHUNT=0 before the session starts."
     )
 
 
-def targets(event: Mapping[str, object], readers: Sequence[str]) -> list[str]:
-    """Files the call would print whole."""
+def targets(event: Mapping[str, object], readers: Sequence[str]) -> list[Span]:
+    """The file parts the call would print."""
     raw = event.get("tool_input")
     if not isinstance(raw, dict):
         return []
     inp = cast("dict[str, object]", raw)
     tool = event.get("tool_name")
-    if tool == "Read" and all(inp.get(k) is None for k in ("offset", "limit", "pages")):
-        return [str(inp.get("file_path") or "")]
+    if tool == "Read" and inp.get("pages") is None:
+        first, count = inp.get("offset"), inp.get("limit")
+        return [
+            Span(
+                str(inp.get("file_path") or ""),
+                first if isinstance(first, int) else 1,
+                count if isinstance(count, int) else None,
+            )
+        ]
     if tool == "Bash":
         return bash_files(str(inp.get("command") or ""), readers)
     return []
+
+
+def too_big(spans: Sequence[Span], cwd: Path, cap: int) -> str | None:
+    """The deny reason for the first span that prints cap+ lines, or a whole file of very long lines."""
+    for span in spans:
+        if not span.path:
+            continue
+        # a later start needs the lines before it counted too
+        max_bytes = cap * WIDE_LINE if span.whole else MAX_SCAN
+        total, data = size(cwd / Path(span.path).expanduser(), cap + span.first - 1, max_bytes)
+        n = span.lines(total)
+        if n >= cap:
+            return message(span.path, f"{n}+ lines", cap)
+        if span.whole and data >= cap * WIDE_LINE:
+            return message(span.path, f"{data // 1000}+ KB", cap)
+    return None
 
 
 def decide(event: Mapping[str, object], env: Mapping[str, str], home: Path | None = None) -> str | None:
@@ -110,11 +237,7 @@ def decide(event: Mapping[str, object], env: Mapping[str, str], home: Path | Non
     cfg = config.current(env, cwd, home)
     if not cfg.shunt:
         return None
-    for p in filter(None, targets(event, cfg.shunt_readers)):
-        n = count_lines(cwd / Path(p).expanduser(), cfg.shunt_min_lines)
-        if n >= cfg.shunt_min_lines:
-            return message(p, n, cfg.shunt_min_lines)
-    return None
+    return too_big(targets(event, cfg.shunt_readers), cwd, cfg.shunt_min_lines)
 
 
 def hook() -> int:

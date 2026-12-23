@@ -59,9 +59,9 @@ MEANING: Final[dict[str, str]] = {
     "test_paths": "test file patterns (`dir/` = any segment, no `/` = basename, else path); env or user cw.json only",
     "creatures": "0 = hide the creature sprites in the crew pane and the Codex board (cards and text stay)",
     "shunt": "0 = turn off the shunt hook (the lead's whole reads of big files go to cwshunt)",
-    "shunt_min_lines": "lines from which the shunt hook denies a whole-file Read or cat/head/tail/less/more/bat",
+    "shunt_min_lines": "printed lines from which the shunt hook denies a Read or cat/head/tail/less/more/bat/sed",
     "local_cmd": "local model command for cwshunt (prompt on stdin, answer on stdout); unset = a scout answers",
-    "shunt_readers": "Bash commands the shunt hook treats as whole-file readers",
+    "shunt_readers": "Bash commands the shunt hook checks for how much they print",
     "local_timeout": "seconds before cwshunt drops the local model for a level-1 scout",
     "local_max_load": "percent of cores (1-min load) at which cwshunt skips the local model (+ macOS memory pressure)",
     "local_skip": "command run before the local model; any stdout = use a scout, and that text says why",
@@ -594,7 +594,7 @@ COMMANDS: Final[dict[str, str]] = {
         "Answer one question about a big file without the lead reading it. A local model answers "
         "(CW_LOCAL_CMD); a CW_LOCAL_SKIP reason, a busy machine or a failed local run send it to a level-1 cw scout, "
         "and the first stdout line says why. --hook is the plugin's PreToolUse hook: it denies the lead's "
-        "whole-file Read or cat of CW_SHUNT_MIN_LINES+ lines and names this command.\n\n"
+        "Read, cat or sed that would print CW_SHUNT_MIN_LINES+ lines and names this command.\n\n"
         "options:\n  --hook       read a hook event on stdin, print a deny decision or nothing\n"
         "  -h, --help   this text\n\n"
         "exit codes: 0 answered, 2 usage or unreadable file; a scout's own exit code after a fallback\n"

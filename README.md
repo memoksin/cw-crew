@@ -164,7 +164,7 @@ Fleet commands:
 
 Hooks:
 
-- **Shunt**: the lead's whole-file `Read` (or `cat`) of a file with 350+ lines is denied and pointed to `cwshunt FILE <<< 'question'`. A local model answers when `CW_LOCAL_CMD` is set, else a scout. A `CW_LOCAL_SKIP` reason, a busy machine or a failed local run fall back to a level-1 `cw scout`. Workers (`CW_WORKER=1`) are never shunted. Settings: `CW_SHUNT*`, `CW_LOCAL_*`.
+- **Shunt**: a lead's `Read`, `cat` or `sed -n A,Bp` that prints 350+ lines (or a whole file of very long lines) is denied and pointed to `cwshunt FILE <<< 'question'`. A local model answers when `CW_LOCAL_CMD` is set, else a scout. A `CW_LOCAL_SKIP` reason, a busy machine or a failed local run fall back to a level-1 `cw scout`. Workers (`CW_WORKER=1`) are never shunted. Settings: `CW_SHUNT*`, `CW_LOCAL_*`.
 - **Test review**: tests are the gate, so a fresh reviewer checks every test change. `cwtestreview [-B REF] [-f FILE]... [PATH...]` reviews the committed test changes since the upstream (or the given test files); a clean report leaves a marker, so the same changes are reviewed once. A PreToolUse hook denies the lead's `git push` while committed test changes have no clean review, and `cw coder -L` reviews the locked tests before the coder starts. Only the user turns it off (`CW_TEST_REVIEW=0` in the environment). Details: `cw help tests`. Settings: `CW_TEST_*`.
 
 ## Crew pane
@@ -233,8 +233,8 @@ List values are separated like `PATH`: `:`, or `;` on Windows.
 | `CW_ACCEPT_FAIL_RE` | `^\s*(FAIL\b(?!:? *0\b)\|SCRIPT ERROR)` | Perl regex: a `-T` run that exits 0 but prints a matching line is `accept=FAIL(output)`. Empty turns it off |
 | `CW_CREATURES` | 1 | `0` = hide the creature sprites in the crew pane (cards and text stay); also `creatures` in `cw.json` |
 | `CW_SHUNT` | 1 | `0` = turn off the shunt hook (the lead's whole-file reads of big files go to `cwshunt`) |
-| `CW_SHUNT_MIN_LINES` | 350 | lines from which the shunt hook denies a whole-file Read or reader command (`CW_SHUNT_READERS`) |
-| `CW_SHUNT_READERS` | `cat:head:tail:less:more:bat` | list of Bash commands the shunt hook treats as whole-file readers (a pipe or `>` always passes) |
+| `CW_SHUNT_MIN_LINES` | 350 | printed lines from which the shunt hook denies a Read or reader command (`CW_SHUNT_READERS`); a whole file is also denied from 150 bytes times this number |
+| `CW_SHUNT_READERS` | `cat:head:tail:less:more:bat:sed` | list of Bash commands the shunt hook checks for how much they print (a pipe or `>` always passes) |
 | `CW_LOCAL_CMD` | — | local model for `cwshunt`: a command that reads the prompt on stdin and prints the answer, e.g. `mlx_lm.generate --model <dir> --verbose False --prompt -` or `ollama run <model>`. Runs with `HF_HUB_OFFLINE=1`; `<think>` blocks are dropped. Unset = a scout answers |
 | `CW_LOCAL_TIMEOUT` | 180 | seconds before `cwshunt` drops the local model for a scout |
 | `CW_LOCAL_MAX_LOAD` | 75 | percent of cores (1-min load) from which `cwshunt` skips the local model; on macOS, memory pressure warn skips it too |

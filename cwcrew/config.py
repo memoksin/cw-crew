@@ -164,7 +164,7 @@ class Config:
     test_paths: tuple[str, ...] = _list(TEST_PATHS)
     sandbox: SandboxSetting = field(default_factory=SandboxSetting, metadata={"spec": _Spec("sandbox")})
     sandbox_write: tuple[str, ...] = _list()
-    shunt_readers: tuple[str, ...] = _list(("cat", "head", "tail", "less", "more", "bat"), keep_empty=True)
+    shunt_readers: tuple[str, ...] = _list(("cat", "head", "tail", "less", "more", "bat", "sed"), keep_empty=True)
     sandbox_exclude: tuple[str, ...] = _list(
         ("swift build", "swift build *", "swift test", "swift test *"), keep_empty=True
     )
