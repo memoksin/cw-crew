@@ -1,4 +1,4 @@
-# cw-crew
+# ![CW-Crew](docs/cw-crew.svg)
 
 A plugin for Claude Code and Codex. The lead session plans and verifies; cheap headless workers do the reading, coding and reviewing.
 
