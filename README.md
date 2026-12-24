@@ -148,10 +148,11 @@ In a trusted repository, ask Claude Code or Codex to “use workers to find wher
 
 ```sh
 ./bin/cw help providers
+CW_PRIORITY=codex ./bin/cw doctor
 printf '%s\n' 'Find the test configuration.' | ./bin/cw scout -P codex -n --json
 ```
 
-Use `-P claude` for Claude Code. The following examples assume the plugin's `bin/` is on PATH. Adapt file names and commands to your project. Omitting `-n` starts a real worker.
+Sign in to Codex first. The doctor command reads your plan limits and model list without starting a worker. Dry runs use that cache and append JSON on the last line. For Claude Code, replace `codex` with `claude` in both commands. The following examples assume the plugin's `bin/` is on PATH. Adapt file names and commands to your project. Omitting `-n` starts a real worker.
 
 ```sh
 cw doctor           # check this setup: one OK/WARN/FAIL line per check, exit 1 on FAIL (--json for agents)
