@@ -345,13 +345,17 @@ def _add(out: dict[str, object], name: str, val: object) -> None:
     out[name] = cast("tuple[str, ...]", out[name]) + cast("tuple[str, ...]", val) if name in out else val
 
 
-PROJECT_FORBIDDEN: Final = ("sandbox", "sandbox_write", "sandbox_exclude")  # they widen the box: a repo must not
-SANDBOX_WHERE: Final = "the user cw.json, CW_SANDBOX or cw config set --session"
+PROJECT_FORBIDDEN: Final = (
+    "sandbox", "sandbox_write", "sandbox_exclude",
+    "accept", "local_cmd", "apply_risky", "accept_fail_re",
+    "log_dir", "log_keep", "fleet", "agy_home", "wt_root",
+)  # fmt: skip
+ADDITIVE_DENY: Final = ("deny", "codex_only_deny")
 
 
 def _project_refusal(where: str, key: str) -> ConfigError:
-    msg = f"{where}: {key} may not be set in a project cw.json (a repo or a worker could weaken the box)"
-    return ConfigError(f"{msg}. Set it in {SANDBOX_WHERE}; see: cw help config")
+    msg = f"{where}: {key} may not be set in a project cw.json"
+    return ConfigError(f"{msg}. Remove it and use CW_{key.upper()} or trusted user settings. See: cw help config")
 
 
 def _trusted(doc: dict[str, object], source: str) -> dict[str, object]:
@@ -534,7 +538,11 @@ def load(
     for _, layer in reversed(layers):
         if "sandbox" in layer:
             sandbox = merge_sandbox(sandbox, cast("SandboxSetting", layer["sandbox"]))
-        merged.update(layer)
+        for key, value in layer.items():
+            if key in ADDITIVE_DENY:
+                _add(merged, key, value)
+            else:
+                merged[key] = value
     untrusted = [layer for source, layer in layers if source in ("project", "session")]
     merged["project_paid"] = any(
         "api" in cast("tuple[str,...]", layer.get("priority", ()))

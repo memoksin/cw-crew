@@ -4,6 +4,16 @@ See [GitHub Releases](https://github.com/memoksin/cw-crew/releases) for v0.26.0 
 
 ## Unreleased
 
+This beta changes project settings. Before upgrading, remove `accept`, `local_cmd`, `apply_risky`, `accept_fail_re`, `log_dir`, `log_keep`, `fleet`, `agy_home` and `wt_root` from project settings if present. Review acceptance scripts and pass them with `-T`. Keep other trusted overrides in user settings or the environment.
+
+- Project settings can no longer choose host commands, override acceptance checks or redirect worker state. File deny lists now combine across settings layers. The settings CLI rejects writes from processes marked as workers.
+- Codex and agy worker launches drop inherited Anthropic API credentials even when selected through defaults.
+- `cwgo -A` keeps the worktree if its diff changes during main-tree acceptance or cannot be checked again. Review the remaining edits before cleanup.
+- `cwwait NAME` reports a worker that exited without a result. The next fleet sweep skips the acknowledged report.
+- Missing results and provider errors now record a nonzero status in worker metadata and completion files, even if the provider process exited successfully.
+
+Use trusted checkouts. Host-side checks run repository code. Sandbox enforcement depends on the provider CLI and operating system. Paid profiles are optional and spending limits are estimates.
+
 ## 0.28.0 - 2026-12-23
 
 - The shunt hook now judges how much a call prints. It denies wide ranges (`Read` with `limit: 2000`, `sed -n 1,350p`), `command cat` and whole files of very long lines. Narrow `head`, `tail` and `bat -r` calls on big files now pass.

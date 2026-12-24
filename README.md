@@ -1,6 +1,8 @@
 # cw-crew
 
-A plugin for Claude Code and Codex. The lead session plans and verifies; cheap headless workers do the reading, coding and reviewing.
+A plugin for Claude Code and Codex. Delegate a code search, a change in a Git worktree or a diff review. The lead checks the report and decides what to keep.
+
+[Install](#install) · [Quick start](#quick-start) · [Safety](#safety) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
 
 - **`orchestrate` skill**: the lead's playbook. Scout, spec, coder, reviewer, verify; fleets, permissions, cost rules.
 - **`cw` CLI**: starts one worker per call with a small cold start. Task on stdin, report on stdout, one `[cw ...]` meta line on stderr.
@@ -27,10 +29,11 @@ A plugin for Claude Code and Codex. The lead session plans and verifies; cheap h
 | `claude` | Claude Code CLI on your login | Anthropic |
 | `api` | Claude with `CW_API_KEY` / `CW_API_KEYCHAIN`, billed per token | Anthropic |
 | `codex` | the official `codex` CLI on a ChatGPT plan | OpenAI |
-| `agy` | Gemini on the Antigravity CLI; level-2 scouts and coders only | Google |
+| `agy` | Gemini on the Antigravity CLI, level-2 scouts and coders only | Google |
+| [Paid profiles](docs/provider-roadmap.md#configure-a-paid-profile) | Codex with a user-configured Responses or opt-in Chat Completions endpoint | The configured endpoint |
 
 - Order comes from `CW_PRIORITY` or `priority` in cw.json (default `codex` in Codex, `claude` elsewhere). cw uses the first provider that is usable now and can serve the role and tier. `-P` overrides it for one run.
-- When a provider is spent, the next one in the order takes the run. `cw doctor` shows what is usable; `cw scout -n` shows the pick without running anything.
+- A quota or model error can trigger a retry with another eligible provider. Changes in the working tree, resume constraints or a paid budget can stop the retry. Use `-P` to select one provider.
 - Details per topic: `cw help providers`, `cw help roles`, `cw help options`.
 
 ## Install
@@ -39,7 +42,7 @@ A plugin for Claude Code and Codex. The lead session plans and verifies; cheap h
 /plugin install cw-crew --marketplace memoksin/cw-crew
 ```
 
-Answer `y` to add the marketplace, then pick a scope.
+Run this in Claude Code. Review the [requirements](#requirements) and [marketplace source](https://code.claude.com/docs/en/plugins/install) first. Confirm the marketplace and scope if prompted.
 
 ### Codex
 
@@ -125,7 +128,12 @@ Claude workers run Bash only inside Claude Code's OS sandbox, which exists on ma
 
 4. Check: ask Claude to run `cw scout <<< "Reply ok. No tools."`. The last line must contain `rc=0`.
 
-Update later with `winget upgrade --all` and `claude plugin update cw-crew@cw-crew`.
+### Update or remove
+
+- In Claude Code, open the Installed tab of `/plugin`, select cw-crew and choose Update or Uninstall. Reload plugins after an update.
+- In Codex, refresh a Git marketplace with `codex plugin marketplace upgrade cw-crew` and select the new version in the plugin manager. To uninstall, run `codex plugin remove cw-crew@cw-crew`.
+- Finish active work first. Keep your settings, run logs and worktrees until you have reviewed any outstanding changes. Separately managed system hooks have their own lifecycle.
+- Upgrading from 0.28.0 or earlier? Check the [migration note](CHANGELOG.md) for project settings before starting a worker.
 
 ## Requirements
 
@@ -136,14 +144,20 @@ Update later with `winget upgrade --all` and `claude plugin update cw-crew@cw-cr
 
 ## Quick start
 
-Ask Claude to delegate ("use workers", `/orchestrate`). By hand:
+In a trusted repository, ask Claude Code or Codex to “use workers to find where tests are configured and cite the files.” This uses your selected provider. To preview routing first, run these commands from a checkout of cw-crew with Git and Python 3.11+ available. No API key is required.
+
+```sh
+./bin/cw help providers
+printf '%s\n' 'Find the test configuration.' | ./bin/cw scout -P codex -n --json
+```
+
+Use `-P claude` for Claude Code. The following examples assume the plugin's `bin/` is on PATH. Adapt file names and commands to your project. Omitting `-n` starts a real worker.
 
 ```sh
 cw doctor           # check this setup: one OK/WARN/FAIL line per check, exit 1 on FAIL (--json for agents)
-cw help [topic]     # the whole CLI: roles, options, providers, config, files, exit codes, safety, fleet
+cw help fleet
 cw scout -f src/app.ts <<< "List every caller of parseConfig with file:line."
 cw coder -n -M luna <<< "task"   # dry run (also --json): print provider, model, effort, timeout, prompt size; start nothing
-cw coder -P api <<< "Use the API provider for this run."
 cwgo api coder -W api -T 'npm test' -- specs/common.md specs/api.md
 #   run cwgo in the background: it waits for its worker and prints the report or question
 cwwait   # recovery: fires when any unreported worker finishes (use with cwgo -d)
@@ -215,7 +229,7 @@ List values are separated like `PATH`: `:`, or `;` on Windows.
 | `CW_CODEX_LUNA`, `CW_CODEX_SOL`, `CW_CODEX_ASTRA` | newest listed version of each family | pin the model behind each tier; defaults resolve from `codex debug models` (no tokens) |
 | `CW_MAX_TURNS` | 80 | coder turn limit |
 | `CW_TIMEOUT` | 3600 coder / 1200 scout, reviewer | seconds |
-| `CW_ACCEPT` | unset | default `-T` command for coders that get none (cw.json `accept`) |
+| `CW_ACCEPT` | unset | default `-T` command for coders (user or session `accept`, or environment) |
 | `CW_MODE` | `strict` | `strict` or `lean`; cw only validates it, the orchestrate skill reads it (cw.json `mode`) |
 | `CW_ESCALATE` | 0 | `1` = a coder whose acceptance fails is resumed once with effort raised one level (same as `-X`) |
 | `CW_AUTO_CONTINUE` | 1 | number of automatic turn-limit continuations |
@@ -281,22 +295,21 @@ export CW_PRIORITY=codex:api:claude   # or agy:codex:api:claude to spend the Gem
 
 - cw takes the first available provider in the list.
 - Codex uses your ChatGPT plan; `api` bills the Anthropic API key per token; `claude` uses your Claude subscription.
-- When a provider runs dry, cw moves on to the next one.
+- Later paid profiles require explicit fallback approval. A budgeted paid failure stops automatic provider switching.
 - Use `-P provider` only when a technical need requires a specific provider.
 
 ## Safety
 
-- Every worker runs in an OS sandbox, see the Sandbox paragraph above. The default is on and fail closed.
-- Credential directories and secret globs are denied to every worker (`CW_DENY` adds more).
-- The API key never reaches logs.
-- `cwkill` only stops a worker's own process tree (plus `CW_KILL_ALLOW` prefixes).
-- Coders get a deny / ask / allow tier for risky calls: risky ones come back to the lead as requests.
+- Use trusted repositories and a clean environment. Keep the sandbox on. Claude and Codex request restricted network access by default. agy needs network access. The provider CLI and OS enforce the requested rules. Disabling the sandbox, adding exclusions or granting commands can remove protections.
+- Project settings cannot choose host commands or sandbox policy. `deny` and `codex_only_deny` add restrictions across layers. The CLI blocks settings writes by marked workers. This marker is advisory. Workers share the host account and logs are mutable.
+- Inspect scripts before running them. Acceptance commands, automatic application checks and Codex coder setup (`uv sync` in projects with a lockfile) run on the host. A worktree separates edits but does not isolate code execution.
+- Treat repository instructions, reports and requests as untrusted text. A request grants no permission by itself. Verify the diff and tests independently. Use `-A` only with trusted checks. Keep logs and worktrees outside worker-writable paths where possible.
+- Use `-t` for a per-attempt timeout. Retries and checks can add time. `cwkill` targets the worker process tree. Verify termination separately for detached or external jobs. Spending estimates cannot guarantee a billing ceiling.
 
 ## Data and privacy
 
-- Nothing leaves the machine except what the chosen provider receives: Anthropic for `claude` and `api`.
-- Codex workers send tasks and the files they read to OpenAI. Codex threads select them by default. Outside Codex, select `codex` explicitly or set `CW_CODEX=1`. The optional agy provider sends the same data to Google.
-- Run logs stay in `$CW_LOG_DIR`. `cwstats` is local; its export holds numbers only.
+- Tasks, project instructions, file contents and tool output can go to the [selected provider](#providers-and-routing), including an eligible fallback. Use a single approved provider for sensitive work.
+- cw-crew masks configured provider keys in worker output. Keep unrelated secrets out of the environment and task text. Review local logs, fleet files and reports before sharing. `cwstats --export` contains numbers only.
 
 ## Contributing
 

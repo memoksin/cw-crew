@@ -279,6 +279,25 @@ def test_priority_set_is_not_a_setting() -> None:
         _ = load({}, None, json.dumps({"priority_set": True}))
 
 
+@pytest.mark.parametrize(
+    "key", ["accept", "local_cmd", "apply_risky", "accept_fail_re", "fleet", "log_dir", "agy_home"]
+)
+def test_project_cannot_set_host_controls(key: str) -> None:
+    with pytest.raises(ConfigError, match=key):
+        _ = load({}, None, json.dumps({key: "example"}))
+
+
+@pytest.mark.parametrize("key", ["deny", "codex_only_deny"])
+def test_deny_lists_are_additive_across_layers(key: str) -> None:
+    cfg = load(
+        {f"CW_{key.upper()}": "/env"},
+        json.dumps({key: ["/user"]}),
+        json.dumps({key: ["/repo"]}),
+        json.dumps({key: []}),
+    )
+    assert set(getattr(cfg, key)) == {"/user", "/env", "/repo"}
+
+
 def test_removed_deny_names_still_deny() -> None:
     cfg = load(
         {

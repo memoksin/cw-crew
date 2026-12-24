@@ -115,6 +115,8 @@ def chat_roundtrip(args: list[str]) -> int:
 
 
 def run_exec(args: list[str]) -> int:
+    assert "ANTHROPIC_API_KEY" not in ENV
+    assert "ANTHROPIC_AUTH_TOKEN" not in ENV
     _ = (FAKE / "cxargs").write_text("".join(a + "\n" for a in args), encoding="utf-8")
     _ = (FAKE / "cxprompt").write_text(sys.stdin.read(), encoding="utf-8")
     _ = (FAKE / "cxuv").write_text(ENV.get("UV_NO_SYNC", "") + "\n", encoding="utf-8")

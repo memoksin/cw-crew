@@ -55,16 +55,27 @@ def show(name: str, text: str, out_file: Path, limit: int) -> None:
         out("\n")
 
 
-def wait_files(files: Sequence[str], limit: int, fleet: Path) -> int:
+def report_if_ready(path: Path, limit: int, *, managed: bool) -> bool:
+    base = path.with_suffix("")
+    text = read_text(path)
+    if fleet_result(base, text) is None:
+        if not managed or worker_alive(base):
+            return False
+        text = read_text(path)  # result may have arrived before the liveness check
+    if contract.last_result_line(text) is not None:
+        show(base.name, text, path.with_suffix(".out"), limit)
+    else:
+        out(f"=== DIED without a result: {base.name}\n")
+        out("".join(ln + "\n" for ln in text.removesuffix("\n").split("\n")[-DIED_TAIL:]) if text else "")
+    if managed:
+        path.with_suffix(".seen").touch()
+    return True
+
+
+def wait_files(files: Sequence[Path], limit: int, fleet: Path) -> int:
     while True:
-        for name in files:
-            text = read_text(Path(name))
-            if fleet_result(Path(name).with_suffix(""), text) is not None:
-                path = Path(name)
-                show(path.name.removesuffix(".err"), text, Path(str(path).removesuffix(".err") + ".out"), limit)
-                # An explicit log outside the fleet is a read-only input.
-                if path.parent.resolve() == fleet.resolve():
-                    path.with_suffix(".seen").touch()
+        for path in files:
+            if report_if_ready(path, limit, managed=path.parent.resolve() == fleet.resolve()):
                 return 0
         time.sleep(POLL_SECONDS)
 
@@ -73,26 +84,12 @@ def sweep(fleet: Path, limit: int, session: str = "") -> tuple[bool, int]:
     """One pass over the unreported workers: (reported any, still running)."""
     reported, running = False, 0
     for f in sorted(fleet.glob("*.err")):
-        if not visible(f, session):
+        if f.with_suffix(".seen").exists() or not visible(f, session):
             continue
-        base = str(f).removesuffix(".err")
-        name = Path(base).name
-        seen = Path(f"{base}.seen")
-        if seen.exists():
-            continue
-        text = read_text(f)
-        if fleet_result(Path(base), text) is None and worker_alive(Path(base)):
-            running += 1
-            continue
-        if contract.last_result_line(text) is None:
-            text = read_text(f)  # the worker may have written its result between the read and the liveness check
-        if contract.last_result_line(text) is not None:
-            show(name, text, Path(f"{base}.out"), limit)
+        if report_if_ready(f, limit, managed=True):
+            reported = True
         else:
-            out(f"=== DIED without a result: {name}\n")
-            out("".join(ln + "\n" for ln in text.removesuffix("\n").split("\n")[-DIED_TAIL:]) if text else "")
-        seen.touch()
-        reported = True
+            running += 1
     return reported, running
 
 
@@ -112,7 +109,7 @@ def main(argv: Sequence[str]) -> int:
         if missing:
             err(f"cwwait: no such worker file: {', '.join(missing)}. Pass a fleet NAME or NAME.err; see: cwls")
             return 2
-        return wait_files([str(p) for p in paths], WAIT_REPORT, fleet)
+        return wait_files(paths, WAIT_REPORT, fleet)
     if not fleet.is_dir():
         err(
             f"cwwait: no fleet at {fleet}. Start a worker with `cwgo NAME ROLE`, or point CW_FLEET at the right dir; "

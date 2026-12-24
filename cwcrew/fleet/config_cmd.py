@@ -235,7 +235,8 @@ def _get(src: config.Sources, key: str | None) -> None:
     for name, doc in reversed(documents):
         for k in doc:
             if k != "routing":
-                layers[k] = f"{name}+{layers[k]}" if k == "sandbox" and k in layers else name
+                combines = k == "sandbox" or k in config.ADDITIVE_DENY
+                layers[k] = f"{name}+{layers[k]}" if combines and k in layers else name
     routes = config.role_sources(documents)
     for role, (source, _) in routes.items():
         layers[f"routing.{role}"] = source
@@ -337,6 +338,8 @@ def _migrate(*, dry: bool) -> None:
 
 
 def run(argv: Sequence[str]) -> int:
+    if os.environ.get("CW_WORKER") and (not argv or argv[0] != "get"):
+        _fail("workers cannot change settings")
     if argv and argv[0] == "migrate":
         flags = list(argv[1:])
         if any(a != "--dry-run" for a in flags):

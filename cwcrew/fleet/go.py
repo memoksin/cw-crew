@@ -312,10 +312,13 @@ def apply_worker(ctx: Ctx, cfg: config.Config) -> int:  # noqa: C901, PLR0911, P
 def _apply_locked(ctx: Ctx, cfg: config.Config, rvtag: str) -> int:
     fleet, n, root = ctx.fleet, ctx.name, ctx.root
     patch = fleet / f"{n}.patch"
-    with patch.open("wb") as f:
-        proc = plat.spawn(selfcall.argv("cwwt", "diff", ctx.worktree, "--binary"), cwd=root,
-                          env=selfcall.env(os.environ), stdout=f)  # fmt: skip
-        _ = proc.wait()
+    diff = selfcall.argv("cwwt", "diff", ctx.worktree, "--binary")
+    env = selfcall.env(os.environ)
+    snapshot = plat.run(diff, cwd=root, env=env, stdout=subprocess.PIPE)
+    if snapshot.returncode:
+        _noapp(ctx, f"cannot diff worktree {ctx.worktree}")
+        return 0
+    _ = patch.write_bytes(snapshot.stdout)
     rc, text = _git(root, "apply", "--check", str(patch))
     if rc != 0:
         _noapp(ctx, "does not apply cleanly")
@@ -330,7 +333,12 @@ def _apply_locked(ctx: Ctx, cfg: config.Config, rvtag: str) -> int:
     rc, output = _run_accept(ctx.accept, root, accept.ACCEPT_TMO, cfg.command_env())
     output = output.rstrip("\n")
     if rc == 0 and accept_output_ok(output + "\n" if output else "", cfg.accept_fail_re):
-        _ = _run(selfcall.argv("cwwt", "rm", ctx.worktree), root)
+        # Acceptance can take minutes. Keep edits made after the applied snapshot.
+        current = plat.run(diff, cwd=root, env=env, stdout=subprocess.PIPE)
+        if current.returncode or current.stdout != snapshot.stdout:
+            out(f"cwgo: worktree kept: cannot confirm {ctx.worktree} still matches the applied patch\n")
+        else:
+            _ = _run(selfcall.argv("cwwt", "rm", ctx.worktree), root)
         out(f"=== APPLIED {n}:{stat}, main accept=pass, review={rvtag}\n")
         return 0
     rc, text = _git(root, "apply", "-R", str(patch))

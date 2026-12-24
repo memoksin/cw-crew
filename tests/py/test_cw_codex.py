@@ -129,6 +129,13 @@ def test_codex_coder_lean_flags_workspace_sandbox_task_on_stdin(env: Env) -> Non
     assert "do it" in env.read("cxprompt")
 
 
+def test_codex_shorthand_drops_anthropic_credentials(env: Env) -> None:
+    env.vars.update({"CW_CODEX": "1", "ANTHROPIC_API_KEY": "dummy", "ANTHROPIC_AUTH_TOKEN": "dummy"})
+    result = env.run("cw", "scout", stdin="hello")
+    assert result.rc == OK, result.err
+    assert env.read("cxargs")
+
+
 def test_codex_denies_common_credentials_and_workspace_secrets(env: Env) -> None:
     _ = sol(env)
     assert_default_denies(env)

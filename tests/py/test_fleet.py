@@ -338,3 +338,36 @@ def test_cwopen_empty_sid_is_not_answered_by_non_resumed_runs(env: Env) -> None:
     assert answered.rc == FAIL
     listing = env.run("cwls", env={"CW_FLEET": str(open_fleet)})
     assert re.search(r"^qempty +QUESTION +", listing.out, re.MULTILINE)
+
+
+@pytest.mark.cmd("cwwait")
+def test_named_wait_dead_worker_reported_once_after_restart(env: Env) -> None:
+    env.vars["CW_FLEET"] = str(fleet(env))
+    fleet(env).mkdir()
+    write(fleet(env) / "gone.err", "stopped early")
+    write(fleet(env) / "gone.pid", "0\n")
+    named = env.run("cwwait", "gone", timeout=4)
+    assert named.rc == OK
+    assert "DIED without a result: gone" in named.out
+    assert env.run("cwwait").rc == FAIL
+
+
+@pytest.mark.cmd("cwgo")
+def test_apply_keeps_worker_edit_during_acceptance(env: Env) -> None:
+    task = setup(env)
+    result, output = auto(env, task, 'if [ -d .git ]; then echo late >> "$CW_WT_ROOT/w/a.txt"; fi')
+    assert result.rc == OK
+    assert "=== APPLIED w:" in output
+    assert (env.repo / "a.txt").read_text(encoding="utf-8") == TWO + "three\n"
+    assert (env.root / "wt/w/a.txt").read_text(encoding="utf-8").endswith("late\n")
+    assert "worktree kept" in output
+
+
+@pytest.mark.cmd("cw")
+def test_missing_result_is_failure_in_fleet(env: Env) -> None:
+    env.vars["CW_FLEET"] = str(fleet(env))
+    result = env.run("cwgo", "empty", "scout", "-P", "claude", stdin="hello", env={"FAKE_STOP": "0"})
+    assert "rc=1 " in result.out
+    assert "timeout" not in (fleet(env) / "empty.err").read_text(encoding="utf-8")
+    assert "FAILED" in env.run("cwls").out
+    assert next(env.logs.glob("*.done")).read_text(encoding="utf-8").strip() == "1"

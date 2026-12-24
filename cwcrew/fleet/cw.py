@@ -822,10 +822,8 @@ def worker_env(p: Plan) -> dict[str, str]:
         profiles.KEY_VAR,
         *(x.key_ref[4:] for x in p.cfg.profiles.values() if x.key_ref.startswith("env:")),
     )
-    if p.cfg.priority_set:  # an explicit order owns the credentials; the default order keeps the caller's own key
-        unset += ("ANTHROPIC_AUTH_TOKEN",)
-        if p.route.provider is not routing.Provider.API:
-            unset += ("ANTHROPIC_API_KEY",)
+    if p.cfg.priority_set or p.route.provider is not routing.Provider.CLAUDE:
+        unset += ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY")
     return runner.scrubbed_env(dict(os.environ), unset)
 
 
@@ -1216,9 +1214,9 @@ def say(line: contract.ErrLine, plain: str) -> None:
 def no_json(p: Plan, live: Live) -> int:
     write_done(live)
     drop_live(p, live)
-    hint = "; raise -t or CW_TIMEOUT" if live.rc == platform.TIMEOUT_RC else ""
+    hint = "; timeout, raise -t or CW_TIMEOUT" if live.rc == platform.TIMEOUT_RC else ""
     err(
-        f"cw: worker produced no JSON (rc={live.rc}, 142 = timeout){hint}; read the log below, then resume with -r "
+        f"cw: worker produced no JSON (rc={live.rc}){hint}; read the log below, then resume with -r "
         "SID; see: cw help exit-codes"
     )
     tail = accept.tail(run_file(live.log, "err"), 5)
@@ -1356,6 +1354,8 @@ def finish(p: Plan, live: Live, prober: Prober, argv: Sequence[str]) -> int:  # 
         except contract.ContractError:
             body = f"{ask.text}\n"
         _ = run_file(live.log, "ask").write_text(body, encoding="utf-8", newline="\n")
+    if run is None or run.is_error:
+        live.rc = live.rc or 1
     if run is None:
         return no_json(p, live)
     out(contract.result_report(text) + "\n")
@@ -1382,7 +1382,7 @@ def finish(p: Plan, live: Live, prober: Prober, argv: Sequence[str]) -> int:  # 
         say(wt, f"[cw WT {p.o.wtname} dir={p.workdir}  merge: cwwt diff|apply|rm {p.o.wtname}]")
     meta_line(p, live, run, (acc, sch))
     if run.is_error:
-        return live.rc or 1
+        return live.rc
     if ask is not None and ask.kind is contract.AskKind.PERMISSION:
         say(contract.PermLine(run.session_id, ask.text), f"[cw PERM sid={run.session_id} req={ask.text}]")
         for d in run.permission_denials:

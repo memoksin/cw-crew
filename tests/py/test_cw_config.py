@@ -171,6 +171,12 @@ def test_session_sandbox_key_keeps_the_users_other_sandbox_keys(env: Env) -> Non
     assert re.search(r'"codex": ?\{"network": ?true\}', r.out)
 
 
+def test_worker_settings_are_read_only(env: Env) -> None:
+    assert cfg(env, "get", "mode", CW_WORKER="1").rc == OK
+    assert cfg(env, "set", "mode", "lean", CW_WORKER="1").rc == USAGE
+    assert not user_json(env).exists()
+
+
 def test_project_scope_refuses_sandbox(env: Env) -> None:
     r = cfg(env, "set", "--project", "sandbox.network", "true")
     assert r.rc == USAGE
