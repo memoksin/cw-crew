@@ -535,7 +535,60 @@ test('detail view: shows what it cuts, the Bash note, and jumps to the next aski
   expect(await ui.find({ key: 'next-ask' })).toBeDefined()
 })
 
-test("another open session's workers stay out; a live worker of a lead that stopped beating is adopted", async ($, on) => {
+for (const sid of ['a', 'b']) {
+  test(`lead ${sid} auto-opens once, only on its own launch in the shared log`, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    mock.env(on, { CW_LOG_DIR: DIR, HOME: '/h' })
+    const files: Record<string, string> = {}
+    on(
+      'fs.list',
+      async (_$, e) =>
+        ({
+          value: Object.entries(files).map(([name, text]) => ({
+            name: e.path === DIR ? name : name.slice(0, -5),
+            kind: 'file',
+            size: text.length,
+            mtimeMs: NOW,
+          })),
+        }) as never,
+    )
+    on('fs.stat', statOf(files))
+    on('fs.read', async (_$, e) => {
+      if (e.path.includes('/frames/')) return { value: { base64: 'UE5H' } }
+      const name = e.path.slice(DIR.length + 1)
+      return name in files ? ({ value: files[name] } as never) : { deny: `no ${name}` }
+    })
+    on('session.id', async () => ({ value: sid }))
+    on('session.start', async (_$, e) => e as never)
+    for (const ev of ['command.register', 'ui.log', 'ui.blit'] as const) on(ev, async () => ({ value: undefined }) as never)
+    const notices: string[] = []
+    for (const ev of ['ui.open', 'ui.status', 'ui.toast'] as const)
+      on(ev, async () => {
+        notices.push(ev)
+        return { value: { isPlaced: true } } as never
+      })
+    await $.session.start({ cwd: '/same' } as never)
+    await clock.advance(500)
+    expect(notices).toEqual([])
+    for (const id of ['a', 'b']) {
+      files[`${id}.meta`] = JSON.stringify({ ...JSON.parse(meta(id)), session: id })
+      await clock.advance(6000)
+      expect(notices).toEqual(sid === 'b' && id === 'a' ? [] : ['ui.status', 'ui.open'])
+    }
+    const ui = await $.ui.mount({
+      plugin: 'cw-crew',
+      surface: 'desktop',
+      component: 'Pane',
+      requestId: 'cw-crew',
+      props: { title: 'Crew', isFocused: false, bodyColumns: 60, placement: 'dock' } as never,
+    })
+    await ui.drawn()
+    expect(await ui.find({ key: `open-${sid}` })).toBeDefined()
+    expect(await ui.find({ key: sid === 'a' ? 'open-b' : 'open-a' })).toBeUndefined()
+  })
+}
+
+test('only exact lead matches count, even with missing or stale lead files', async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   mock.env(on, { CW_LOG_DIR: DIR, HOME: '/h' })
   const other = (name: string, session: string) => JSON.stringify({ ...JSON.parse(meta(name)), session })
@@ -548,6 +601,10 @@ test("another open session's workers stay out; a live worker of a lead that stop
     'c.meta': other('mine-before', 'o2'),
     'c.hb': '',
     'lead-o2': '',
+    'd.meta': other('no-marker', 'codex'),
+    'd.hb': '',
+    'e.meta': other('unknown', ''),
+    'f.meta': other('child', 'sid-a'),
   }
   const mtime = (name: string) => (name === 'lead-o2' ? NOW - 120_000 : NOW - 1000)
   on(
@@ -581,11 +638,11 @@ test("another open session's workers stay out; a live worker of a lead that stop
   on('ui.open', async () => ({ value: { isPlaced: true } }) as never)
   await $.session.start({ cwd: '/w' } as never)
   await clock.advance(500)
-  expect(status.at(-1)).toMatch(/2 working/)
-  expect(writes).toContain(`${DIR}/dirs/lead-s`)
+  expect(status.at(-1)).toMatch(/1 working/)
+  expect(writes).toEqual([])
 })
 
-test("after /clear the pane keeps its old session's running worker; another session's worker is adopted once its lead stops beating", async ($, on) => {
+test('session changes drop old workers, stay closed when empty and resume only the current lead', async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   mock.env(on, { CW_LOG_DIR: DIR, HOME: '/h' })
   const other = (name: string, session: string) => JSON.stringify({ ...JSON.parse(meta(name)), session })
@@ -619,7 +676,7 @@ test("after /clear the pane keeps its old session's running worker; another sess
     files[e.path.slice(e.path.lastIndexOf('/') + 1)] = e.text
     return { value: undefined }
   })
-  let sid = 's'
+  let sid = ''
   on('session.id', async () => ({ value: sid }))
   const status: (string | undefined)[] = []
   on('ui.status', async (_$, e) => {
@@ -628,16 +685,36 @@ test("after /clear the pane keeps its old session's running worker; another sess
   })
   on('session.start', async (_$, e) => e as never)
   for (const ev of ['command.register', 'ui.toast', 'ui.log', 'ui.blit'] as const) on(ev, async () => ({ value: undefined }) as never)
-  on('ui.open', async () => ({ value: { isPlaced: true } }) as never)
+  const opened: string[] = []
+  const closed: string[] = []
+  on('ui.open', async () => {
+    opened.push(sid)
+    return { value: { isPlaced: true } } as never
+  })
+  on('ui.close', async () => {
+    closed.push(sid)
+    return { value: undefined }
+  })
   await $.session.start({ cwd: '/w' } as never)
+  await clock.advance(500)
+  expect(opened).toEqual([])
+  sid = 's'
   await clock.advance(500)
   expect(status.at(-1)).toMatch(/1 working/)
   sid = 's2'
   await clock.advance(500)
-  expect(status.at(-1)).toMatch(/1 working/)
+  expect(status.at(-1)).toBe(undefined)
+  expect(closed).toEqual(['s2'])
   leadAt = NOW - 120_000
   await clock.advance(10_500)
-  expect(status.at(-1)).toMatch(/2 working/)
+  expect(opened).toEqual(['s'])
+  sid = 'o1'
+  await clock.advance(500)
+  expect(status.at(-1)).toMatch(/1 working/)
+  sid = 's'
+  await clock.advance(500)
+  expect(opened).toEqual(['s', 'o1', 's'])
+  expect(status.at(-1)).toMatch(/1 working/)
 })
 
 test('a worker that starts and finishes between polls still gets a card without a live marker', async ($, on) => {

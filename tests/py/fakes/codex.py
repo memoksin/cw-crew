@@ -11,6 +11,8 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from tests.py.harness import wait_for
+
 FAKE = Path(os.environ["FAKE"])
 ENV = os.environ
 
@@ -123,6 +125,11 @@ def run_exec(args: list[str]) -> int:
     say('{"type":"thread.started","thread_id":"cx-1"}')
     if ENV.get("FAKE_STDERR"):
         print(ENV["FAKE_STDERR"], file=sys.stderr)
+    if gate := ENV.get("FAKE_GATE"):
+        assert not ENV.get("CODEX_THREAD_ID")
+        assert not ENV.get("CLAUDE_CODE_SESSION_ID")
+        Path(gate + ".ready").touch()
+        wait_for(Path(gate).exists, timeout=30, what="lead to release worker")
     mode = ENV.get("FAKE_CX", "ok")
     if mode == "chat":
         return chat_roundtrip(args)

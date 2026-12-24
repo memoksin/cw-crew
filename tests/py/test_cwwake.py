@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from cwcrew import cli, contract, wake
+from cwcrew import cli, contract, runner, wake
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -105,11 +105,15 @@ def test_skips_runs_older_than_this_lead(
     assert stop(monkeypatch, capsys, ev(fleet))[1].strip() == "{}"
 
 
-def test_matches_codex_thread_id_from_the_environment(
+def test_ambiguous_or_child_hook_cannot_claim_parent_notice(
     fleet: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    finish(fleet, "a", session="thread-9")
+    finish(fleet, "a")
+    assert json.loads(stop(monkeypatch, capsys, ev(fleet, agent_id="child"))[1]) == {}
     monkeypatch.setenv("CODEX_THREAD_ID", "thread-9")
+    assert json.loads(stop(monkeypatch, capsys, ev(fleet))[1]) == {}
+    monkeypatch.setenv("CODEX_THREAD_ID", SID)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "inherited")
     assert json.loads(stop(monkeypatch, capsys, ev(fleet))[1])["decision"] == "block"
 
 
@@ -294,3 +298,18 @@ def test_explicit_external_log_is_read_only(fleet: Path, capsys: pytest.CaptureF
     assert cli.main(["cwwait", str(fleet / "local.err")]) == 0
     assert "FINISHED: local" in capsys.readouterr().out
     assert (fleet / "local.seen").is_file()
+
+
+def test_worker_environment_drops_both_lead_ids() -> None:
+    child = runner.scrubbed_env({"CODEX_THREAD_ID": SID, "CLAUDE_CODE_SESSION_ID": "parent"})
+    assert "CODEX_THREAD_ID" not in child
+    assert "CLAUDE_CODE_SESSION_ID" not in child
+
+
+def test_hook_never_claims_an_inherited_parent(fleet: Path) -> None:
+    finish(fleet, "parent")
+    env = {**os.environ, "CODEX_THREAD_ID": SID, "CLAUDE_CODE_SESSION_ID": SID}
+    assert wake.decide(ev(fleet, session_id="child"), env) == {}
+    assert wake.decide(ev(fleet, session_id=""), env) == {}
+    assert wake.decide(ev(fleet), {**env, "CW_WORKER": "1"}) == {}
+    assert not (fleet / "parent.woke").exists()

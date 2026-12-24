@@ -4,6 +4,8 @@ See [GitHub Releases](https://github.com/memoksin/cw-crew/releases) for v0.26.0 
 
 ## Unreleased
 
+- The Claude pane opens only for workers launched by the current session. Codex board reads, actions and completion notices stay with their lead. Reload all hosts together so older panes cannot still adopt foreign workers.
+
 This beta changes project settings. Before upgrading, remove `accept`, `local_cmd`, `apply_risky`, `accept_fail_re`, `log_dir`, `log_keep`, `fleet`, `agy_home` and `wt_root` from project settings if present. Review acceptance scripts and pass them with `-T`. Keep other trusted overrides in user settings or the environment.
 
 - Project settings can no longer choose host commands, override acceptance checks or redirect worker state. File deny lists now combine across settings layers. The settings CLI rejects writes from processes marked as workers.

@@ -34,9 +34,6 @@ const DAY = 86_400_000
 // cw touches <run>.hb every 30 s while its process lives: a staler one means cw was killed before .done.
 const STALE_MS = 90_000
 const DIED = 137
-// Each pane touches dirs/lead-<session> every LEAD_BEAT_MS while its session is open.
-const LEAD_BEAT_MS = 10_000
-const LEAD_STALE_MS = 60_000
 // The files of a run poll() looks at; the rest are read by name when needed.
 const WATCHED = ['meta', 'events', 'hb', 'done', 'ask', 'jsonl']
 const slots = atom({ plugin: 'cw-crew', key: 'slots' } as const, 0)
@@ -85,11 +82,7 @@ let paintFailed = false // log the first paint error only
 // `creatures` in cw.json / CW_CREATURES: false = no sprites and no frame timer. Read at session start, /crew and after /cw-crew:config.
 let creatures = true
 let frameTimer: { cancel: () => void } | undefined
-let beatAt = 0
-// Sessions this pane led before (/clear, /resume): their running workers stay ours.
-let owned = new Set<string>()
-// Live workers of another lead that still beats: looked at again after this time, in case that lead stops.
-let foreign = new Map<string, number>()
+let pollTimer: { cancel: () => void } | undefined
 const IDLE_MS = 5000
 // Surfaces with no Raster (desktop, editor, mobile) get the scene as an Svg, redrawn by poll() while shown.
 let svgAt = 0
@@ -132,26 +125,48 @@ function readText($: EngineInterface, name: string) {
   return $.fs.read(`${dir}/${name}`).catch(() => undefined)
 }
 
+async function currentSession($: EngineInterface) {
+  const id = await $.session.id().catch(() => '')
+  return /^[A-Za-z0-9._-]+$/.test(id) && !id.includes('..') ? id : ''
+}
+
+// /clear changes the id without firing session.start. A resume must rebuild from its own logs.
+async function switchSession($: EngineInterface, sid: string) {
+  if (sid === session) return
+  session = sid
+  metas = new Map()
+  runs = new Map()
+  workers = []
+  scanned = false
+  dirMtime = undefined
+  quietUntil = 0
+  stopFrames()
+  mounted = undefined
+  shown = new Map()
+  selKey = ''
+  detail = { key: '', size: -1, notes: [] }
+  totals = {}
+  leadCost = 0
+  five = undefined
+  if (status) $.ui.status(undefined)
+  status = undefined
+  const close = opened || placed
+  opened = placed = false
+  if (close) {
+    await update($, selected, () => '')
+    await $.ui.close({ id: PANE })
+  }
+  $.ui.invalidate('ui.render')
+}
+
 async function poll($: EngineInterface) {
   if (polling) return
   polling = true
   try {
-    const sid = await $.session.id()
-    if (sid !== session) {
-      owned = new Set(owned).add(session)
-      session = sid
-      foreign = new Map()
-      metas = new Map()
-      runs = new Map()
-      scanned = false
-      dirMtime = undefined
-    }
+    const sid = await currentSession($)
+    await switchSession($, sid)
+    if (!sid) return
     const now = await $.clock.now()
-    if (now - beatAt >= LEAD_BEAT_MS) {
-      beatAt = now
-      // No dirs/ yet means cw never ran here: nothing to claim, retry on the next beat.
-      await $.fs.write(`${dir}/dirs/lead-${session}`, String(now)).catch(() => undefined)
-    }
     if (scanned && now < quietUntil) return
     const mtime = (await $.fs.stat(dir).catch(() => undefined))?.mtimeMs
     const fresh = !scanned || mtime !== dirMtime ? await $.fs.list(dir).catch(() => undefined) : undefined
@@ -164,7 +179,7 @@ async function poll($: EngineInterface) {
       if (!en.name.endsWith('.meta')) continue
       const id = en.name.slice(0, -'.meta'.length)
       let meta = metas.get(id)
-      if (meta === null || (foreign.get(id) ?? 0) > now) continue
+      if (meta === null) continue
       if (!meta) {
         if (now - en.mtimeMs > DAY) {
           metas.set(id, null)
@@ -177,6 +192,11 @@ async function poll($: EngineInterface) {
           meta = undefined
         }
         if (!meta) continue
+        if (meta.session !== sid) {
+          metas.set(id, null)
+          continue
+        }
+        metas.set(id, meta)
       }
       const run = runs.get(id) ?? { id, meta, events: [], size: -1, final: false }
       if (run.final) {
@@ -189,24 +209,6 @@ async function poll($: EngineInterface) {
       const code = done && (await readText($, done.name))?.trim()
       const rc = code && /^\d+$/.test(code) && Number(code) <= 255 ? Number(code) : undefined
       const hb = byName.get(`${id}.hb`)
-      if (!metas.has(id)) {
-        if (meta.session !== session && !owned.has(meta.session)) {
-          // A resumed/restarted lead may get a new session id: adopt workers still running from a lead that
-          // stopped beating. A lead that still beats is another open session: its workers are not ours.
-          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- meta is parsed JSON: tmo may be missing
-          const live = rc === undefined && (hb ? now - hb.mtimeMs < STALE_MS : now / 1000 - meta.start < (meta.tmo ?? 3600) + 2400) // no .hb (older cw): + cw's acceptance run
-          const lead = live ? await $.fs.stat(`${dir}/dirs/lead-${meta.session}`).catch(() => undefined) : undefined
-          if (!live) {
-            metas.set(id, null)
-            continue
-          }
-          if (lead && now - lead.mtimeMs < LEAD_STALE_MS) {
-            foreign = new Map(foreign).set(id, now + LEAD_BEAT_MS)
-            continue
-          }
-        }
-        metas.set(id, meta)
-      }
       let next: Tracked = run
       // Read the events one last time when .done contains an exit code.
       if (ev && (ev.size !== run.size || rc !== undefined)) {
@@ -224,6 +226,7 @@ async function poll($: EngineInterface) {
       if (next !== run || !runs.has(id)) runs = new Map(runs).set(id, next)
     }
 
+    if (sid !== (await currentSession($))) return
     const all = buildWorkers([...runs.values()], now)
     const spent = all.reduce((s, w) => s + (w.cost ?? 0), 0)
     // Workers draw on the same account: the 5-hour window moved by this much since the session began,
@@ -259,8 +262,9 @@ async function poll($: EngineInterface) {
     }
 
     if (active && !opened) {
-      opened = true
       await readCreatures($)
+      if (sid !== (await currentSession($))) return
+      opened = true
       await openPane($)
     }
     // The person can close the pane by hand: ask the engine, at most once a second, so the band comes back.
@@ -519,11 +523,12 @@ const settingLine = (got: string): string => {
 
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
-    session = await $.session.id()
+    pollTimer?.cancel()
+    await switchSession($, await currentSession($))
     const home = (await $.env.get('HOME')) || (await $.env.get('USERPROFILE')) || ''
     dir = msysToWin((await $.env.get('CW_LOG_DIR')) || `${home}/.claude/cw-runs`).replace(/\\/g, '/')
     await $.command.register({ name: 'crew', description: 'Open the cw worker pane (scouts, coders, reviewers)' })
-    $.clock.every(
+    pollTimer = $.clock.every(
       400,
       () =>
         void poll($).catch((err: unknown) => {

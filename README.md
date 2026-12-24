@@ -75,6 +75,8 @@ The plugin's MCP server `cwboard` (`codex/mcp.json`, `bin/cwboard`) serves the b
 - `crew_kill`: stops one worker.
 - `crew_close_ask`: lowers a `QUESTION` / `PERMISSION` hand. An ask banner sends the answer to the lead with `sendFollowUpMessage` (clipboard fallback).
 
+The lead calls `crew_board` to open the widget. Each tool call uses the host's `_meta.threadId`. Without it the board stays empty and refuses actions. A restored widget fetches fresh data. Worker notifications use the hook's `session_id` and skip conflicting or missing identities.
+
 The widget needs the Codex feature `enable_mcp_apps` (`codex features enable enable_mcp_apps`).
 
 Limits of the Codex app:
@@ -184,7 +186,7 @@ Hooks:
 
 ## Crew pane
 
-Claude Code only. `/crew` opens it; it also opens itself when a worker starts.
+Claude Code opens the pane on the first active worker in this session. Use `/crew` to reopen it. Resuming the same session restores its workers. A new session, including `/clear`, starts with its own view even in the same checkout.
 
 - Each worker is a creature on its own card with its live state. A question shows as a raised hand.
 - A card's bottom edge fills with the limit closest to running out (context, turns or time): green under 50%, yellow to 80%, red from 80%. From 50% the card names it (`ctx 64%`).

@@ -630,7 +630,6 @@
 
       function render(data) {
         if (!Array.isArray(data?.workers)) return
-        if (typeof data.thread === 'string' && data.thread) thread = data.thread
         document.getElementById('error').hidden = true
         const workers = data.workers.slice()
         document.getElementById('budget').textContent = data.budget || ''
@@ -639,7 +638,7 @@
         workers.sort((a, b) => (b.ask ? 1 : 0) - (a.ask ? 1 : 0))
         lastWorkers = workers
         for (const p of list.querySelectorAll('p')) p.remove()
-        if (!workers.length) list.append(el('p', 'dim', 'No cw workers in the last 2 hours.'))
+        if (!workers.length) list.append(el('p', 'dim', data.thread ? 'No cw workers in the last 2 hours.' : 'Missing host thread ID.'))
         const seen = new Set()
         let prev = null
         for (const w of workers) {
@@ -680,12 +679,10 @@
         }
       }
 
-      // The lead's thread from crew_board's result; polls pass it back so the board shows only this thread's workers.
-      let thread = ''
-
+      // Re-query the host on mount. A restored widget can contain a previous thread's tool output.
       async function poll() {
         try {
-          render(await call('crew_status', thread ? { thread } : {}))
+          render(await call('crew_status', {}))
         } catch (e) {
           const error = document.getElementById('error')
           error.hidden = false
@@ -701,9 +698,6 @@
           pending.delete(m.id)
           if (m.error) p.reject(new Error(m.error.message || 'error'))
           else p.resolve(m.result)
-        } else if (m.method === 'ui/notifications/tool-result') {
-          const r = m.params || {}
-          render(r.structuredContent || r)
         }
       })
 
@@ -720,7 +714,6 @@
         }
       }
 
-      if (window.openai && window.openai.toolOutput) render(window.openai.toolOutput)
       rpc('ui/initialize', {
         protocolVersion: '2025-06-18',
         appInfo: { name: 'cw-crew-board', version: '1' },

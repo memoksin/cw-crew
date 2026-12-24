@@ -9,15 +9,12 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 import pytest
 
 from cwcrew import board, contract
-from tests.py.harness import ROOT, wait_for, write
-
-if TYPE_CHECKING:
-    from tests.py.harness import Env
+from tests.py.harness import ROOT, Env, wait_for, write
 
 FIX = ROOT / "contract" / "fixtures"
 URI = "ui://cw-crew/board.html"
@@ -29,13 +26,13 @@ def fixture(name: str) -> str:
     return (FIX / name).read_text(encoding="utf-8")
 
 
-def meta(name: str, start: int, pid: int, session: str = "") -> str:
+def meta(name: str, start: int, pid: int, session: str = "lead") -> str:
     obj = json.loads(fixture("meta.coder.json"))
     obj.update(name=name, start=start, pid=pid, session=session)
     return json.dumps(obj)
 
 
-def seed(env: Env, session: str = "") -> None:
+def seed(env: Env, session: str = "lead") -> None:
     now = int(time.time())
     pid = os.getpid()
     env.logs.mkdir(parents=True, exist_ok=True)
@@ -77,8 +74,8 @@ def result(r: Json) -> Json:
     return cast("Json", r["result"])
 
 
-def workers(env: Env, extra: dict[str, str] | None = None) -> dict[str, Json]:
-    replies = talk(env, [req(1, "tools/call", name="crew_status", arguments={})], extra)
+def workers(env: Env, thread: str = "lead") -> dict[str, Json]:
+    replies = talk(env, [req(1, "tools/call", name="crew_status", arguments={}, _meta={"threadId": thread})])
     sc = cast("Json", result(replies[0])["structuredContent"])
     return {cast("str", w["name"]): w for w in cast("list[Json]", sc["workers"])}
 
@@ -206,7 +203,7 @@ def test_crew_status_reports_running_asking_and_done_workers(env: Env) -> None:
     assert set(ws) == {"runner", "asker", "finisher"}  # the day-old one is out
     assert board.summary(list(ws.values())).startswith("1 running · 1 needs input\n")
     write(env.logs / "20260101-100300-coder-5.meta", meta("second", int(time.time()) - 5, os.getpid()))
-    (response,) = talk(env, [req(1, "tools/call", name="crew_status", arguments={})])
+    (response,) = talk(env, [req(1, "tools/call", name="crew_status", arguments={}, _meta={"threadId": "lead"})])
     text = cast("str", cast("list[Json]", result(response)["content"])[0]["text"])
     assert text.startswith("2 running · 1 needs input\n")
     assert "second" in text
@@ -225,24 +222,36 @@ def test_crew_status_reports_running_asking_and_done_workers(env: Env) -> None:
 def test_failed_run_and_crew_board_result_carry_the_status(env: Env) -> None:
     seed(env)
     write(env.logs / "20260101-100200-coder-3.done", "1\n")
-    (reply,) = talk(env, [req(1, "tools/call", name="crew_board", arguments={})])
+    (reply,) = talk(env, [req(1, "tools/call", name="crew_board", arguments={}, _meta={"threadId": "lead"})])
     sc = cast("Json", result(reply)["structuredContent"])
     states = {w["name"]: w["state"] for w in cast("list[Json]", sc["workers"])}
     assert states["finisher"] == "failed"
     assert "asker" in cast("str", cast("list[Json]", result(reply)["content"])[0]["text"])
 
 
+def test_stale_live_marker_cannot_revive_a_stopped_heartbeat(env: Env) -> None:
+    seed(env)
+    hb = env.logs / f"{RUNNER}.hb"
+    hb.touch()
+    (env.logs / "live").mkdir()
+    (env.logs / "live" / RUNNER).touch()
+    env.age(hb, 120)
+    assert "runner" not in workers(env)
+    hb.touch()
+    assert workers(env)["runner"]["state"] == "running"
+
+
 def test_a_known_thread_shows_only_its_own_workers(env: Env) -> None:
     seed(env, session="thread-1")
-    assert set(workers(env, {"CODEX_THREAD_ID": "thread-1"})) == {"runner"}
-    assert set(workers(env, {"CODEX_THREAD_ID": "other"})) == set()
-    assert set(workers(env)) == {"runner", "asker", "finisher"}
+    assert set(workers(env, "thread-1")) == {"runner"}
+    assert set(workers(env, "other")) == set()
+    assert set(workers(env)) == {"asker", "finisher"}
 
 
-def test_thread_comes_from_codex_meta_then_the_widget_argument(env: Env) -> None:
+def test_thread_comes_from_codex_meta_on_each_call(env: Env) -> None:
     seed(env, session="thread-1")
     board = req(1, "tools/call", name="crew_board", arguments={}, _meta={"threadId": "thread-1"})
-    poll = req(2, "tools/call", name="crew_status", arguments={"thread": "thread-1"})
+    poll = req(2, "tools/call", name="crew_status", arguments={"thread": "other"}, _meta={"threadId": "thread-1"})
     replies = talk(env, [board, poll])
     for r in replies:
         sc = cast("Json", result(r)["structuredContent"])
@@ -250,11 +259,33 @@ def test_thread_comes_from_codex_meta_then_the_widget_argument(env: Env) -> None
         assert [w["name"] for w in cast("list[Json]", sc["workers"])] == ["runner"]
 
 
+def test_no_global_or_cross_thread_board(env: Env) -> None:
+    seed(env, session="thread-1")
+    calls = [
+        req(1, "tools/call", name="crew_board"),
+        req(2, "tools/call", name="crew_status", arguments={"thread": "thread-1"}),
+        req(3, "tools/call", name="crew_status", arguments={"thread": "thread-1"}, _meta={"threadId": "child"}),
+    ]
+    for reply in talk(env, calls, {"CODEX_THREAD_ID": "thread-1"}):
+        assert cast("Json", result(reply)["structuredContent"])["workers"] == []
+
+
+@pytest.mark.parametrize("tool", ["crew_detail", "crew_close_ask", "crew_kill"])
+def test_foreign_run_is_unknown(env: Env, tool: str) -> None:
+    seed(env)
+    msg = req(1, "tools/call", name=tool, arguments={"run": ASKER}, _meta={"threadId": "child"})
+    (reply,) = talk(env, [msg])
+    sc = cast("Json", result(reply)["structuredContent"])
+    assert sc["ok"] is False
+    assert "unknown run" in str(sc["message"])
+    assert (env.logs / f"{ASKER}.ask").exists()
+
+
 RUNNER, ASKER, FINISHER = "20260101-100000-coder-1", "20260101-100100-coder-2", "20260101-100200-coder-3"
 
 
 def call(env: Env, name: str, **arguments: object) -> Json:
-    (reply,) = talk(env, [req(1, "tools/call", name=name, arguments=arguments)])
+    (reply,) = talk(env, [req(1, "tools/call", name=name, arguments=arguments, _meta={"threadId": "lead"})])
     assert "error" not in reply, reply
     return cast("Json", result(reply)["structuredContent"])
 
@@ -275,7 +306,7 @@ def local_call(env: Env, monkeypatch: pytest.MonkeyPatch, command: str | None, n
         return command
 
     monkeypatch.setattr(board.platform, "command_of", fake_ps)
-    reply = board.handle(req(1, "tools/call", name=name, arguments={"run": run}), {})
+    reply = board.handle(req(1, "tools/call", name=name, arguments={"run": run}, _meta={"threadId": "lead"}), {})
     assert reply is not None
     assert "error" not in reply, reply
     return cast("Json", cast("Json", reply["result"])["structuredContent"])
@@ -414,7 +445,7 @@ def test_a_file_that_vanishes_mid_build_does_not_crash_the_poll(env: Env, monkey
     seed(env)
     monkeypatch.setenv("CW_LOG_DIR", str(env.logs))
     monkeypatch.setattr(board.Path, "stat", _vanishing_stat(f"{FINISHER}.done"))
-    names = {w["name"] for w in board.workers("", time.time())}  # the old code raised FileNotFoundError here
+    names = {w["name"] for w in board.workers("lead", time.time())}  # the old code raised FileNotFoundError here
     assert {"runner", "asker"} <= names
 
 
@@ -430,7 +461,7 @@ def _vanishing_stat(name: str):  # noqa: ANN202
 
 
 def test_an_unexpected_exception_in_a_tool_is_a_jsonrpc_error_not_a_crash(monkeypatch: pytest.MonkeyPatch) -> None:
-    def boom(_p: Json) -> Json:
+    def boom(_p: Json, _thread: str) -> Json:
         msg = "boom"
         raise RuntimeError(msg)
 
@@ -448,13 +479,13 @@ def test_old_finished_runs_are_not_parsed(env: Env, monkeypatch: pytest.MonkeyPa
     parsed: list[str] = []
     real = board.worker
 
-    def spy(meta_file: Path, now: float) -> Json | None:
+    def spy(meta_file: Path, now: float, thread: str) -> Json | None:
         parsed.append(meta_file.name)
-        return real(meta_file, now)
+        return real(meta_file, now, thread)
 
     monkeypatch.setenv("CW_LOG_DIR", str(env.logs))
     monkeypatch.setattr(board, "worker", spy)
-    _ = board.workers("")
+    _ = board.workers("lead")
     assert "20200101-100000-coder-4.meta" not in parsed
     assert f"{RUNNER}.meta" in parsed
 
@@ -483,3 +514,45 @@ def test_mcp_config_starts_the_server_from_the_plugin_root() -> None:
         check=False,
     )
     assert json.loads(proc.stdout.splitlines()[0])["result"]["serverInfo"]["name"] == "cw-crew-board", proc.stderr
+
+
+@pytest.mark.parametrize("same_repo", [True, False])
+def test_two_live_leads_and_hook_delivery(env: Env, *, same_repo: bool) -> None:
+    leads = ("alpha", "beta")
+    other = env.repo if same_repo else Env.create(env.root / "other").repo
+    env.vars.update(CW_CODEX="1", CW_PRIORITY="codex")
+
+    def launch(name: str, cwd: Path) -> None:
+        gate = env.root / name
+        extra = {"CODEX_THREAD_ID": name, "FAKE_GATE": str(gate)}
+        r = env.run("cwgo", "-d", name, "scout", stdin="Reply OK", env=extra, cwd=cwd)
+        assert r.rc == 0, r.err
+        wait_for(gate.with_suffix(".ready").exists, what=f"{name} to start")
+
+    def stop(name: str, cwd: Path) -> str:
+        event = {"session_id": name, "hook_event_name": "Stop", "cwd": str(cwd)}
+        r = env.run("cwwake", "--hook", stdin=json.dumps(event), cwd=cwd)
+        assert r.rc == 0, r.err
+        return str(json.loads(r.out).get("reason", ""))
+
+    try:
+        launch("alpha", env.repo)
+        assert workers(env, "beta") == {}
+        launch("beta", other)
+        for name in leads:
+            ws = workers(env, name)
+            assert list(ws) == [name]
+            assert ws[name]["state"] == "running"
+        assert workers(env, "cx-1") == {}
+        assert workers(env, "") == {}
+    finally:
+        for name in leads:
+            (env.root / name).touch()
+    wait_for(lambda: len(list(env.logs.glob("*.done"))) == len(leads), what="both completions")
+    assert not stop("cx-1", other)
+    for name, cwd in (("alpha", env.repo), ("beta", other)):
+        ws = workers(env, name)
+        assert list(ws) == [name]
+        assert ws[name]["state"] == "ok"
+        assert f"finished: {name}." in stop(name, cwd)
+        assert not stop(name, cwd)

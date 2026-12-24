@@ -48,6 +48,7 @@ POSES: Final = frozenset(
 RESUMED_MS: Final = 1600
 BOOT_MS: Final = 1500
 RECENT_S: Final = 2 * 3600
+STALE_HB_S: Final = 90  # Same three missed beats as the Claude pane.
 LAST_MAX: Final = 80
 DETAIL_EVENTS: Final = 40
 EVENT_MAX: Final = 200
@@ -59,11 +60,6 @@ PROTOCOLS: Final = ("2025-06-18", "2026-01-26", "2025-03-26", "2024-11-05")
 RES_META: Final = {"ui": {"prefersBorder": True}}
 UI_META: Final = {"ui": {"resourceUri": URI}, "openai/outputTemplate": URI}
 NO_ARGS: Final[Json] = {"type": "object", "properties": {}, "additionalProperties": False}
-THREAD_ARG: Final[Json] = {
-    "type": "object",
-    "properties": {"thread": {"type": "string", "description": "lead thread id; the board passes it back"}},
-    "additionalProperties": False,
-}
 RUN_ARG: Final[Json] = {
     "type": "object",
     "properties": {"run": {"type": "string", "description": "the worker's `run` value from crew_status"}},
@@ -74,7 +70,7 @@ TOOLS: Final[tuple[Json, ...]] = (
     {
         "name": "crew_board",
         "title": "Crew board",
-        "description": "Open the live crew board: every cw worker with its state, last step and open questions.",
+        "description": "Show this thread's workers, last steps and open questions.",
         "inputSchema": NO_ARGS,
         "annotations": {"readOnlyHint": True},
         "_meta": UI_META,
@@ -83,7 +79,7 @@ TOOLS: Final[tuple[Json, ...]] = (
         "name": "crew_status",
         "title": "Crew status",
         "description": "List running cw workers and those finished in the last 2 hours (newest first).",
-        "inputSchema": THREAD_ARG,
+        "inputSchema": NO_ARGS,
         "annotations": {"readOnlyHint": True},
     },
     {
@@ -281,16 +277,29 @@ def metrics(effort: str, events: Sequence[contract.Event]) -> str:
     return f"Effort {effort or '—'} · Context {context} · Cost {price} · Tests {tests} · Lines {lines}"
 
 
-def worker(meta_file: Path, now: float) -> Json | None:
-    base = str(meta_file).removesuffix(".meta")
+def owned_meta(meta_file: Path, thread: str) -> contract.Meta | None:
+    if not thread or meta_file.is_symlink() or not meta_file.is_file():
+        return None
     try:
         meta = contract.parse_meta(read(meta_file))
     except contract.ContractError:
         return None
+    return meta if meta.session == thread else None
+
+
+def worker(meta_file: Path, now: float, thread: str) -> Json | None:
+    base = str(meta_file).removesuffix(".meta")
+    meta = owned_meta(meta_file, thread)
+    if meta is None:
+        return None
     done_file, ask_file = Path(f"{base}.done"), Path(f"{base}.ask")
     rc: int | None = None
     done_at = mtime(done_file)
-    if done_at is not None:
+    if done_at is None:
+        heartbeat = mtime(Path(f"{base}.hb"))
+        if heartbeat is not None and now - heartbeat > STALE_HB_S:
+            return None
+    else:
         try:
             rc = contract.parse_done(read(done_file)).rc
         except contract.ContractError:
@@ -350,7 +359,9 @@ def stale(base: Path, live: set[str], now: float) -> bool:
 
 
 def workers(thread: str, now: float | None = None) -> list[Json]:
-    """Running/asking workers and those done in the last RECENT_S, newest first; only `thread`'s when it is known."""
+    """Running/asking workers and those done in the last RECENT_S, newest first; only for this lead."""
+    if not config.safe_session_id(thread):
+        return []
     now = time.time() if now is None else now
     logs = config.log_dir(config.current_for("CW_LOG_DIR"))
     live: set[str] = set()
@@ -362,14 +373,14 @@ def workers(thread: str, now: float | None = None) -> list[Json]:
         if stale(base, live, now):
             continue
         try:
-            w = worker(f, now)
+            w = worker(f, now, thread)
         except OSError:  # a file vanished between the listing and the read: the next poll sees it whole
             continue
         if w is not None:
             found.append(w)
     shown = [w for w in found if w["state"] in ("running", "asking") or now - cast("int", w["end"]) <= RECENT_S]
     shown.sort(key=lambda w: cast("int", w["start"]), reverse=True)
-    return [w for w in shown if w["session"] == thread] if thread else shown
+    return shown
 
 
 def summary(ws: Sequence[Json]) -> str:
@@ -386,6 +397,8 @@ def summary(ws: Sequence[Json]) -> str:
 
 
 def status_result(thread: str) -> Json:
+    if not thread:
+        return reply("Missing host thread ID.", {"workers": [], "thread": "", "budget": "", "now": int(time.time())})
     ws = workers(thread)
     ledger = config.current_for("CW_LOG_DIR").daily_budget
     balance = ""
@@ -423,7 +436,7 @@ def log_root() -> Path:
     return config.log_dir(config.current_for("CW_LOG_DIR"))
 
 
-def run_base(params: Json) -> tuple[str, Path]:
+def run_base(params: Json, thread: str) -> tuple[str, Path]:
     """(run, log base path) of the call's `run` argument. It is untrusted: only a plain name of an existing
     `.meta` in the log dir passes; it is never joined into a path before that check."""
     args = params.get("arguments")
@@ -432,8 +445,7 @@ def run_base(params: Json) -> tuple[str, Path]:
         msg = "run must be a worker's run name from crew_status (letters, digits, . _ -)"
         raise BadRunError(msg)
     base = log_root() / run
-    meta = Path(f"{base}.meta")
-    if meta.is_symlink() or not meta.is_file():
+    if owned_meta(Path(f"{base}.meta"), thread) is None:
         msg = f"unknown run: {run}"
         raise BadRunError(msg)
     return run, base
@@ -473,9 +485,9 @@ def report_of(base: Path) -> str:
     return read_tail(Path(f"{base}.log"), REPORT_MAX).strip()[-REPORT_MAX:]
 
 
-def detail_result(params: Json) -> Json:
-    run, base = run_base(params)
-    w = worker(Path(f"{base}.meta"), time.time())
+def detail_result(params: Json, thread: str) -> Json:
+    run, base = run_base(params, thread)
+    w = worker(Path(f"{base}.meta"), time.time(), thread)
     if w is None:
         return reply(f"run {run} is unreadable", {"ok": False, "message": f"run {run} is unreadable", "worker": None,
                                                   "events": [], "report": ""})  # fmt: skip
@@ -508,8 +520,8 @@ def kill_refusal(run: str, base: Path) -> tuple[int, str]:
     return pid, ""
 
 
-def kill_result(params: Json) -> Json:
-    run, base = run_base(params)
+def kill_result(params: Json, thread: str) -> Json:
+    run, base = run_base(params, thread)
     pid, why = kill_refusal(run, base)
     if not pid:
         return refuse(why)
@@ -523,8 +535,8 @@ def kill_result(params: Json) -> Json:
     return accept(f"stopped {run} (pid {pid})")
 
 
-def close_ask_result(params: Json) -> Json:
-    run, base = run_base(params)
+def close_ask_result(params: Json, thread: str) -> Json:
+    run, base = run_base(params, thread)
     ask = Path(f"{base}.ask")
     try:
         _ = ask.replace(Path(f"{base}.closed"))
@@ -533,38 +545,29 @@ def close_ask_result(params: Json) -> Json:
     return accept(f"closed the ask of {run}")
 
 
-TOOL_FNS: Final[dict[str, Callable[[Json], Json]]] = {
+TOOL_FNS: Final[dict[str, Callable[[Json, str], Json]]] = {
     "crew_detail": detail_result,
     "crew_kill": kill_result,
     "crew_close_ask": close_ask_result,
 }
 
 
-def call_tool(params: Json, env: Mapping[str, str]) -> Json:
+def call_tool(params: Json, _env: Mapping[str, str]) -> Json:
     name = params.get("name")
     if name not in TOOL_NAMES:
         raise RpcError(INVALID_PARAMS, f"unknown tool: {name}")
+    # A server may serve several leads. Only the host binds a call to a thread.
+    meta = params.get("_meta")
+    sid = cast("Json", meta).get("threadId") if isinstance(meta, dict) else None
+    thread = sid if isinstance(sid, str) and config.safe_session_id(sid) else ""
     fn = TOOL_FNS.get(str(name))
     if fn is None:
-        return status_result(thread_of(params, env))
+        return status_result(thread)
     try:
-        return fn(params)
+        return fn(params, thread)
     except BadRunError as e:
         none: Json = {"ok": False, "message": str(e)}
         return reply(str(e), {**none, "worker": None, "events": [], "report": ""} if name == "crew_detail" else none)
-
-
-def thread_of(params: Json, env: Mapping[str, str]) -> str:
-    """The lead's thread: the widget's `thread` argument, else Codex's per-call _meta.threadId (the server process
-    itself has no CODEX_THREAD_ID), else the env."""
-    args, meta = params.get("arguments"), params.get("_meta")
-    for v in (
-        cast("Json", args).get("thread") if isinstance(args, dict) else None,
-        cast("Json", meta).get("threadId") if isinstance(meta, dict) else None,
-    ):
-        if isinstance(v, str) and v:
-            return v
-    return config.session_id(env) or ""
 
 
 def sprites() -> str:

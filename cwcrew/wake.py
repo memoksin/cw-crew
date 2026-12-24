@@ -136,11 +136,18 @@ def decide(event: Mapping[str, object], env: Mapping[str, str]) -> dict[str, obj
     elif event.get("hook_event_name", "Stop") != "Stop" or event.get("stop_hook_active"):
         return {}
     cwd = Path(str(event.get("cwd") or ".")).resolve()
-    event_sid = event.get("session_id")
-    sid = env.get("CODEX_THREAD_ID") or (event_sid if isinstance(event_sid, str) else "")
-    if not sid:
+    sid = event.get("session_id")
+    if (
+        env.get("CW_WORKER")
+        or event.get("agent_id")
+        or not isinstance(sid, str)
+        or not config.safe_session_id(sid)
+        or env.get("CODEX_THREAD_ID") not in (None, "", sid)
+    ):
         return {}
-    cfg = config.current_for("CW_FLEET", "CW_LOG_DIR", env={**env, "CODEX_THREAD_ID": sid}, cwd=cwd)
+    # Hook processes can inherit a different lead's shell environment.
+    host = {**env, "CLAUDE_CODE_SESSION_ID": "", "CODEX_THREAD_ID": sid}
+    cfg = config.current_for("CW_FLEET", "CW_LOG_DIR", env=host, cwd=cwd)
     fleet = cwd / config.fleet_dir(cfg, cwd)
     if not fleet.is_dir():
         return {}

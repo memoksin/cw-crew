@@ -38,7 +38,7 @@ One compact JSON object (`cwcrew/contract.py`). Fixtures: `meta.coder.json`, `me
 | `role` | `scout\|coder\|reviewer` | yes | |
 | `model` | string | yes | alias for claude/api (`sonnet`), `codex/<slug>`, `agy/<model>-<effort>`. NOT the resolved id: `.json` `modelUsage` keys hold that |
 | `provider` | `claude\|api\|codex\|agy` | yes | |
-| `session` | string | yes | lead's `CLAUDE_CODE_SESSION_ID`, `""` if unset |
+| `session` | string | yes | lead's `CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`, `""` if unset |
 | `resume` | string | yes | sid being resumed, `""` for a fresh run |
 | `task` | string | yes | first non-blank line of the task minus a `goal:`/`task:` prefix, cut to 160 chars |
 | `start` | int, **seconds** | yes | |
@@ -55,6 +55,14 @@ One compact JSON object (`cwcrew/contract.py`). Fixtures: `meta.coder.json`, `me
 | `quota` | object | codex/agy only | `{home:"codex"\|"agy", bucket:"Codex"\|"Gemini Models", five:int\|null, week:int\|null}`. **Percent remaining** (see mismatches) |
 | `accept` | `true` | only with `-T` | |
 | `acc_tmo` | int, **seconds** | only with `-T` | `ACCEPT_TMO` in `cwcrew/accept.py`, 1800 |
+
+### Session ownership
+
+`RUN.meta.session` identifies the launching lead. The pane compares it to `$.session.id()`. The board compares it to the host's `_meta.threadId` for every read and action. Empty IDs match nothing. File age, cwd, provider `init.sid`, worker `result.session_id` and `resume` never grant ownership. A heartbeat measures liveness only.
+
+A detached launch records the lead in `NAME.owner`. Codex hooks require the event's `session_id` to match that owner (or the run metadata for older slots). A worker process, a marked subagent or a conflicting thread environment suppresses delivery. PostToolUse and Stop claim separate markers. Collecting a report acknowledges it for both.
+
+Roll out the pane, board server, widget, worker launcher and wake hook together. Reload open Claude sessions, restart Codex and reopen the board. A separately managed system hook must point to the same revision. Older panes can still adopt workers from a patched lead. To roll back, revert the isolation commit and reload all consumers. No log or fleet migration is needed.
 
 ### `.events` (JSON lines)
 
@@ -95,7 +103,7 @@ Claude shape; fields cw/others read: `type:"result"`, `subtype` string, `is_erro
 | `<sid>` | work dir path + `\n` (`dirs.sid.txt`) | cw after a run with a sid | cw on `-r` (`cat`) | plain write |
 | `<sid>.codex` | model slug + `\n` (`dirs.sid.codex.txt`) | cw | cw: existence = "Codex session"; content = model on resume | plain |
 | `<sid>.agy` | agy home path + `\n` (`dirs.sid.agy.txt`) | cw | cw: existence only; **content unread** (agy home is recomputed) | plain |
-| `lead-<session>` | ms epoch string (`dirs.lead-session.txt`) | **register** every 10 s (`$.fs.write`), not cw | register, mtime only (stale > 60 s); content unread | plain |
+| `lead-<session>` | ms epoch string (`dirs.lead-session.txt`) | legacy panes only | ignored, including on resume | plain |
 | `.codex-limits` | `{"five":number,"week":number\|null,"plan":string}` (cwcodex passes `usedPercent` through, so decimals are possible; cw truncates with `${used%.*}`) (`codex-limits.json`). **Percent used** | cw via `cwcodex` | cw (`.five`, `.week`, `.plan`) | tmp+mv; reused for `LIMITS_TTL` (60 s, codex.py) by mtime; deleted when a Codex run hits a limit |
 | `.codex-models` | raw `codex debug models` JSON: array or `{models:[…]}`; read: `.slug`, `.visibility=="list"`, `.context_window`, `.effective_context_window_percent` (`codex-models.json`) | cw | cw | tmp+mv; TTL `MODELS_TTL` (86400 s, codex.py); stale if `.plan` ≠ current plan |
 | `.codex-models.plan` | plan string + `\n` | cw | cw | plain, after the mv |

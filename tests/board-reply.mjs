@@ -41,3 +41,38 @@ for (const method of ['click', 'Enter', 'fallback']) {
   assert.match((method === 'fallback' ? copied : calls).at(-1), /abc.*yes$/)
   assert.ok(elements.some(e => (method === 'fallback' ? /copied/i : /sent/i).test(e.textContent)))
 }
+
+// A restored widget may carry another thread's tool output. Only a fresh host call can populate it.
+const updates = []
+const polls = []
+const restored = { thread: 'previous', workers: [], budget: 'stale' }
+const list = { querySelectorAll: () => [], append() { return undefined } }
+let receive
+const host = {
+  addEventListener(_type, listener) { receive = listener },
+  parent: {
+    postMessage({ id, method }) {
+      if (method === 'ui/initialize') receive({ data: { jsonrpc: '2.0', id, result: {} } })
+    },
+  },
+  openai: {
+    toolOutput: restored,
+    async callTool(name, args) {
+      polls.push([name, Object.keys(args)])
+      return { structuredContent: { thread: 'current', workers: [], budget: 'fresh' } }
+    },
+  },
+}
+const page = {
+  ...document,
+  getElementById(id) {
+    if (id === 'list') return list
+    if (id === 'budget') return { set textContent(value) { updates.push(value) } }
+    return { textContent: '{}' }
+  },
+}
+vm.runInNewContext(html.split('<script>')[1].split('</script>')[0], { document: page, window: host, setInterval() { return undefined } })
+await setImmediate()
+receive({ data: { jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: restored } })
+assert.deepEqual(polls, [['crew_status', []]])
+assert.deepEqual(updates, ['fresh'])
