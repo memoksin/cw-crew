@@ -4,17 +4,28 @@ See [GitHub Releases](https://github.com/memoksin/cw-crew/releases) for v0.26.0 
 
 ## Unreleased
 
-- The Claude pane opens only for workers launched by the current session. Codex board reads, actions and completion notices stay with their lead. Reload all hosts together so older panes cannot still adopt foreign workers.
+CW-Crew 0.29.0 is a regular 0.x beta release for Claude Code and Codex. Both clients use the default marketplace channel.
 
-This beta changes project settings. Before upgrading, remove `accept`, `local_cmd`, `apply_risky`, `accept_fail_re`, `log_dir`, `log_keep`, `fleet`, `agy_home` and `wt_root` from project settings if present. Review acceptance scripts and pass them with `-T`. Keep other trusted overrides in user settings or the environment.
+### Upgrade notes
 
+Finish active workers, update both plugins and restart both clients together. Older panes can pick up workers from another session.
+
+Before starting a worker, check project settings and remove `accept`, `local_cmd`, `apply_risky`, `accept_fail_re`, `log_dir`, `log_keep`, `fleet`, `agy_home` and `wt_root`. Review acceptance scripts and pass them with `-T`. Keep trusted overrides in user settings or the environment.
+
+### Worker and session fixes
+
+- The Claude Code pane opens only for workers launched by the current session. Codex board reads, actions and completion notices stay with their lead. A board without a thread ID stays empty and refuses actions.
 - Project settings can no longer choose host commands, override acceptance checks or redirect worker state. File deny lists now combine across settings layers. The settings CLI rejects writes from processes marked as workers.
 - Codex and agy worker launches drop inherited Anthropic API credentials even when selected through defaults.
 - `cwgo -A` keeps the worktree if its diff changes during main-tree acceptance or cannot be checked again. Review the remaining edits before cleanup.
 - `cwwait NAME` reports a worker that exited without a result. The next fleet sweep skips the acknowledged report.
 - Missing results and provider errors now record a nonzero status in worker metadata and completion files, even if the provider process exited successfully.
 
-Use trusted checkouts. Host-side checks run repository code. Sandbox enforcement depends on the provider CLI and operating system. Paid profiles are optional and spending limits are estimates.
+### Limits and verification
+
+- Use trusted checkouts. Host-side checks run repository code. Sandbox enforcement depends on the provider CLI and operating system. Paid profiles are optional and spending limits are estimates.
+- Claude workers require WSL2 on Windows. Codex notifications cannot wake an idle Desktop thread. Use `cwwait` to collect outstanding reports.
+- Local checks used macOS and simulated providers. Live providers, graphical sessions and native Linux and Windows installs remain unverified for this build.
 
 ## 0.28.0 - 2026-12-23
 

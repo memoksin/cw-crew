@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="411" height="72" viewBox="0 0 548 96" color="#19222b" fill="currentColor" fill-rule="evenodd" role="img">
+  <title>CW-Crew — Smiling pair, color lockup</title>
+  <style>
+    @media (prefers-color-scheme: dark) {
+      svg { color: #fff; }
+      path { fill: currentColor; }
+    }
+  </style>
+  <path d="M2 16Q2 9 8 12L20 18Q29 16 38 18L50 12Q56 9 56 16V35L50 32Q37 25 37 40V61C16 65 2 55 2 38ZM9.7 32a3.8 3.8 0 0 1 7.6 0v5.5a3.8 3.8 0 0 1 -7.6 0ZM25.7 32a3.8 3.8 0 0 1 7.6 0v5.5a3.8 3.8 0 0 1 -7.6 0ZM15 45q0 -2.5 2.2 -1.5q4.3 3.5 8.6 0q2.2 -1 2.2 1.5c0 6.5 -13 6.5 -13 0Z"/><path fill="#24857a" d="M43 42Q43 35 49 38L60 44Q68.5 42 77 44L88 38Q94 35 94 42V60Q94 80 76 85Q73.5 86 68.5 81Q63.5 86 61 85Q43 80 43 60ZM55.2 56a3.8 3.8 0 0 1 7.6 0v5.5a3.8 3.8 0 0 1 -7.6 0ZM74.2 56a3.8 3.8 0 0 1 7.6 0v5.5a3.8 3.8 0 0 1 -7.6 0ZM62 69q0 -2.5 2.2 -1.5q4.3 3.5 8.6 0q2.2 -1 2.2 1.5c0 6.5 -13 6.5 -13 0Z"/><g transform="translate(114 14.16) scale(.94)"><path transform="translate(0 0)" d="M68 20L55 26C52 18 46 13 36 13C23 13 15 23 15 36S23 59 36 59C46 59 52 54 55 46L68 52C63 65 52 73 36 73C14 73 0 57 0 36S14 -1 36 -1C52 -1 63 7 68 20Z"/>
+<path transform="translate(73 0)" d="M0 0H15L27 52L41 0H54L68 52L80 0H95L76 72H61L47.5 24L34 72H19Z"/>
+<path transform="translate(170 0)" d="M0 34H30V46H0Z"/>
+<path transform="translate(208 0)" d="M68 20L55 26C52 18 46 13 36 13C23 13 15 23 15 36S23 59 36 59C46 59 52 54 55 46L68 52C63 65 52 73 36 73C14 73 0 57 0 36S14 -1 36 -1C52 -1 63 7 68 20Z"/>
+<path transform="translate(284 0)" d="M0 19H13.5V29Q19 17 34 18V32Q14 31 14 49V72H0Z"/>
+<path transform="translate(321 0)" d="M54 49H14C15 57 20 62 29 62Q38 62 42 55L53 60C49 69 40 73 28 73C11 73 0 62 0 46C0 30 12 18 28 18C45 18 56 31 54 49ZM14 40H41Q39 29 28 29Q17 29 14 40Z"/>
+<path transform="translate(380 0)" d="M0 19H14.5L24 55L34 19H46L56 55L65.5 19H80L64 72H50L40 38L30 72H16Z"/></g>
+</svg>
