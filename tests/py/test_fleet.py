@@ -9,9 +9,11 @@ import subprocess
 import sys
 import threading
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 
 import pytest
 
+from cwcrew import platform
 from cwcrew.fleet import go
 from tests.py.harness import FAIL, FAKES, OK, USAGE, append, write, write_launcher
 
@@ -364,13 +366,39 @@ def test_apply_keeps_worker_edit_during_acceptance(env: Env) -> None:
 
 
 @pytest.mark.cmd("cwgo")
-def test_apply_keeps_worktree_when_final_diff_fails(env: Env) -> None:
+@pytest.mark.parametrize("fail_at", [1, 2], ids=["snapshot", "recheck"])
+def test_apply_keeps_worktree_when_binary_diff_fails(
+    env: Env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fail_at: int
+) -> None:
     task = setup(env)
-    result, output = auto(env, task, 'if [ -d .git ]; then echo invalid > "$CW_WT_ROOT/.w.base"; fi')
-    assert result.rc == OK
-    assert "=== APPLIED w:" in output
-    assert "worktree kept" in output
+    monkeypatch.chdir(env.repo)
+    run = platform.run
+    patches: list[bytes] = []
+
+    def fail_diff(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        done = run(argv, **kwargs)
+        if argv[-1] == "--binary":
+            assert done.returncode == OK
+            patches.append(done.stdout)
+            if len(patches) == fail_at:
+                return subprocess.CompletedProcess(argv, FAIL, stdout=done.stdout)
+        return done
+
+    monkeypatch.setattr(platform, "run", fail_diff)
+    with patch.dict(os.environ, env.vars, clear=True):
+        assert go.main(["-A", "w", "coder", "-W", "w", "-T", "true", "--", str(task)]) == OK
+    output = capsys.readouterr().out
+    assert len(patches) == fail_at
+    assert patches[0]
+    assert patches[-1] == patches[0]
     assert (env.root / "wt/w/a.txt").read_text(encoding="utf-8") == TWO + "three\n"
+    if fail_at == 1:
+        assert "NOT APPLIED" in output
+        assert (env.repo / "a.txt").read_text(encoding="utf-8") == TWO
+    else:
+        assert "=== APPLIED w:" in output
+        assert "worktree kept" in output
+        assert (env.repo / "a.txt").read_text(encoding="utf-8") == TWO + "three\n"
 
 
 @pytest.mark.cmd("cw")

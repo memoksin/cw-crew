@@ -17,6 +17,7 @@ from cwcrew import contract as c
 from cwcrew.streams.agy import AgyStream
 from cwcrew.streams.claude import ClaudeStream
 from cwcrew.streams.codex import CodexStream
+from tests.py.harness import SCRUB
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -61,6 +62,7 @@ def fixture_events(name: str, count: int) -> list[c.Event]:
 def run_fake(name: str, tmp_path: Path, **env: str) -> list[str]:
     fake = tmp_path / "fake"
     fake.mkdir(exist_ok=True)
+    base = {key: value for key, value in os.environ.items() if not key.startswith(SCRUB)}
     proc = subprocess.run(  # noqa: S603
         [sys.executable, str(FAKES / f"{name}.py"), *(["exec"] if name == "codex" else [])],
         input="task",
@@ -68,7 +70,7 @@ def run_fake(name: str, tmp_path: Path, **env: str) -> list[str]:
         text=True,
         check=False,
         cwd=tmp_path,
-        env={**os.environ, "PYTHONPATH": str(ROOT), "FAKE": str(fake), **env},
+        env={**base, "PYTHONPATH": str(ROOT), "FAKE": str(fake), **env},
     )
     return proc.stdout.splitlines()
 
