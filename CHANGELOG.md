@@ -4,7 +4,25 @@ See [GitHub Releases](https://github.com/memoksin/cw-crew/releases) for v0.26.0 
 
 ## Unreleased
 
-CW-Crew 0.29.0 is a regular 0.x beta release for Claude Code and Codex. Both clients use the default marketplace channel.
+## 0.29.0 - 2026-12-25
+
+CW-Crew 0.29.0 keeps worker panels and notifications in their own lead sessions. This is a regular release in the 0.x beta series.
+
+### Install this version
+
+The default marketplace follows `main`, which still serves 0.28.0 at publication. For a fresh install of 0.29.0, use the tag below. A pinned marketplace stays on that version.
+
+```sh
+# Claude Code
+claude plugin marketplace add 'https://github.com/memoksin/cw-crew.git#v0.29.0'
+claude plugin install cw-crew@cw-crew
+```
+
+```sh
+# Codex
+codex plugin marketplace add https://github.com/memoksin/cw-crew.git --ref v0.29.0
+codex plugin add cw-crew@cw-crew
+```
 
 ### Upgrade notes
 
