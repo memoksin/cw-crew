@@ -290,14 +290,15 @@ def test_project_cannot_set_host_controls(key: str) -> None:
 
 
 @pytest.mark.parametrize("key", ["deny", "codex_only_deny"])
-def test_deny_lists_are_additive_across_layers(key: str) -> None:
+@pytest.mark.parametrize("session", [[], ["/session"]])
+def test_deny_lists_are_additive_across_layers(key: str, session: list[str]) -> None:
     cfg = load(
         {f"CW_{key.upper()}": "/env"},
         json.dumps({key: ["/user"]}),
         json.dumps({key: ["/repo"]}),
-        json.dumps({key: []}),
+        json.dumps({key: session}),
     )
-    assert set(getattr(cfg, key)) == {"/user", "/env", "/repo"}
+    assert set(getattr(cfg, key)) == {"/user", "/env", "/repo", *session}
 
 
 def test_removed_deny_names_still_deny() -> None:

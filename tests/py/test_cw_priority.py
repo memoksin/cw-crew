@@ -164,6 +164,7 @@ def test_api_turn_limit_is_not_credit_spent_or_a_provider_switch(env: Env) -> No
     r = cw(env, "coder", FAKE_SUBTYPE="error_max_turns", FAKE_ERROR="true")
     assert r.rc == FAIL
     assert "rc=1 error_max_turns" in r.err
+    assert [f.read_text(encoding="utf-8").strip() for f in env.logs.glob("*.done")] == ["1"]
     assert not spent(env)
     assert env.calls() == ["api "]
     assert not hopped(r)

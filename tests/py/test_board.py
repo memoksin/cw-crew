@@ -535,9 +535,9 @@ def test_two_live_leads_and_hook_delivery(env: Env, *, same_repo: bool) -> None:
         assert r.rc == 0, r.err
         wait_for(gate.with_suffix(".ready").exists, what=f"{name} to start")
 
-    def stop(name: str, cwd: Path) -> str:
+    def stop(name: str, cwd: Path, **extra: str) -> str:
         event = {"session_id": name, "hook_event_name": "Stop", "cwd": str(cwd)}
-        r = env.run("cwwake", "--hook", stdin=json.dumps(event), cwd=cwd)
+        r = env.run("cwwake", "--hook", stdin=json.dumps(event), cwd=cwd, env=extra)
         assert r.rc == 0, r.err
         return str(json.loads(r.out).get("reason", ""))
 
@@ -562,7 +562,9 @@ def test_two_live_leads_and_hook_delivery(env: Env, *, same_repo: bool) -> None:
         lambda: all(contract.last_result_line(path.read_text(encoding="utf-8")) for path in reports),
         what="both fleet results",
     )
-    assert not stop("cx-1", other)
+    beta = reports[1]
+    assert not stop("cx-1", other, CW_FLEET=str(beta.parent))
+    assert not beta.with_suffix(".woke").exists()
     for name, cwd in (("alpha", env.repo), ("beta", other)):
         ws = workers(env, name)
         assert list(ws) == [name]

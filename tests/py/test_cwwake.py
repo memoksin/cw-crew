@@ -27,6 +27,7 @@ def fleet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     d.mkdir()
     monkeypatch.setenv("CW_FLEET", str(d))
     monkeypatch.setenv("CW_LOG_DIR", str(tmp_path / "logs"))
+    monkeypatch.delenv("CW_WORKER", raising=False)
     monkeypatch.delenv("CODEX_THREAD_ID", raising=False)
     return d
 
