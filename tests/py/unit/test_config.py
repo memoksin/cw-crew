@@ -280,11 +280,13 @@ def test_priority_set_is_not_a_setting() -> None:
 
 
 @pytest.mark.parametrize(
-    "key", ["accept", "local_cmd", "apply_risky", "accept_fail_re", "fleet", "log_dir", "agy_home"]
+    "key",
+    ["accept", "local_cmd", "apply_risky", "accept_fail_re", "fleet", "log_dir", "agy_home", "wt_root", "log_keep"],
 )
 def test_project_cannot_set_host_controls(key: str) -> None:
+    value = 7 if key == "log_keep" else "example"
     with pytest.raises(ConfigError, match=key):
-        _ = load({}, None, json.dumps({key: "example"}))
+        _ = load({}, None, json.dumps({key: value}))
 
 
 @pytest.mark.parametrize("key", ["deny", "codex_only_deny"])

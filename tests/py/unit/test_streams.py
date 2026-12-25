@@ -68,7 +68,7 @@ def run_fake(name: str, tmp_path: Path, **env: str) -> list[str]:
         text=True,
         check=False,
         cwd=tmp_path,
-        env={**os.environ, "FAKE": str(fake), **env},
+        env={**os.environ, "PYTHONPATH": str(ROOT), "FAKE": str(fake), **env},
     )
     return proc.stdout.splitlines()
 

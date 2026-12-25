@@ -13,7 +13,7 @@ from typing import cast
 
 import pytest
 
-from cwcrew import board, contract
+from cwcrew import board, config, contract
 from tests.py.harness import ROOT, Env, wait_for, write
 
 FIX = ROOT / "contract" / "fixtures"
@@ -252,11 +252,16 @@ def test_thread_comes_from_codex_meta_on_each_call(env: Env) -> None:
     seed(env, session="thread-1")
     board = req(1, "tools/call", name="crew_board", arguments={}, _meta={"threadId": "thread-1"})
     poll = req(2, "tools/call", name="crew_status", arguments={"thread": "other"}, _meta={"threadId": "thread-1"})
-    replies = talk(env, [board, poll])
-    for r in replies:
-        sc = cast("Json", result(r)["structuredContent"])
-        assert sc["thread"] == "thread-1"
-        assert [w["name"] for w in cast("list[Json]", sc["workers"])] == ["runner"]
+    switch = req(3, "tools/call", name="crew_status", arguments={"thread": "thread-1"}, _meta={"threadId": "lead"})
+    first, second, third = talk(env, [board, poll, switch])
+    for reply, thread, names in (
+        (first, "thread-1", ["runner"]),
+        (second, "thread-1", ["runner"]),
+        (third, "lead", ["finisher", "asker"]),
+    ):
+        sc = cast("Json", result(reply)["structuredContent"])
+        assert sc["thread"] == thread
+        assert [w["name"] for w in cast("list[Json]", sc["workers"])] == names
 
 
 def test_no_global_or_cross_thread_board(env: Env) -> None:
@@ -271,10 +276,11 @@ def test_no_global_or_cross_thread_board(env: Env) -> None:
 
 
 @pytest.mark.parametrize("tool", ["crew_detail", "crew_close_ask", "crew_kill"])
-def test_foreign_run_is_unknown(env: Env, tool: str) -> None:
+@pytest.mark.parametrize("host", [{"threadId": "child"}, {}])
+def test_foreign_run_is_unknown(env: Env, tool: str, host: dict[str, str]) -> None:
     seed(env)
-    msg = req(1, "tools/call", name=tool, arguments={"run": ASKER}, _meta={"threadId": "child"})
-    (reply,) = talk(env, [msg])
+    msg = req(1, "tools/call", name=tool, arguments={"run": ASKER}, _meta=host)
+    (reply,) = talk(env, [msg], {"CODEX_THREAD_ID": "lead"})
     sc = cast("Json", result(reply)["structuredContent"])
     assert sc["ok"] is False
     assert "unknown run" in str(sc["message"])
@@ -548,7 +554,14 @@ def test_two_live_leads_and_hook_delivery(env: Env, *, same_repo: bool) -> None:
     finally:
         for name in leads:
             (env.root / name).touch()
-    wait_for(lambda: len(list(env.logs.glob("*.done"))) == len(leads), what="both completions")
+    reports = [
+        config.fleet_dir(config.Config(lead_session=name), cwd, env.root / "home") / f"{name}.err"
+        for name, cwd in zip(leads, (env.repo, other), strict=True)
+    ]
+    wait_for(
+        lambda: all(contract.last_result_line(path.read_text(encoding="utf-8")) for path in reports),
+        what="both fleet results",
+    )
     assert not stop("cx-1", other)
     for name, cwd in (("alpha", env.repo), ("beta", other)):
         ws = workers(env, name)

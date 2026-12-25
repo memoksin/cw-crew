@@ -363,6 +363,16 @@ def test_apply_keeps_worker_edit_during_acceptance(env: Env) -> None:
     assert "worktree kept" in output
 
 
+@pytest.mark.cmd("cwgo")
+def test_apply_keeps_worktree_when_final_diff_fails(env: Env) -> None:
+    task = setup(env)
+    result, output = auto(env, task, 'if [ -d .git ]; then echo invalid > "$CW_WT_ROOT/.w.base"; fi')
+    assert result.rc == OK
+    assert "=== APPLIED w:" in output
+    assert "worktree kept" in output
+    assert (env.root / "wt/w/a.txt").read_text(encoding="utf-8") == TWO + "three\n"
+
+
 @pytest.mark.cmd("cw")
 def test_missing_result_is_failure_in_fleet(env: Env) -> None:
     env.vars["CW_FLEET"] = str(fleet(env))
