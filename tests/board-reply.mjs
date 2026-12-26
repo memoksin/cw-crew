@@ -51,7 +51,8 @@ let receive
 const host = {
   addEventListener(_type, listener) { receive = listener },
   parent: {
-    postMessage({ id, method }) {
+    postMessage({ id, method, params }) {
+      if (method === 'ui/notifications/size-changed') sizes.push(params.height)
       if (method === 'ui/initialize') receive({ data: { jsonrpc: '2.0', id, result: {} } })
     },
   },
@@ -71,8 +72,15 @@ const page = {
     return { textContent: '{}' }
   },
 }
-vm.runInNewContext(html.split('<script>')[1].split('</script>')[0], { document: page, window: host, setInterval() { return undefined } })
+const sizes = []
+class ResizeObserver {
+  constructor(callback) { this.callback = callback }
+  observe() { this.callback() }
+}
+page.documentElement = { getBoundingClientRect: () => ({ height: 120.4 }) }
+vm.runInNewContext(html.split('<script>')[1].split('</script>')[0], { document: page, window: host, ResizeObserver, setInterval() { return undefined } })
 await setImmediate()
 receive({ data: { jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: restored } })
 assert.deepEqual(polls, [['crew_status', []]])
 assert.deepEqual(updates, ['fresh'])
+assert.deepEqual(sizes, [121])

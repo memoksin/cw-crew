@@ -615,12 +615,13 @@ COMMANDS: Final[dict[str, str]] = {
         'example:\n  echo \'{"cwd": "."}\' | cwwake --hook\n' + _SEE.format("fleet")
     ),
     "cwboard": (
-        "usage: cwboard\n\n"
+        "usage: cwboard [--claude]\n\n"
         "MCP server (stdio, newline-delimited JSON-RPC) of the Codex plugin: tool crew_board opens the live crew "
         "board in the Codex app, crew_status lists the workers, crew_detail shows one worker's steps and report, "
         "crew_kill stops one live cw worker, crew_close_ask closes its open ask. The app starts it from "
-        "codex/mcp.json.\n\n"
-        "options:\n  -h, --help   this text\n\n"
+        "codex/mcp.json. The Claude Code plugin starts it with --claude, for hosts that draw MCP Apps (T3 Code).\n\n"
+        "options:\n  --claude     the lead is $CLAUDE_CODE_SESSION_ID when the host sends no threadId\n"
+        "  -h, --help   this text\n\n"
         "exit codes: 0 stdin closed\nfiles: reads $CW_LOG_DIR run files; writes RUN.stopped (crew_kill), "
         "RUN.closed (crew_close_ask)\n\n"
         "example:\n  cwboard < requests.jsonl\n" + _SEE.format("fleet")

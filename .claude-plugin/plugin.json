@@ -14,5 +14,11 @@
     "haiku",
     "sonnet"
   ],
-  "types": "./types/index.d.ts"
+  "types": "./types/index.d.ts",
+  "mcpServers": {
+    "cw-crew-board": {
+      "command": "sh",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/bin/cwboard", "--claude"]
+    }
+  }
 }

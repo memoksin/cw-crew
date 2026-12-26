@@ -396,11 +396,11 @@
         try {
           if (window.openai && window.openai.sendFollowUpMessage) {
             await window.openai.sendFollowUpMessage({ prompt })
-            notes.set(w.run, 'Sent to the lead.')
-            drafts.delete(w.run)
           } else {
-            throw new Error('no chat bridge')
+            await rpc('ui/message', { role: 'user', content: [{ type: 'text', text: prompt }] })
           }
+          notes.set(w.run, 'Sent to the lead.')
+          drafts.delete(w.run)
         } catch (e) {
           let copied = false
           try {
@@ -680,19 +680,26 @@
       }
 
       // Re-query the host on mount. A restored widget can contain a previous thread's tool output.
+      const POLL_LOST_MS = 10000 // a call the host never answered must not stop the board
+      let pollAt = 0
       async function poll() {
+        if (Date.now() - pollAt < POLL_LOST_MS) return
+        pollAt = Date.now()
         try {
           render(await call('crew_status', {}))
         } catch (e) {
           const error = document.getElementById('error')
           error.hidden = false
           error.textContent = 'Refresh failed: ' + (e.message || e)
+        } finally {
+          pollAt = 0
         }
       }
 
       window.addEventListener('message', (ev) => {
         const m = ev.data
         if (!m || m.jsonrpc !== '2.0') return
+        if (m.method === 'ui/notifications/host-context-changed' && m.params?.displayMode) setMode(m.params.displayMode)
         if (m.id !== undefined && !m.method && pending.has(m.id)) {
           const p = pending.get(m.id)
           pending.delete(m.id)
@@ -702,13 +709,20 @@
       })
 
       document.getElementById('refresh').onclick = () => void poll()
+      function setMode(next) {
+        mode = next
+        document.getElementById('mode').textContent = next === 'fullscreen' ? 'Inline' : 'Fullscreen'
+      }
       document.getElementById('mode').onclick = async () => {
         const next = mode === 'fullscreen' ? 'inline' : 'fullscreen'
         try {
           if (window.openai && window.openai.requestDisplayMode) await window.openai.requestDisplayMode({ mode: next })
-          else await rpc('ui/request-display-mode', { mode: next })
-          mode = next
-          document.getElementById('mode').textContent = next === 'fullscreen' ? 'Inline' : 'Fullscreen'
+          else {
+            // The host answers with the mode it kept.
+            setMode((await rpc('ui/request-display-mode', { mode: next })).mode || next)
+            return
+          }
+          setMode(next)
         } catch (e) {
           /* host refused the mode */
         }
@@ -722,6 +736,11 @@
         .catch(() => undefined)
         .then(() => {
           notify('ui/notifications/initialized', {})
+          // Without its size a host keeps a fixed height and the cards scroll inside it.
+          new ResizeObserver(() => {
+            const { height } = document.documentElement.getBoundingClientRect()
+            notify('ui/notifications/size-changed', { height: Math.ceil(height) })
+          }).observe(document.documentElement)
           return poll()
         })
       setInterval(() => {

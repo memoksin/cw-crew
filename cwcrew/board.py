@@ -1,4 +1,7 @@
-"""cwboard: stdio MCP server for the Codex app. `crew_board` opens the board widget, `crew_status` lists the workers."""
+"""cwboard: stdio MCP server of the crew board, for the Codex app and (--claude) Claude Code hosts like T3 Code.
+
+`crew_board` opens the board widget, `crew_status` lists the workers.
+"""
 
 from __future__ import annotations
 
@@ -56,6 +59,7 @@ REPORT_MAX: Final = 2000
 JSON_MAX: Final = 4 * 1024 * 1024
 CACHE_MAX: Final = 256
 RUN_NAME: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+CLAUDE_SESSION: Final = "CLAUDE_CODE_SESSION_ID"
 PROTOCOLS: Final = ("2025-06-18", "2026-01-26", "2025-03-26", "2024-11-05")
 RES_META: Final = {"ui": {"prefersBorder": True}}
 UI_META: Final = {"ui": {"resourceUri": URI}, "openai/outputTemplate": URI}
@@ -552,13 +556,15 @@ TOOL_FNS: Final[dict[str, Callable[[Json, str], Json]]] = {
 }
 
 
-def call_tool(params: Json, _env: Mapping[str, str]) -> Json:
+def call_tool(params: Json, env: Mapping[str, str]) -> Json:
     name = params.get("name")
     if name not in TOOL_NAMES:
         raise RpcError(INVALID_PARAMS, f"unknown tool: {name}")
     # A server may serve several leads. Only the host binds a call to a thread.
     meta = params.get("_meta")
     sid = cast("Json", meta).get("threadId") if isinstance(meta, dict) else None
+    if sid is None:
+        sid = env.get(CLAUDE_SESSION)
     thread = sid if isinstance(sid, str) and config.safe_session_id(sid) else ""
     fn = TOOL_FNS.get(str(name))
     if fn is None:
@@ -634,8 +640,9 @@ def send(reply: Json) -> None:
 
 
 def main(argv: Sequence[str]) -> int:
-    _ = argv
-    env = dict(os.environ)
+    # Claude Code starts one server per session and names the session in env, not in _meta. Opt-in: a Codex
+    # server started from a Claude shell inherits that variable too.
+    env = {CLAUDE_SESSION: os.environ.get(CLAUDE_SESSION, "")} if "--claude" in argv else {}
     for line in sys.stdin:
         if not line.strip():
             continue

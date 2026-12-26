@@ -58,7 +58,7 @@ One compact JSON object (`cwcrew/contract.py`). Fixtures: `meta.coder.json`, `me
 
 ### Session ownership
 
-`RUN.meta.session` identifies the launching lead. The pane compares it to `$.session.id()`. The board compares it to the host's `_meta.threadId` for every read and action. Empty IDs match nothing. File age, cwd, provider `init.sid`, worker `result.session_id` and `resume` never grant ownership. A heartbeat measures liveness only.
+`RUN.meta.session` identifies the launching lead. The pane compares it to `$.session.id()`. The board compares it to the host's `_meta.threadId` for every read and action; with `--claude` (one server per Claude session) a call without a `threadId` uses `CLAUDE_CODE_SESSION_ID`. Empty IDs match nothing. File age, cwd, provider `init.sid`, worker `result.session_id` and `resume` never grant ownership. A heartbeat measures liveness only.
 
 A detached launch records the lead in `NAME.owner`. Codex hooks require the event's `session_id` to match that owner (or the run metadata for older slots). A worker process, a marked subagent or a conflicting thread environment suppresses delivery. PostToolUse and Stop claim separate markers. Collecting a report acknowledges it for both.
 

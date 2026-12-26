@@ -49,10 +49,10 @@ def seed(env: Env, session: str = "lead") -> None:
     os.utime(env.logs / "20200101-100000-coder-4.done", (old, old))
 
 
-def talk(env: Env, messages: list[Json], extra: dict[str, str] | None = None) -> list[Json]:
+def talk(env: Env, messages: list[Json], extra: dict[str, str] | None = None, argv: tuple[str, ...] = ()) -> list[Json]:
     stdin = "".join(json.dumps(m) + "\n" for m in messages)
-    proc = subprocess.run(
-        [sys.executable, "-m", "cwcrew", "cwboard"],
+    proc = subprocess.run(  # noqa: S603 - fixed argv
+        [sys.executable, "-m", "cwcrew", "cwboard", *argv],
         input=stdin,
         capture_output=True,
         text=True,
@@ -273,6 +273,22 @@ def test_no_global_or_cross_thread_board(env: Env) -> None:
     ]
     for reply in talk(env, calls, {"CODEX_THREAD_ID": "thread-1"}):
         assert cast("Json", result(reply)["structuredContent"])["workers"] == []
+
+
+def test_claude_flag_takes_the_lead_from_env(env: Env) -> None:
+    seed(env, session="thread-1")
+    calls = [
+        req(1, "tools/call", name="crew_status", _meta={"claudecode/toolUseId": "toolu_1"}),
+        req(2, "tools/call", name="crew_status", _meta={"threadId": "child"}),
+    ]
+    lead = {"CLAUDE_CODE_SESSION_ID": "thread-1"}
+
+    def counts(*argv: str) -> list[int]:
+        found = [cast("Json", result(r)["structuredContent"])["workers"] for r in talk(env, calls, lead, argv)]
+        return [len(cast("list[Json]", ws)) for ws in found]
+
+    assert counts("--claude") == [1, 0]  # the host's own threadId still wins
+    assert counts() == [0, 0]
 
 
 @pytest.mark.parametrize("tool", ["crew_detail", "crew_close_ask", "crew_kill"])

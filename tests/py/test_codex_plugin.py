@@ -26,6 +26,11 @@ def test_codex_manifest_matches_the_claude_one() -> None:
     assert (ROOT / codex["hooks"]).is_file()
 
 
+def test_claude_plugin_starts_the_board_for_its_session() -> None:
+    server = load(".claude-plugin/plugin.json")["mcpServers"]["cw-crew-board"]
+    assert server == {"command": "sh", "args": ["${CLAUDE_PLUGIN_ROOT}/bin/cwboard", "--claude"]}
+
+
 def test_codex_marketplace_lists_this_plugin() -> None:
     entries = load(".agents/plugins/marketplace.json")["plugins"]
     assert [e["name"] for e in entries] == [load(".codex-plugin/plugin.json")["name"]]

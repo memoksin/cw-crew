@@ -4,6 +4,9 @@ See [GitHub Releases](https://github.com/memoksin/cw-crew/releases) for v0.26.0 
 
 ## Unreleased
 
+- Claude Code hosts that draw MCP Apps (T3 Code) can show the crew board in the chat. The Claude plugin now ships the `cw-crew-board` MCP server, bound to the session that started it.
+- The board fits its height to the cards, sends answers through the standard `ui/message` bridge and never stacks refreshes.
+
 ## 0.29.0 - 2026-12-25
 
 CW-Crew 0.29.0 keeps worker panels and notifications in their own lead sessions. This is a regular release in the 0.x beta series.

@@ -145,6 +145,7 @@ cwopen -x NAME  # close a request you settled without a resume (did it yourself,
 - Run every `cwgo` as its own Bash call with `run_in_background: true`, one call per worker (a loop in one call runs them one after another). The harness then notifies you when that worker finishes or asks. There is no waiter to restart, so no question is missed.
 - A notification with `OPEN REQUEST` (or a `cwwait` one listing open requests) comes first: answer and resume, or `cwopen -x NAME`. Never leave one open: the pane keeps the hand up.
 
+- In T3 Code (you have `mcp__t3-code__*` tools) the crew pane is not drawn. After you start the first worker, call the `cw-crew-board` server's `crew_board` tool once per thread; the board then updates itself. Call it again only when the user asks. No such tool: carry on with `cwls`.
 - The fleet dir is `$CW_FLEET`, default `~/.claude/cw-runs/fleet/<repo>`. It holds NAME.task/.out/.err/.pid/.seen.
 - Shared spec parts (project facts, phase brief) live in reusable files. Pass them before the task file.
 

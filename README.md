@@ -172,6 +172,14 @@ Claude Code opens the pane on the first active worker in this session. Use `/cre
 - Layout: the right-side pane needs the fullscreen layout (`CLAUDE_CODE_NO_FLICKER=1`, outside tmux) and at least 110 columns; otherwise it sits above the prompt. Sprites need a terminal with an image protocol; others get half-blocks.
 - The Claude desktop app (Code tab) shows the same pane as one SVG, with a `details ›` button per worker. Install the plugin from a terminal at user scope; the desktop session loads it.
 
+### T3 Code
+
+T3 Code runs the plugin but does not draw Claude Code panes. There the lead opens the [crew board](#codex-board) in the chat instead: ask for the crew board, or let the lead call `crew_board` after the first worker.
+
+- The board updates in place under that message and has a fullscreen button. It needs Claude Code 2.1.301 or later.
+- It updates while the thread's agent session runs. T3 Code asks before `Stop`, `Close ask` or an answer goes through.
+- Slash commands work when typed in full; T3 Code does not list them.
+
 ## Codex
 
 Ask the lead to use workers or invoke `$orchestrate`.
@@ -196,7 +204,7 @@ The plugin's MCP server `cwboard` (`codex/mcp.json`, `bin/cwboard`) serves the b
 - `crew_kill`: stops one worker.
 - `crew_close_ask`: lowers a `QUESTION` / `PERMISSION` hand. An ask banner sends the answer to the lead with `sendFollowUpMessage` (clipboard fallback).
 
-The lead calls `crew_board` to open the widget. Each tool call uses the host's `_meta.threadId`. Without it the board stays empty and refuses actions. A restored widget fetches fresh data. Worker notifications use the hook's `session_id` and skip conflicting or missing identities.
+The lead calls `crew_board` to open the widget. Each tool call uses the host's `_meta.threadId`; the Claude Code plugin starts the server with `--claude`, which falls back to `CLAUDE_CODE_SESSION_ID`. Without either the board stays empty and refuses actions. A restored widget fetches fresh data. Worker notifications use the hook's `session_id` and skip conflicting or missing identities.
 
 The widget needs the Codex feature `enable_mcp_apps` (`codex features enable enable_mcp_apps`).
 
