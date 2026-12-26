@@ -42,6 +42,27 @@ for (const method of ['click', 'Enter', 'fallback']) {
   assert.ok(elements.some(e => (method === 'fallback' ? /copied/i : /sent/i).test(e.textContent)))
 }
 
+// Without window.openai the answer goes over the standard ui/message bridge (T3 Code).
+elements.length = 0
+const sent = []
+window.parent = { postMessage: m => sent.push(m) }
+vm.runInContext("notes.clear(); cards.set('job', {w: worker, ...buildCard(worker)})", context)
+const answerBox = elements.find(e => e.tag === 'input')
+answerBox.value = 'yes'
+answerBox.oninput()
+elements.find(e => e.textContent === 'Send answer to lead').onclick()
+assert.equal(sent.length, 1)
+assert.equal(sent[0].method, 'ui/message')
+assert.equal(sent[0].params.role, 'user')
+assert.equal(sent[0].params.content[0].type, 'text')
+assert.match(sent[0].params.content[0].text, /abc.*yes$/)
+assert.equal(vm.runInContext("notes.get('job')", context), 'Sending your answer…')
+context.replyId = sent[0].id
+vm.runInContext('pending.get(replyId).resolve({})', context)
+await setImmediate()
+assert.equal(vm.runInContext("notes.get('job')", context), 'Sent to the lead.')
+assert.equal(vm.runInContext("drafts.has('job')", context), false)
+
 // A restored widget may carry another thread's tool output. Only a fresh host call can populate it.
 const updates = []
 const polls = []
