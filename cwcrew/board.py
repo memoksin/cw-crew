@@ -74,7 +74,11 @@ TOOLS: Final[tuple[Json, ...]] = (
     {
         "name": "crew_board",
         "title": "Crew board",
-        "description": "Show this thread's workers, last steps and open questions.",
+        "description": (
+            "Open the live board of this thread's workers, last steps and open questions. "
+            "Each call draws another board and the open one refreshes itself, so call this once per thread; "
+            "again only when the user asks to reopen it. To check on workers, use crew_status."
+        ),
         "inputSchema": NO_ARGS,
         "annotations": {"readOnlyHint": True},
         "_meta": UI_META,
