@@ -60,6 +60,7 @@ const host = {
     toolOutput: restored,
     async callTool(name, args) {
       polls.push([name, Object.keys(args)])
+      if (hold) return new Promise(() => undefined)
       return { structuredContent: { thread: 'current', workers: [], budget: 'fresh' } }
     },
   },
@@ -73,14 +74,27 @@ const page = {
   },
 }
 const sizes = []
+let hold = false
+let tick
+let now = 1e6
 class ResizeObserver {
   constructor(callback) { this.callback = callback }
   observe() { this.callback() }
 }
 page.documentElement = { getBoundingClientRect: () => ({ height: 120.4 }) }
-vm.runInNewContext(html.split('<script>')[1].split('</script>')[0], { document: page, window: host, ResizeObserver, setInterval() { return undefined } })
+vm.runInNewContext(html.split('<script>')[1].split('</script>')[0], { document: page, window: host, ResizeObserver, Date: { now: () => now }, setInterval(callback) { tick = callback } })
 await setImmediate()
 receive({ data: { jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: restored } })
 assert.deepEqual(polls, [['crew_status', []]])
 assert.deepEqual(updates, ['fresh'])
 assert.deepEqual(sizes, [121])
+
+// One refresh at a time; a call the host never answers stops blocking after 10 s.
+page.visibilityState = 'visible'
+hold = true
+tick()
+tick()
+assert.equal(polls.length, 2)
+now += 10_000
+tick()
+assert.equal(polls.length, 3)
