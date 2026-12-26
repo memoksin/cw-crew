@@ -246,6 +246,17 @@
         padding-top: 8px;
         font: inherit;
       }
+      /* A floating preview is landscape and may be a scaled-down page: the count must stay readable there. */
+      @media (min-aspect-ratio: 5/4) {
+        .panel h1 {
+          font-size: 0;
+        }
+        .panel #count {
+          font-size: max(15px, 7vw);
+          letter-spacing: -0.03em;
+          line-height: 1.2;
+        }
+      }
       @media (max-width: 350px) {
         body {
           padding: 0 6px;
@@ -277,8 +288,20 @@
       const pending = new Map()
       let seq = 0
       let mode = 'inline'
+      // Opened as a page of its own (`crew_panel`): no host around it, the server answers on /rpc.
+      const panel = window.parent === window && !window.openai
 
+      async function post(method, params) {
+        const res = await fetch('rpc', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: ++seq, method, params }) }).catch(() => {
+          throw new Error('the agent session ended. Ask the lead to open the crew panel again.')
+        })
+        if (!res.ok) throw new Error('HTTP ' + res.status)
+        const m = await res.json()
+        if (m.error) throw new Error(m.error.message || 'error')
+        return m.result
+      }
       function rpc(method, params) {
+        if (panel) return post(method, params)
         return new Promise((resolve, reject) => {
           const id = ++seq
           pending.set(id, { resolve, reject })
@@ -286,6 +309,7 @@
         })
       }
       function notify(method, params) {
+        if (panel) return
         window.parent.postMessage({ jsonrpc: '2.0', method, params }, '*')
       }
 
@@ -633,7 +657,13 @@
         document.getElementById('error').hidden = true
         const workers = data.workers.slice()
         document.getElementById('budget').textContent = data.budget || ''
-        document.getElementById('count').textContent = workers.filter((w) => w.state === 'running').length + ' running'
+        const running = workers.filter((w) => w.state === 'running').length
+        const asking = workers.filter((w) => w.ask).length
+        const waiting = asking ? ' · ' + asking + ' needs input' : ''
+        document.getElementById('count').textContent = panel
+          ? running + (running === 1 ? ' worker running' : ' workers running') + waiting
+          : running + ' running'
+        document.title = running + ' running' + waiting + ' · Crew'
         // Open asks first; sort is stable so the rest keeps the server order.
         workers.sort((a, b) => (b.ask ? 1 : 0) - (a.ask ? 1 : 0))
         lastWorkers = workers
@@ -708,6 +738,10 @@
         }
       })
 
+      if (panel) {
+        document.body.classList.add('panel')
+        document.getElementById('mode').hidden = true
+      }
       document.getElementById('refresh').onclick = () => void poll()
       function setMode(next) {
         mode = next

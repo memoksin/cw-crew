@@ -174,10 +174,12 @@ Claude Code opens the pane on the first active worker in this session. Use `/cre
 
 ### T3 Code
 
-T3 Code runs the plugin but does not draw Claude Code panes. There the lead opens the [crew board](#codex-board) in the chat instead: ask for the crew board, or let the lead call `crew_board` after the first worker.
+T3 Code runs the plugin but does not draw Claude Code panes. There the lead opens the [crew board](#codex-board) in T3 Code's browser panel instead, after the first worker or when you ask for the crew board.
 
-- The board updates in place under that message and has a fullscreen button. It needs Claude Code 2.1.301 or later.
-- It updates while the thread's agent session runs. T3 Code asks before `Stop`, `Close ask` or an answer goes through.
+- It first floats over the chat and shows how many workers run. Its `Open in right panel` button docks it beside the chat; closing the panel floats it again. This needs `Auto-show floating preview` (T3 Code settings, on by default).
+- `crew_panel` serves the page on `127.0.0.1`, on a random port behind a random path, while the thread's agent session runs. After a restart ask the lead to open it again.
+- In the panel `Stop` asks for a second click. An answer is copied to the clipboard: paste it into the chat.
+- Without agent browser access the lead calls `crew_board`: the same board in the chat, under one message. It needs Claude Code 2.1.301 or later, and T3 Code asks before `Stop`, `Close ask` or an answer goes through.
 - Slash commands work when typed in full; T3 Code does not list them.
 
 ## Codex
