@@ -36,6 +36,9 @@ Claude Code plugin: `orchestrate` skill + `cw` worker CLI + crew pane (hooks mod
 - Worker safety tiers live in `cwcrew/` (deny / ask / allow). Never widen deny; `cwkill` only stops the worker's own tree or `CW_KILL_ALLOW` prefixes.
 - UI text in English.
 - Bump `version` in `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json` on each release (a test checks they match).
+- Treat "güncelle" as approval to push and release; do not ask again.
+- Write docs for new readers: no history, no personal names, every claim checked against code.
+- After each release, update both the Claude plugin (GitHub) and Codex plugin (local repo).
 
 ## Checks
 
