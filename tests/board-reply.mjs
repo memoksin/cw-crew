@@ -26,7 +26,7 @@ for (const method of ['click', 'Enter', 'fallback']) {
   vm.runInContext("cards.set('job', {w: worker, ...buildCard(worker)})", context)
   const input = elements.find(e => e.tag === 'input')
   const go = elements.find(e => e.textContent === 'Send answer to lead')
-  const submit = () => method === 'Enter' ? input.onkeydown({ key: 'Enter' }) : go.onclick()
+  const submit = () => method === 'Enter' ? input.onkeydown({ key: 'Enter', preventDefault() { return undefined } }) : go.onclick()
   const count = calls.length
   for (const answer of ['', '   ', ' yes ']) {
     input.value = answer
@@ -90,7 +90,7 @@ const host = {
     toolOutput: restored,
     async callTool(name, args) {
       polls.push([name, Object.keys(args)])
-      if (hold) return new Promise(() => undefined)
+      if (hold) return new Promise(resolve => delayed.push(resolve))
       return { structuredContent: { thread: 'current', workers: [], budget: 'fresh' } }
     },
   },
@@ -104,6 +104,7 @@ const page = {
   },
 }
 const sizes = []
+const delayed = []
 let hold = false
 let tick
 let now = 1e6
@@ -128,3 +129,33 @@ assert.equal(polls.length, 2)
 now += 10_000
 tick()
 assert.equal(polls.length, 3)
+
+delayed[1]({ workers: [], budget: 'newest' })
+await setImmediate()
+delayed[0]({ workers: [], budget: 'obsolete' })
+await setImmediate()
+assert.deepEqual(updates, ['fresh', 'newest'])
+
+// A standalone panel has no host bridge. Copy directly and preserve the draft.
+const standalone = {}
+standalone.parent = standalone
+const panelContext = vm.createContext({ document, window: standalone, worker, navigator: context.navigator })
+elements.length = 0
+vm.runInContext(script + "\ncards.set('job', {w: worker, ...buildCard(worker)})", panelContext)
+const panelInput = elements.find(e => e.tag === 'input')
+panelInput.value = 'main'
+panelInput.oninput()
+const beforeComposition = copied.length
+panelInput.onkeydown({ key: 'Enter', isComposing: true })
+assert.equal(copied.length, beforeComposition)
+elements.find(e => e.textContent === 'Copy answer for chat').onclick()
+await setImmediate()
+assert.match(copied.at(-1), /abc.*main$/)
+assert.equal(vm.runInContext("drafts.get('job')", panelContext), 'main')
+assert.match(vm.runInContext("notes.get('job')", panelContext), /^Copied/)
+
+panelContext.navigator = {}
+vm.runInContext("send(worker, 'main')", panelContext)
+await setImmediate()
+assert.match(vm.runInContext("notes.get('job')", panelContext), /Copy this.*abc.*main$/)
+assert.equal(vm.runInContext("drafts.get('job')", panelContext), 'main')

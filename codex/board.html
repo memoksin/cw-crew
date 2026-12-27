@@ -149,6 +149,9 @@
         font-size: 14px;
         letter-spacing: -0.2px;
       }
+      .dim {
+        overflow-wrap: anywhere;
+      }
       .dim,
       .step,
       .time {
@@ -413,30 +416,26 @@
       async function send(w, text) {
         if (sending.has(w.run)) return
         sending.add(w.run)
-        notes.set(w.run, 'Sending your answer…')
+        notes.set(w.run, panel ? 'Copying…' : 'Sending your answer…')
         refreshCard(w.run)
         const sid = sidOf(w)
         const prompt = 'Answer worker ' + w.name + ' (sid ' + (sid || 'unknown') + '): ' + text
         try {
-          if (window.openai && window.openai.sendFollowUpMessage) {
-            await window.openai.sendFollowUpMessage({ prompt })
-          } else {
-            await rpc('ui/message', { role: 'user', content: [{ type: 'text', text: prompt }] })
+          if (!panel) {
+            try {
+              if (window.openai?.sendFollowUpMessage) await window.openai.sendFollowUpMessage({ prompt })
+              else await rpc('ui/message', { role: 'user', content: [{ type: 'text', text: prompt }] })
+              notes.set(w.run, 'Sent to the lead.')
+              drafts.delete(w.run)
+              return
+            } catch {
+              // A host can refuse follow-ups. Keep the draft and offer the same clipboard path as the panel.
+            }
           }
-          notes.set(w.run, 'Sent to the lead.')
-          drafts.delete(w.run)
-        } catch (e) {
-          let copied = false
-          try {
-            await navigator.clipboard.writeText(prompt)
-            copied = true
-          } catch (e2) {
-            /* clipboard blocked */
-          }
-          notes.set(
-            w.run,
-            copied ? 'Could not message the lead; prompt copied, paste it into the chat.' : 'Could not message the lead: ' + prompt,
-          )
+          await navigator.clipboard.writeText(prompt)
+          notes.set(w.run, panel ? 'Copied. Paste into the lead chat.' : 'Could not message the lead. Prompt copied, paste it into the chat.')
+        } catch {
+          notes.set(w.run, 'Copy this into the lead chat: ' + prompt)
         } finally {
           sending.delete(w.run)
           refreshCard(w.run)
@@ -536,12 +535,12 @@
           input.placeholder = 'Your answer'
           input.setAttribute('aria-label', 'Answer for ' + w.name)
           input.value = drafts.get(w.run) || ''
-          input.disabled = sending.has(w.run)
-          const go = el('button', '', 'Send answer to lead')
-          go.disabled = input.disabled || !input.value.trim()
+          input.readOnly = sending.has(w.run)
+          const go = el('button', 'send', panel ? 'Copy answer for chat' : 'Send answer to lead')
+          go.disabled = input.readOnly || !input.value.trim()
           input.oninput = () => {
             drafts.set(w.run, input.value)
-            go.disabled = input.disabled || !input.value.trim()
+            go.disabled = input.readOnly || !input.value.trim()
           }
           const submit = () => {
             const t = input.value.trim()
@@ -549,9 +548,12 @@
           }
           go.onclick = submit
           input.onkeydown = (ev) => {
-            if (ev.key === 'Enter') submit()
+            if (ev.key === 'Enter' && !ev.isComposing) {
+              ev.preventDefault()
+              submit()
+            }
           }
-          const no = el('button', '', 'Dismiss')
+          const no = el('button', 'dismiss', 'Dismiss')
           no.onclick = () => void dismiss(w)
           reply.append(input, go, no)
           ask.append(reply)
@@ -575,6 +577,9 @@
           if (open && live(w)) {
             const isArmed = armed.has(w.run)
             const b = el('button', 'danger' + (isArmed ? ' armed' : ''), isArmed ? 'Click again to stop' : 'Stop')
+            b.onkeydown = (ev) => {
+              if (ev.repeat && ev.key === 'Enter') ev.preventDefault()
+            }
             b.onclick = () => void stop(w)
             bar.append(b)
           }
@@ -621,8 +626,8 @@
         const old = c.root
         const keep = {}
         const active = document.activeElement
-        const focus = old.contains(active) ? (active.tagName === 'INPUT' ? 'input' : active === old.firstChild ? 'top' : '') : ''
-        const caret = focus === 'input' ? active.selectionStart : 0
+        const focus = old.contains(active) ? active : null
+        const selector = focus?.tagName === 'INPUT' ? 'input' : focus?.tagName === 'BUTTON' ? '.' + focus.classList[0] : ''
         old.querySelectorAll('pre').forEach((p) => {
           keep[p.dataset.log] = { top: p.scrollTop, end: p.scrollTop + p.clientHeight >= p.scrollHeight - 4 }
         })
@@ -632,13 +637,13 @@
         c.line = built.line
         c.sig = sigOf(w)
         paintLine(c)
-        if (focus === 'input') {
-          const i = built.root.querySelector('input')
-          if (i) {
-            i.focus()
-            i.setSelectionRange(caret, caret)
-          }
-        } else if (focus === 'top') built.root.firstChild.focus()
+        if (selector) {
+          const next = built.root.querySelector(selector)
+          if (next && !next.disabled) {
+            next.focus({ preventScroll: true })
+            if (selector === 'input') next.setSelectionRange(focus.selectionStart, focus.selectionEnd, focus.selectionDirection)
+          } else (built.root.querySelector('input') || built.root.firstChild).focus({ preventScroll: true })
+        }
         // Scroll positions apply only once attached.
         built.root.querySelectorAll('pre').forEach((p) => {
           const k = keep[p.dataset.log]
@@ -722,15 +727,18 @@
       let pollAt = 0
       async function poll() {
         if (Date.now() - pollAt < POLL_LOST_MS) return
-        pollAt = Date.now()
+        const started = Date.now()
+        pollAt = started
         try {
-          render(await call('crew_status', {}))
+          const data = await call('crew_status', {})
+          if (pollAt === started) render(data)
         } catch (e) {
+          if (pollAt !== started) return
           const error = document.getElementById('error')
           error.hidden = false
           error.textContent = 'Refresh failed: ' + (e.message || e)
         } finally {
-          pollAt = 0
+          if (pollAt === started) pollAt = 0
         }
       }
 

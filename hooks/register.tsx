@@ -364,7 +364,7 @@ async function paneAction($: EngineInterface, owner: string, run: string, action
     const now = await $.clock.now()
     if (armed?.run !== run || now > armed.until) {
       armed = { run, until: now + 3000 }
-      await $.ui.toast('Click Stop again within 3 seconds to confirm.')
+      $.ui.toast('Click Stop again within 3 seconds to confirm.')
       return
     }
     armed = undefined
@@ -373,9 +373,9 @@ async function paneAction($: EngineInterface, owner: string, run: string, action
     const result = await $.process.run(['sh', `${$.plugin.root}/bin/cwboard`, '--claude', action, run], {
       env: { CLAUDE_CODE_SESSION_ID: owner },
     })
-    if (owner === session) await $.ui.toast(result.stdout.trim() || result.stderr.trim() || 'Worker action failed.')
+    if (owner === session) $.ui.toast(result.stdout.trim() || result.stderr.trim() || 'Worker action failed.')
   } catch {
-    if (owner === session) await $.ui.toast('Worker action failed.')
+    if (owner === session) $.ui.toast('Worker action failed.')
   }
 }
 
