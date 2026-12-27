@@ -225,6 +225,8 @@ Limits of the Codex app:
 
 ## Settings (env)
 
+For the `claude` provider, cw requests a [five-minute prompt cache](https://code.claude.com/docs/en/prompt-caching#cache-lifetime) on the worker process. Set `CLAUDE_CODE_PROMPT_CACHE_TTL=1h` on a cw command for longer pauses between requests. The lead and other providers keep their own settings.
+
 For the `api` provider, `api_budget_cents` uses [Claude Code's estimated spending limit](https://code.claude.com/docs/en/cli-reference). Responses and Chat Completions profiles use local estimates from the configured model prices. Actual charges may exceed estimates. Automatic retries subtract reported costs rounded up to cents and stop if cost is missing or the balance is exhausted. Separate launches, including manual resumes and test reviewers, reserve a fresh allowance against the optional shared `daily_budget`. Subscription workers are excluded. With a budget active, cw skips paid credit probes.
 
 Keep API keys in the macOS Keychain or the environment. Avoid putting a key in a shell command, a task or a tracked file. Use `cw config get [key]` to inspect settings. Both `get` and `set` mask `api_key`.

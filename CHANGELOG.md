@@ -4,6 +4,8 @@ See [GitHub Releases](https://github.com/memoksin/cw-crew/releases) for v0.26.0 
 
 ## Unreleased
 
+- Claude subscription workers now request a five-minute prompt cache by default. An explicit `CLAUDE_CODE_PROMPT_CACHE_TTL` still takes precedence.
+
 ## 0.30.0 - 2026-12-26
 
 - Claude Code hosts that draw MCP Apps (T3 Code) can show the crew board in the chat. The Claude plugin now ships the `cw-crew-board` MCP server, bound to the session that started it.

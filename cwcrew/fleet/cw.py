@@ -848,6 +848,8 @@ def run_claude(p: Plan, live: Live, api_key: str) -> None:
     sp = " ".join(s for s in (p.sp, note, prompts.SECRETS) if s)
     env = worker_env(p)
     env["CLAUDE_CODE_SHELL"] = bash_path()
+    if p.route.provider is routing.Provider.CLAUDE:
+        _ = env.setdefault("CLAUDE_CODE_PROMPT_CACHE_TTL", "5m")
     if p.route.provider is routing.Provider.API:
         env["ANTHROPIC_API_KEY"] = api_key
     settings_file, sp_file = run_file(live.log, "settings.json"), run_file(live.log, "sp")

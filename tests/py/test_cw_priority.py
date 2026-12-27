@@ -39,6 +39,17 @@ def setup(env: Env, priority: str = "api:claude", *, key: bool = True) -> None:
         env.vars["CW_API_KEY"] = SECRET
 
 
+def test_short_prompt_cache_defaults_only_for_claude_workers(env: Env) -> None:
+    setup(env)
+    _ = env.vars.pop("CLAUDE_CODE_PROMPT_CACHE_TTL", None)
+    assert cw(env, "scout", "-P", "claude").rc == OK
+    assert env.read("ttl") == "5m"
+    assert cw(env, "coder", "-P", "claude", CLAUDE_CODE_PROMPT_CACHE_TTL="1h").rc == OK
+    assert env.read("ttl") == "1h"
+    assert cw(env, "scout", "-P", "api").rc == OK
+    assert env.read("ttl") == ""
+
+
 def test_api_budget_applies_only_to_api(env: Env) -> None:
     setup(env)
     assert cw(env, "scout", CW_API_BUDGET_CENTS="135").rc == OK

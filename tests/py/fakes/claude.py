@@ -58,6 +58,7 @@ def main() -> int:
     _ = (FAKE / "args").write_text("".join(a + "\n" for a in args), encoding="utf-8")
     _ = (FAKE / "prompt").write_text(sys.stdin.read(), encoding="utf-8")
     _ = (FAKE / "ep").write_text(ENV.get("CLAUDE_CODE_ENTRYPOINT", ""), encoding="utf-8")
+    _ = (FAKE / "ttl").write_text(ENV.get("CLAUDE_CODE_PROMPT_CACHE_TTL", ""), encoding="utf-8")
     _ = (FAKE / "key").write_text("set" if is_api() else "", encoding="utf-8")
     _ = (FAKE / "auth").write_text("set" if "ANTHROPIC_AUTH_TOKEN" in ENV else "", encoding="utf-8")
     with (FAKE / "calls").open("a", encoding="utf-8") as calls:
