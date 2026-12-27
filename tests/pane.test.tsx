@@ -141,6 +141,12 @@ for (const surface of ['terminal', 'desktop'] as const)
     for (const ev of ['command.register', 'ui.status', 'ui.toast', 'ui.log'] as const) on(ev, async () => ({ value: undefined }) as never)
     on('ui.open', async () => ({ value: { isPlaced: true } }) as never)
     on('ui.blit', async () => ({ value: {} }))
+    const actions: (readonly string[])[] = []
+    on('process.run', async (_$, e) => {
+      expect(e.init?.env?.['CLAUDE_CODE_SESSION_ID']).toBe('s')
+      if (e.argv[2] === '--claude') actions.push(e.argv.slice(2))
+      return { value: { exitCode: 0, stdout: 'stopped', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    })
     await $.session.start({ cwd: '/w' } as never)
     await clock.advance(500)
     const ui = await $.ui.mount({
@@ -160,6 +166,11 @@ for (const surface of ['terminal', 'desktop'] as const)
     await ui.press({ key: 'tab-steps' })
     expect(await ui.find({ type: 'Text', text: /tests\/run\.sh x/ })).toBeDefined()
     expect(await ui.find({ key: 'copy' })).toBeDefined()
+    await ui.press({ key: 'stop' })
+    expect(actions).toEqual([])
+    await ui.press({ key: 'stop' })
+    await clock.advance(100)
+    expect(actions).toEqual([['--claude', 'crew_kill', 'a']])
     await ui.press({ key: 'back' })
     expect(await ui.find({ key: 'open-a' })).toBeDefined()
   })
@@ -496,9 +507,9 @@ test('detail view: shows what it cuts, the Bash note, and jumps to the next aski
       '\n',
     'a.jsonl': [long, 'n2', 'n3', 'n4', 'n5', 'n6'].map(text).join('\n') + '\n',
     'b.meta': meta('beta'),
-    'b.events': '{"e":"init","t":1791799971000}\n{"e":"result","ok":true,"t":1791799990000}\n',
+    'b.events': '{"e":"init","sid":"sid-b","t":1791799971000}\n{"e":"result","ok":true,"t":1791799990000}\n',
     'b.done': '0',
-    'b.ask': '{"q":"which?"}',
+    'b.ask': 'which?',
   }
   on(
     'fs.list',
@@ -533,6 +544,11 @@ test('detail view: shows what it cuts, the Bash note, and jumps to the next aski
   expect(await ui.find({ type: 'Text', text: /… \+2 earlier/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /why11/ })).toBeDefined()
   expect(await ui.find({ key: 'next-ask' })).toBeDefined()
+  await ui.press({ key: 'next-ask' })
+  await clock.advance(500)
+  expect(await ui.find({ key: 'dismiss' })).toBeDefined()
+  expect(await ui.find({ key: 'answer' })).toBeDefined()
+  expect(await ui.find({ key: 'stop' })).toBeUndefined()
 })
 
 for (const sid of ['a', 'b']) {

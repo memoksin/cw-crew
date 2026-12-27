@@ -63,6 +63,15 @@ await setImmediate()
 assert.equal(vm.runInContext("notes.get('job')", context), 'Sent to the lead.')
 assert.equal(vm.runInContext("drafts.has('job')", context), false)
 
+elements.length = 0
+context.done = { ...worker, ask: null, state: 'done' }
+vm.runInContext("expanded.add('job'); details.set('job', {ok: true, test: 'test output'}); buildCard(done)", context)
+assert.ok(elements.some(e => e.dataset.log === 'test' && e.textContent === 'test output'))
+const resume = elements.find(e => e.textContent === worker.resume)
+resume.onclick()
+await setImmediate()
+assert.equal(copied.at(-1), worker.resume)
+
 // A restored widget may carry another thread's tool output. Only a fresh host call can populate it.
 const updates = []
 const polls = []

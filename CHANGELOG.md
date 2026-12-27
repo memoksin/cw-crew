@@ -4,6 +4,9 @@ See [GitHub Releases](https://github.com/memoksin/cw-crew/releases) for v0.26.0 
 
 ## Unreleased
 
+- Claude Code can stop a worker, copy a reply prompt and dismiss requests from the pane. Detached launches use the same completion and Stop hooks as Codex.
+- The Codex and T3 Code board follows the session's creature setting and shows acceptance output and resume commands for finished workers.
+
 - In T3 Code, Claude Code and Codex leads open a dedicated Crew tab for the first worker. Each thread gets its own live board.
 - Claude subscription workers now request a five-minute prompt cache by default. An explicit `CLAUDE_CODE_PROMPT_CACHE_TTL` still takes precedence.
 

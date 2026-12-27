@@ -363,8 +363,8 @@
         if (fetching.has(w.run)) return
         fetching.add(w.run)
         try {
-          const { ok, message, events, report } = await call('crew_detail', { run: w.run })
-          const next = { ok, message, events, report }
+          const { ok, message, events, report, test } = await call('crew_detail', { run: w.run })
+          const next = { ok, message, events, report, test }
           if (!cards.has(w.run) || JSON.stringify(details.get(w.run)) === JSON.stringify(next)) return
           details.set(w.run, next)
         } catch (e) {
@@ -512,7 +512,7 @@
         top.onclick = () => toggle(cards.get(w.run).w)
         const avatar = el('span', 'avatar')
         avatar.setAttribute('aria-hidden', 'true')
-        if (layout && sheets[w.role]) {
+        if (w.creatures !== false && layout && sheets[w.role]) {
           const sprite = el('span', 'sprite spr-' + w.role)
           sprite.style.width = layout.cols * AW + 'px'
           sprite.style.height = Math.ceil(layout.count / layout.cols) * AH + 'px'
@@ -555,15 +555,18 @@
           no.onclick = () => void dismiss(w)
           reply.append(input, go, no)
           ask.append(reply)
-          if (w.resume) {
-            const cmd = el('code', '', w.resume)
-            cmd.title = 'Click to copy'
-            cmd.onclick = () => {
-              if (navigator.clipboard) navigator.clipboard.writeText(w.resume).catch(() => undefined)
-            }
-            ask.append(cmd)
-          }
           card.append(ask)
+        }
+        if (w.resume && (w.ask || open)) {
+          const cmd = el('code', '', w.resume)
+          cmd.title = 'Click to copy'
+          cmd.onclick = () => {
+            void navigator.clipboard?.writeText(w.resume).catch(() => {
+              notes.set(w.run, 'Clipboard blocked. Select the command to copy it.')
+              refreshCard(w.run)
+            })
+          }
+          card.append(cmd)
         }
         const note = notes.get(w.run)
         if (open || note) {
@@ -594,6 +597,11 @@
             }
             if (!events.length) pre.textContent = 'No steps yet.'
             box.append(pre)
+            if (d.test) {
+              const test = el('pre', '', String(d.test))
+              test.dataset.log = 'test'
+              box.append(el('div', 'dim', 'Acceptance output'), test)
+            }
             if (d.report) {
               const rep = el('pre', '', String(d.report))
               rep.dataset.log = 'report'
@@ -638,7 +646,7 @@
         })
       }
       function sigOf(w) {
-        return JSON.stringify([w.name, w.role, w.provider, w.model, w.state, w.ask, w.resume, w.metrics, w.routing])
+        return JSON.stringify([w.name, w.role, w.provider, w.model, w.state, w.ask, w.resume, w.metrics, w.routing, w.creatures])
       }
       function paintLine(c) {
         c.root.querySelector('.time').textContent = dur(elapsedOf(c.w))

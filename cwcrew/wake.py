@@ -1,4 +1,4 @@
-"""Codex worker notifications. PostToolUse adds context while the lead works. Stop is the last chance
+"""Detached worker notifications. PostToolUse adds context while the lead works. Stop is the last chance
 to report uncollected results before a turn ends. Only cwwait consumes reports.
 """
 
@@ -126,7 +126,7 @@ def finished(fleet: Path, session: str, log_dir: Path) -> list[tuple[str, str, s
     return done
 
 
-def decide(event: Mapping[str, object], env: Mapping[str, str]) -> dict[str, object]:
+def decide(event: Mapping[str, object], env: Mapping[str, str], *, claude: bool = False) -> dict[str, object]:
     post = event.get("hook_event_name") == "PostToolUse"
     if post:
         raw = event.get("tool_input")
@@ -142,11 +142,11 @@ def decide(event: Mapping[str, object], env: Mapping[str, str]) -> dict[str, obj
         or event.get("agent_id")
         or not isinstance(sid, str)
         or not config.safe_session_id(sid)
-        or env.get("CODEX_THREAD_ID") not in (None, "", sid)
+        or env.get("CLAUDE_CODE_SESSION_ID" if claude else "CODEX_THREAD_ID") not in (None, "", sid)
     ):
         return {}
     # Hook processes can inherit a different lead's shell environment.
-    host = {**env, "CLAUDE_CODE_SESSION_ID": "", "CODEX_THREAD_ID": sid}
+    host = {**env, "CLAUDE_CODE_SESSION_ID": sid if claude else "", "CODEX_THREAD_ID": "" if claude else sid}
     cfg = config.current_for("CW_FLEET", "CW_LOG_DIR", env=host, cwd=cwd)
     fleet = cwd / config.fleet_dir(cfg, cwd)
     if not fleet.is_dir():
@@ -167,17 +167,17 @@ def stop_response(fleet: Path, session: str, log_dir: Path) -> dict[str, object]
     questions = "".join(f"\n{q}\n" for _, _, q in done if q)
     reason = (
         f"cw worker(s) finished: {names}.\n{lines}\n"
-        "Read the reports now with `cwwait` (outside the Codex sandbox; it prints each finished report and open "
+        "Read the reports now with `cwwait` (it prints each finished report and open "
         "questions, and marks them seen), then verify and continue."
         f"{questions}"
     )
     return {"decision": "block", "reason": reason}
 
 
-def hook() -> int:
+def hook(*, claude: bool) -> int:
     try:
         raw: object = json.loads(sys.stdin.read())
-        response = decide(cast("dict[str, object]", raw), os.environ) if isinstance(raw, dict) else {}
+        response = decide(cast("dict[str, object]", raw), os.environ, claude=claude) if isinstance(raw, dict) else {}
     except (ValueError, OSError) as e:  # bad JSON, ConfigError/ContractError (ValueError), unwritable marker
         err(f"cwwake: {e}; not blocking")
         response = {}
@@ -186,7 +186,7 @@ def hook() -> int:
 
 
 def main(argv: Sequence[str]) -> int:
-    if list(argv) == ["--hook"]:
-        return hook()
-    err("usage: cwwake --hook < PostToolUse or Stop event")
+    if list(argv) in (["--hook"], ["--hook", "--claude"]):
+        return hook(claude="--claude" in argv)
+    err("usage: cwwake --hook [--claude] < PostToolUse or Stop event")
     return 2

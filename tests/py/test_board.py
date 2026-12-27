@@ -587,3 +587,29 @@ def test_two_live_leads_and_hook_delivery(env: Env, *, same_repo: bool) -> None:
         assert ws[name]["state"] == "ok"
         assert f"finished: {name}." in stop(name, cwd)
         assert not stop(name, cwd)
+
+
+def test_board_pane_features(env: Env) -> None:
+    seed(env)
+    write(env.logs / f"{FINISHER}.events", fixture("events.claude.jsonl"))
+    write(env.logs / f"{FINISHER}.accept", "older\n" + "line\n" * 19 + "END\n")
+    (env.logs / "sessions").mkdir(exist_ok=True)
+    write(env.logs / "sessions/lead.json", '{"creatures":false}')
+    assert workers(env)["runner"]["creatures"] is False
+    done = call(env, "crew_detail", run=FINISHER)
+    assert cast("Json", done["worker"])["resume"] == "cw coder -r aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    assert done["test"] == "line\n" * 19 + "END"
+    assert "test" not in workers(env)["finisher"]
+    write(env.logs / f"{FINISHER}.events", '{"e":"init","sid":"bad;cmd","t":1}\n')
+    assert workers(env)["finisher"]["resume"] is None
+
+
+def test_native_pane_actions_require_ownership(env: Env) -> None:
+    seed(env)
+    env.vars["CLAUDE_CODE_SESSION_ID"] = "other"
+    for action in ("crew_close_ask", "crew_kill"):
+        assert env.run("cwboard", "--claude", action, ASKER).rc != 0
+    assert (env.logs / f"{ASKER}.ask").exists()
+    env.vars["CLAUDE_CODE_SESSION_ID"] = "lead"
+    assert env.run("cwboard", "--claude", "crew_close_ask", ASKER).rc == 0
+    assert (env.logs / f"{ASKER}.closed").exists()

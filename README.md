@@ -145,7 +145,7 @@ cw reviewer -B main <<< "Focus: auth."          # review this branch since main
 
 ### Fleet commands
 
-- `cwgo`: run one worker, notify when it finishes or asks.
+- `cwgo`: run one worker, notify when it finishes or asks. For a detached launch (`cwgo -d`), Claude Code and Codex both use the completion and Stop hooks described [below](#codex). Run `cwwait` to collect the report.
 - `cwwait`: wait for any unreported worker.
 - `cwls`, `cwopen`: list workers, list and answer open asks.
 - `cwwt`: one git worktree per writer (`diff`, `apply`, `rm`).
@@ -168,6 +168,7 @@ Claude Code opens the pane on the first active worker in this session. Use `/cre
 - A finished card shows what it left: `+128 −14` lines, `✓ test` / `✗ test`, and its cost.
 - The header counts the crew and sums its cost. `5h ~3%` estimates the crew's share of the 5-hour limit.
 - Click a worker's name for its details: the three limits as bars, cost, cache hits, effort and branch, then `notes`, `steps`, `report` and `test` tabs. `c` copies its resume command, `b` goes back.
+- In details, click `Stop` twice within three seconds to stop a running worker. For a question, use `Copy reply`, paste into chat and add your answer. `Dismiss` closes a question or permission request without granting access.
 - Legend: `↻` resumed or continued; the sparkline is recent activity.
 - Layout: the right-side pane needs the fullscreen layout (`CLAUDE_CODE_NO_FLICKER=1`, outside tmux) and at least 110 columns; otherwise it sits above the prompt. Sprites need a terminal with an image protocol; others get half-blocks.
 - The Claude desktop app (Code tab) shows the same pane as one SVG, with a `details ›` button per worker. Install the plugin from a terminal at user scope; the desktop session loads it.
@@ -203,7 +204,7 @@ The plugin's MCP server `cwboard` (`codex/mcp.json`, `bin/cwboard`) serves the b
 - `crew_board`: the live widget of worker cards (inline, fullscreen or picture-in-picture), polled every second. It shows the lead thread's running count, each worker's model, role, elapsed time and current action.
 - `crew_panel`: the same board in [T3 Code](#t3-code), with a separate local address per thread.
 - `crew_status`: the same list as data, with running and waiting counts in the text summary.
-- `crew_detail`: events and the report tail of one worker; click a card.
+- `crew_detail`: click a card for steps, the report tail and up to 20 lines of acceptance output. Click the resume command to copy it when a finished worker has a session ID.
 - `crew_kill`: stops one worker.
 - `crew_close_ask`: lowers a `QUESTION` / `PERMISSION` hand. An ask banner sends the answer to the lead with `sendFollowUpMessage` (clipboard fallback).
 
@@ -273,7 +274,7 @@ List values are separated like `PATH`: `:`, or `;` on Windows.
 | `CW_SANDBOX_EXCLUDE` | `swift build:swift build *:swift test:swift test *` | list of Bash commands that run outside the sandbox (SwiftPM nests its own sandbox); set empty for none |
 | `CW_KILL_ALLOW` | — | list of command prefixes `cwkill` may also stop |
 | `CW_ACCEPT_FAIL_RE` | `^\s*(FAIL\b(?!:? *0\b)\|SCRIPT ERROR)` | Perl regex: a `-T` run that exits 0 but prints a matching line is `accept=FAIL(output)`. Empty turns it off |
-| `CW_CREATURES` | 1 | `0` = hide the creature sprites in the crew pane (cards and text stay); also `creatures` in `cw.json` |
+| `CW_CREATURES` | 1 | `0` = hide the creature sprites in the crew pane and board (cards and text stay); also `creatures` in `cw.json` |
 | `CW_SHUNT` | 1 | `0` = turn off the shunt hook (the lead's whole-file reads of big files go to `cwshunt`) |
 | `CW_SHUNT_MIN_LINES` | 350 | printed lines from which the shunt hook denies a Read or reader command (`CW_SHUNT_READERS`); a whole file is also denied from 150 bytes times this number |
 | `CW_SHUNT_READERS` | `cat:head:tail:less:more:bat:sed` | list of Bash commands the shunt hook checks for how much they print (a pipe or `>` always passes) |

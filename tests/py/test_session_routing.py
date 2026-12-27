@@ -42,8 +42,10 @@ def post(cwd: Path, started: str, session: str = LEAD) -> dict[str, object]:
     ("via_stop", "answer"),
     [(False, "The spec says a.txt."), (True, "The user chose b.txt.")],
 )
-def test_question_reaches_lead_and_resumes_same_worker(env: Env, *, via_stop: bool, answer: str) -> None:
-    launch_env = {"CODEX_THREAD_ID": LEAD, "FAKE_RESULT": f"QUESTION: {QUESTION}"}
+@pytest.mark.parametrize("claude", [True, False])
+def test_question_reaches_lead_and_resumes_same_worker(env: Env, *, via_stop: bool, answer: str, claude: bool) -> None:
+    host = {"CLAUDE_CODE_SESSION_ID" if claude else "CODEX_THREAD_ID": LEAD}
+    launch_env = {**host, "FAKE_RESULT": f"QUESTION: {QUESTION}"}
     launch = env.run("cwgo", "-d", "work", "scout", stdin="Change one file.", env=launch_env)
     assert launch.rc == 0, launch.err
     cfg = config.load(launch_env, None, None)
@@ -54,7 +56,8 @@ def test_question_reaches_lead_and_resumes_same_worker(env: Env, *, via_stop: bo
         # Wait for the fake to finish without acknowledging its fleet report.
         wait_for(lambda: not worker_alive(fleet / "work"), what="worker exit")
         event = stop(env.repo)
-    result = env.run("cwwake", "--hook", stdin=json.dumps(event))
+    flags = ["--hook", "--claude"] if claude else ["--hook"]
+    result = env.run("cwwake", *flags, stdin=json.dumps(event), env=host)
     assert result.rc == 0, result.err
     notice = json.loads(result.out)
     message = notice["reason"] if via_stop else notice["hookSpecificOutput"]["additionalContext"]
@@ -64,13 +67,11 @@ def test_question_reaches_lead_and_resumes_same_worker(env: Env, *, via_stop: bo
     assert "cwgo -d work.fix scout -r sid-1" in message
     assert not (fleet / "work.seen").exists()
 
-    resumed = env.run(
-        "cwgo", "work.fix", "scout", "-r", "sid-1", stdin=f"ANSWER: {answer}", env={"CODEX_THREAD_ID": LEAD}
-    )
+    resumed = env.run("cwgo", "work.fix", "scout", "-r", "sid-1", stdin=f"ANSWER: {answer}", env=host)
     assert resumed.rc == 0, resumed.err
     assert "--resume\nsid-1\n" in env.read("args")
     assert f"ANSWER: {answer}" in env.read("prompt")
-    assert env.run("cwopen", env={"CODEX_THREAD_ID": LEAD}).out == ""
+    assert env.run("cwopen", env=host).out == ""
 
 
 def test_shared_explicit_fleet_hides_foreign_early_slot_and_question(env: Env) -> None:

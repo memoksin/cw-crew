@@ -39,7 +39,7 @@ def test_codex_marketplace_lists_this_plugin() -> None:
 
 def test_codex_hooks_run_the_same_gates_as_claude() -> None:
     codex = hook_bins("hooks/codex-hooks.json")
-    assert codex - {"cwwake"} == hook_bins("hooks/hooks.json") == {"cwshunt", "cwtestreview"}
+    assert codex == hook_bins("hooks/hooks.json") == {"cwshunt", "cwtestreview", "cwwake"}
     hooks = load("hooks/codex-hooks.json")["hooks"]
     assert list(hooks) == ["PreToolUse", "PostToolUse", "Stop"]
     (post,) = hooks["PostToolUse"]
@@ -51,7 +51,13 @@ def test_codex_hooks_run_the_same_gates_as_claude() -> None:
     assert handler["timeout"] > WATCH_SECONDS
     assert handler["command"] == 'sh "${PLUGIN_ROOT}/bin/cwwake" --hook'
     assert handler["command"] == hooks["Stop"][0]["hooks"][0]["command"]
-    pre = load("hooks/hooks.json")["hooks"]["PreToolUse"]
+    claude = load("hooks/hooks.json")["hooks"]
+    for event in ("PostToolUse", "Stop"):
+        (entry,) = claude[event]
+        (action,) = entry["hooks"]
+        assert action["command"] == 'sh "${CLAUDE_PLUGIN_ROOT}/bin/cwwake" --hook --claude'
+        assert {**action, "command": handler["command"]} == hooks[event][0]["hooks"][0]
+    pre = claude["PreToolUse"]
     assert any("Grep" in h["matcher"].split("|") and "/bin/cwshunt" in h["hooks"][0]["command"] for h in pre)
     assert not hooks["Stop"][0]["hooks"][0].get("async")
     assert all((ROOT / "bin" / name).is_file() for name in codex)

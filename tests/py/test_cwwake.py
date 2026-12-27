@@ -214,8 +214,13 @@ def test_async_wait_stops_if_report_is_collected(
 
 
 @pytest.mark.cmd("cwwake")
-def test_detached_launch_through_collection(env: Env) -> None:
+@pytest.mark.parametrize("claude", [True, False])
+def test_detached_launch_through_collection(env: Env, *, claude: bool) -> None:
     env.vars.update(CW_FLEET=str(env.root / "fleet"), CODEX_THREAD_ID=SID)
+    args = ["--hook"]
+    if claude:
+        args.append("--claude")
+        env.vars.update(CLAUDE_CODE_SESSION_ID=SID, CODEX_THREAD_ID="inherited")
     started = env.run("cwgo", "-d", "demo", "scout", stdin="Reply OK.")
     assert started.rc == 0, started.err
     event = ev(
@@ -225,10 +230,10 @@ def test_detached_launch_through_collection(env: Env) -> None:
         tool_input={"command": "cwgo -d demo scout"},
         tool_response=started.out,
     )
-    reply = env.run("cwwake", "--hook", stdin=json.dumps(event), timeout=12)
+    reply = env.run("cwwake", *args, stdin=json.dumps(event), timeout=12)
     assert "demo" in json.loads(reply.out)["hookSpecificOutput"]["additionalContext"]
     assert "FINISHED: demo" in env.run("cwwait").out
-    assert env.run("cwwake", "--hook", stdin=json.dumps(ev(env.repo))).out.strip() == "{}"
+    assert env.run("cwwake", *args, stdin=json.dumps(ev(env.repo))).out.strip() == "{}"
 
 
 def test_async_notifies_when_completion_arrives_during_poll(
@@ -315,3 +320,14 @@ def test_hook_never_claims_an_inherited_parent(fleet: Path) -> None:
     assert wake.decide(ev(fleet, session_id=""), env) == {}
     assert wake.decide(ev(fleet), {**env, "CW_WORKER": "1"}) == {}
     assert not (fleet / "parent.woke").exists()
+
+
+def test_claude_stop_uses_only_the_host_session(fleet: Path) -> None:
+    finish(fleet, "mine")
+    env = {**os.environ, "CLAUDE_CODE_SESSION_ID": "other", "CODEX_THREAD_ID": "inherited"}
+    assert wake.decide(ev(fleet), env, claude=True) == {}
+    env["CLAUDE_CODE_SESSION_ID"] = SID
+    response = wake.decide(ev(fleet), env, claude=True)
+    assert response["decision"] == "block"
+    assert "Codex sandbox" not in str(response)
+    assert wake.decide(ev(fleet), env, claude=True) == {}

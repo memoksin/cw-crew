@@ -110,7 +110,7 @@ TOOLS: Final[tuple[Json, ...]] = (
     {
         "name": "crew_detail",
         "title": "Worker detail",
-        "description": "One cw worker: its last 40 steps and the tail of its report. `run` comes from crew_status.",
+        "description": "Last 40 steps, report tail and acceptance output. `run` comes from crew_status.",
         "inputSchema": RUN_ARG,
         "annotations": {"readOnlyHint": True},
     },
@@ -313,6 +313,15 @@ def owned_meta(meta_file: Path, thread: str) -> contract.Meta | None:
     return meta if meta.session == thread else None
 
 
+def resume_command(events: Sequence[contract.Event], role: str, name: str, state: str) -> str | None:
+    sid = next((e.sid for e in reversed(events) if e.sid), "")
+    if not config.safe_session_id(sid) or sid.startswith("-"):
+        return None
+    if state == "asking" and config.safe_session_id(name) and not name.startswith("-"):
+        return f'cwgo {name}.fix {role} -r {sid} <<< "ANSWER: ..."'
+    return f"cw {role} -r {sid}" if state in ("ok", "failed", "asking") else None
+
+
 def worker(meta_file: Path, now: float, thread: str) -> Json | None:
     base = str(meta_file).removesuffix(".meta")
     meta = owned_meta(meta_file, thread)
@@ -367,12 +376,10 @@ def worker(meta_file: Path, now: float, thread: str) -> Json | None:
         "task": meta.task[:LAST_MAX],
         "session": meta.session,
         "ask": None,
-        "resume": None,
     }
     if ask is not None:
-        sid = next((e.sid for e in reversed(events) if e.sid), "")
         w["ask"] = {"kind": str(ask.kind), "text": ask.text}
-        w["resume"] = f'cwgo {name}.fix {meta.role} -r {sid or "<sid>"} <<< "your answer"'
+    w["resume"] = resume_command(events, meta.role, name, state)
     return w
 
 
@@ -384,12 +391,17 @@ def stale(base: Path, live: set[str], now: float) -> bool:
     return at is not None and now - at > RECENT_S
 
 
+def board_config(thread: str) -> config.Config:
+    return config.current_for("CW_LOG_DIR", "CW_CREATURES", env={**os.environ, CLAUDE_SESSION: thread})
+
+
 def workers(thread: str, now: float | None = None) -> list[Json]:
     """Running/asking workers and those done in the last RECENT_S, newest first; only for this lead."""
     if not config.safe_session_id(thread):
         return []
     now = time.time() if now is None else now
-    logs = config.log_dir(config.current_for("CW_LOG_DIR"))
+    cfg = board_config(thread)
+    logs = config.log_dir(cfg)
     live: set[str] = set()
     with contextlib.suppress(OSError):
         live = {f.name for f in (logs / "live").iterdir()}
@@ -403,7 +415,7 @@ def workers(thread: str, now: float | None = None) -> list[Json]:
         except OSError:  # a file vanished between the listing and the read: the next poll sees it whole
             continue
         if w is not None:
-            found.append(w)
+            found.append({**w, "creatures": cfg.creatures})
     shown = [w for w in found if w["state"] in ("running", "asking") or now - cast("int", w["end"]) <= RECENT_S]
     shown.sort(key=lambda w: cast("int", w["start"]), reverse=True)
     return shown
@@ -416,7 +428,10 @@ def summary(ws: Sequence[Json]) -> str:
         f"{w['name']} {w['role']} {w['provider']}/{w['model']} {w['state']} {w['elapsed']}s {w['last']}".rstrip()
         for w in ws
     ]
-    lines += [f"ASK {w['name']}: {cast('Json', w['ask'])['text']} -> {w['resume']}" for w in ws if w["ask"]]
+    for w in ws:
+        if w["ask"]:
+            hint = f" -> {w['resume']}" if w["resume"] else ""
+            lines.append(f"ASK {w['name']}: {cast('Json', w['ask'])['text']}{hint}")
     running = sum(w["state"] == "running" for w in ws)
     asking = sum(w["state"] == "asking" for w in ws)
     return "\n".join([f"{running} running · {asking} needs input", *lines])
@@ -426,7 +441,7 @@ def status_result(thread: str) -> Json:
     if not thread:
         return reply("Missing host thread ID.", {"workers": [], "thread": "", "budget": "", "now": int(time.time())})
     ws = workers(thread)
-    ledger = config.current_for("CW_LOG_DIR").daily_budget
+    ledger = board_config(thread).daily_budget
     balance = ""
     if ledger:
         try:
@@ -458,10 +473,6 @@ class BadRunError(Exception):
     """The `run` argument is not a known run."""
 
 
-def log_root() -> Path:
-    return config.log_dir(config.current_for("CW_LOG_DIR"))
-
-
 def run_base(params: Json, thread: str) -> tuple[str, Path]:
     """(run, log base path) of the call's `run` argument. It is untrusted: only a plain name of an existing
     `.meta` in the log dir passes; it is never joined into a path before that check."""
@@ -470,7 +481,7 @@ def run_base(params: Json, thread: str) -> tuple[str, Path]:
     if not isinstance(run, str) or RUN_NAME.fullmatch(run) is None or ".." in run:
         msg = "run must be a worker's run name from crew_status (letters, digits, . _ -)"
         raise BadRunError(msg)
-    base = log_root() / run
+    base = config.log_dir(board_config(thread)) / run
     if owned_meta(Path(f"{base}.meta"), thread) is None:
         msg = f"unknown run: {run}"
         raise BadRunError(msg)
@@ -519,11 +530,19 @@ def detail_result(params: Json, thread: str) -> Json:
                                                   "events": [], "report": ""})  # fmt: skip
     evs = [{"kind": e.kind, "text": event_text(e)} for e in events_of(str(base))[-DETAIL_EVENTS:]]
     report = report_of(base)
+    test = ""
+    output = Path(f"{base}.accept")
+    if w["rc"] is not None and not output.is_symlink():
+        test = "\n".join(read_tail(output, REPORT_MAX * 4).rstrip().splitlines()[-20:])
     lines = [f"{w['name']} {w['role']} {w['provider']}/{w['model']} {w['state']} {w['elapsed']}s"]
     lines += [f"{e['kind']}: {e['text']}".rstrip(": ") for e in evs]
     if report:
         lines += ["", report]
-    return reply("\n".join(lines), {"ok": True, "message": "", "worker": w, "events": evs, "report": report})
+    if test:
+        lines += ["", "Acceptance output", test]
+    return reply(
+        "\n".join(lines), {"ok": True, "message": "", "worker": w, "events": evs, "report": report, "test": test}
+    )
 
 
 def kill_refusal(run: str, base: Path) -> tuple[int, str]:
@@ -745,6 +764,14 @@ def main(argv: Sequence[str]) -> int:
     # Claude Code starts one server per session and names the session in env, not in _meta. Opt-in: a Codex
     # server started from a Claude shell inherits that variable too.
     env = {CLAUDE_SESSION: os.environ.get(CLAUDE_SESSION, "")} if "--claude" in argv else {}
+    match argv:
+        case ["--claude", "crew_kill" | "crew_close_ask" as name, run]:
+            result = call_tool({"name": name, "arguments": {"run": run}}, env)
+            action = cast("Json", result["structuredContent"])
+            _ = sys.stdout.write(str(action["message"]) + "\n")
+            return 0 if action["ok"] else 1
+        case _:
+            pass
     for line in sys.stdin:
         if not line.strip():
             continue

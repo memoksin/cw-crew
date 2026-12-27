@@ -602,14 +602,15 @@ COMMANDS: Final[dict[str, str]] = {
         "example:\n  cwshunt src/big.py <<< 'Which function parses the config?'\n" + _SEE.format("config")
     ),
     "cwwake": (
-        "usage: cwwake --hook < PostToolUse or Stop event\n\n"
+        "usage: cwwake --hook [--claude] < PostToolUse or Stop event\n\n"
         "The async PostToolUse hook watches a detached cwgo launch for up to one hour. It sends a short "
         "context update for the first matching completion and leaves the report for cwwait. It cannot "
         "wake an idle thread.\n\n"
-        "The Codex plugin's Stop hook: when a worker this lead started has finished and was not reported, it blocks "
+        "When a worker finishes with an unread report, the Claude Code and Codex Stop hooks block "
         "the stop once with a reason naming the worker and `cwwait`, so the lead continues. Never blocks inside a "
         "Stop continuation, while workers only run, or twice for one worker (NAME.woke); any error prints {}.\n\n"
         "options:\n  --hook       read an event on stdin, print context, a Stop decision or {}\n"
+        "  --claude     check the Claude session instead of the Codex thread\n"
         "  -h, --help   this text\n\n"
         "exit codes: 0, 2 usage\nfiles: reads $CW_FLEET/NAME.{err,pid,seen}, the run's .meta; writes NAME.woke\n\n"
         'example:\n  echo \'{"cwd": "."}\' | cwwake --hook\n' + _SEE.format("fleet")
@@ -618,7 +619,7 @@ COMMANDS: Final[dict[str, str]] = {
         "usage: cwboard [--claude]\n\n"
         "MCP server (stdio, newline-delimited JSON-RPC) of the Codex plugin: tool crew_board opens the live crew "
         "board in the Codex app, crew_panel serves it for T3 Code's browser, crew_status lists the workers, "
-        "crew_detail shows one worker's steps and report, "
+        "crew_detail shows steps, report and acceptance output, "
         "crew_kill stops one live cw worker, crew_close_ask closes its open ask. The app starts it from "
         "codex/mcp.json. The Claude Code plugin starts it with --claude, for hosts that draw MCP Apps (T3 Code).\n\n"
         "options:\n  --claude     the lead is $CLAUDE_CODE_SESSION_ID when the host sends no threadId\n"

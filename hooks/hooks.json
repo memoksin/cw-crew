@@ -10,6 +10,21 @@
         "matcher": "Bash",
         "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/cwtestreview\" --hook", "timeout": 10 }]
       }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/cwwake\" --hook --claude", "async": true, "timeout": 3660 }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/cwwake\" --hook --claude", "timeout": 10 }
+        ]
+      }
     ]
   }
 }

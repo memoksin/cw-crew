@@ -35,7 +35,7 @@ const DAY = 86_400_000
 const STALE_MS = 90_000
 const DIED = 137
 // The files of a run poll() looks at; the rest are read by name when needed.
-const WATCHED = ['meta', 'events', 'hb', 'done', 'ask', 'jsonl']
+const WATCHED = ['meta', 'events', 'hb', 'done', 'ask', 'jsonl', 'stopped']
 const slots = atom({ plugin: 'cw-crew', key: 'slots' } as const, 0)
 const selected = atom({ plugin: 'cw-crew', key: 'selected' } as const, '')
 const tab = atom({ plugin: 'cw-crew', key: 'tab' } as const, 'notes' as Tab)
@@ -91,6 +91,7 @@ let svgKick = 0
 const pngs = new Map<string, string>()
 // Detail view: the open worker's live notes (its assistant text) and final report, refreshed by poll().
 let selKey = ''
+let armed: { run: string; until: number } | undefined
 let detail: {
   key: string
   size: number
@@ -133,6 +134,7 @@ async function currentSession($: EngineInterface) {
 // /clear changes the id without firing session.start. A resume must rebuild from its own logs.
 async function switchSession($: EngineInterface, sid: string) {
   if (sid === session) return
+  armed = undefined
   session = sid
   metas = new Map()
   runs = new Map()
@@ -205,6 +207,7 @@ async function poll($: EngineInterface) {
         continue
       }
       const ev = byName.get(`${id}.events`)
+      const stopped = byName.get(`${id}.stopped`)
       const done = byName.get(`${id}.done`)
       const code = done && (await readText($, done.name))?.trim()
       const rc = code && /^\d+$/.test(code) && Number(code) <= 255 ? Number(code) : undefined
@@ -214,7 +217,9 @@ async function poll($: EngineInterface) {
       if (ev && (ev.size !== run.size || rc !== undefined)) {
         next = { ...next, events: parseEvents((await readText($, ev.name)) ?? ''), size: ev.size }
       }
-      if (done && rc !== undefined) {
+      if (stopped && rc !== 0) {
+        next = { ...next, rc: DIED, doneAt: stopped.mtimeMs, final: true }
+      } else if (done && rc !== undefined) {
         const question = byName.has(`${id}.ask`) ? (await readText($, `${id}.ask`))?.trim() : undefined
         next = { ...next, rc, doneAt: done.mtimeMs, question, final: true }
       } else {
@@ -353,7 +358,29 @@ async function refreshDetail($: EngineInterface, all: Worker[], byName: Map<stri
   $.ui.invalidate('ui.render')
 }
 
+async function paneAction($: EngineInterface, owner: string, run: string, action: 'crew_kill' | 'crew_close_ask') {
+  if (!owner || owner !== session || owner !== (await currentSession($)) || !runs.has(run)) return
+  if (action === 'crew_kill') {
+    const now = await $.clock.now()
+    if (armed?.run !== run || now > armed.until) {
+      armed = { run, until: now + 3000 }
+      await $.ui.toast('Click Stop again within 3 seconds to confirm.')
+      return
+    }
+    armed = undefined
+  }
+  try {
+    const result = await $.process.run(['sh', `${$.plugin.root}/bin/cwboard`, '--claude', action, run], {
+      env: { CLAUDE_CODE_SESSION_ID: owner },
+    })
+    if (owner === session) await $.ui.toast(result.stdout.trim() || result.stderr.trim() || 'Worker action failed.')
+  } catch {
+    if (owner === session) await $.ui.toast('Worker action failed.')
+  }
+}
+
 function openDetail($: EngineInterface, key: string) {
+  armed = undefined
   selKey = key
   detail = { key: '', size: -1, notes: [] }
   mounted = undefined
@@ -728,7 +755,11 @@ export const register: Register = (on) => {
       const failing = workers.filter((w) => w.state === 'failed').length
       const at = workers.indexOf(open)
       const nextAsk = [...workers.slice(at + 1), ...workers.slice(0, at)].find((w) => w.state === 'ask')
-      const resume = open.sid ? `cw ${open.role} -r ${open.sid}` : ''
+      const owner = session
+      const run = open.runIds.at(-1)
+      const resume = /^[A-Za-z0-9._][A-Za-z0-9._-]*$/.test(open.sid) ? `cw ${open.role} -r ${open.sid}` : ''
+      const answer =
+        open.question && !open.question.startsWith('PERMISSION:') && resume ? `Answer worker ${open.name} (sid ${open.sid}): ` : ''
       return (
         <Box flexDirection="column" backgroundColor={css(PANE_BG)} gap={1}>
           <Box flexDirection="row" gap={1} paddingX={1}>
@@ -743,6 +774,28 @@ export const register: Register = (on) => {
             >
               ‹ back
             </Button>
+            {run && isActive(open) && (
+              <Button key="stop" onPress={() => void paneAction($, owner, run, 'crew_kill')}>
+                Stop
+              </Button>
+            )}
+            {run && open.question && (
+              <Button key="dismiss" onPress={() => void paneAction($, owner, run, 'crew_close_ask')}>
+                Dismiss
+              </Button>
+            )}
+            {answer && (
+              <Button
+                key="answer"
+                onPress={(p) =>
+                  void $.ui.copy({ text: answer, surface: p.surface }).then((r) => {
+                    $.ui.toast(r.isCopied ? 'Paste into chat and add your answer.' : 'Could not copy.')
+                  })
+                }
+              >
+                Copy reply
+              </Button>
+            )}
             {resume && (
               <Button
                 key="copy"
