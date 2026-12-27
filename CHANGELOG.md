@@ -4,6 +4,8 @@ See [GitHub Releases](https://github.com/memoksin/cw-crew/releases) for v0.26.0 
 
 ## Unreleased
 
+- The Crew board ignores late refreshes, keeps keyboard focus during card updates and wraps long status text. The standalone panel now labels answers as copies for chat.
+
 - In T3 Code, Claude Code and Codex leads open a dedicated Crew tab for the first worker. Each thread gets its own live board.
 - Claude subscription workers now request a five-minute prompt cache by default. An explicit `CLAUDE_CODE_PROMPT_CACHE_TTL` still takes precedence.
 
