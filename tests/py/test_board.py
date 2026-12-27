@@ -338,7 +338,7 @@ def test_tools_list_has_the_three_actions_with_schemas_and_annotations(env: Env)
     tools = {
         cast("str", t["name"]): t for t in cast("list[Json]", result(talk(env, [req(1, "tools/list")])[0])["tools"])
     }
-    assert set(tools) == {"crew_board", "crew_status", "crew_detail", "crew_kill", "crew_close_ask"}
+    assert set(tools) == {"crew_board", "crew_panel", "crew_status", "crew_detail", "crew_kill", "crew_close_ask"}
     for name in ("crew_detail", "crew_kill", "crew_close_ask"):
         schema = cast("Json", tools[name]["inputSchema"])
         assert schema["required"] == ["run"]

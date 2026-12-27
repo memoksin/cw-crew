@@ -1,6 +1,6 @@
 """cwboard: stdio MCP server of the crew board, for the Codex app and (--claude) Claude Code hosts like T3 Code.
 
-`crew_board` opens the board widget, `crew_status` lists the workers. `crew_panel` (--claude) serves the same page
+`crew_board` opens the board widget, `crew_status` lists the workers. `crew_panel` serves the same page
 on loopback for a host that has a side browser but no docked widget.
 """
 
@@ -78,6 +78,17 @@ RUN_ARG: Final[Json] = {
 }
 TOOLS: Final[tuple[Json, ...]] = (
     {
+        "name": "crew_panel",
+        "title": "Crew side panel",
+        "description": (
+            "In T3 Code, call once when the first cw worker starts, then pass target to preview_open "
+            "with open=true and reuseExistingTab=false. The live board refreshes itself. "
+            "Reuse that tab for later workers. Outside T3 Code use crew_board."
+        ),
+        "inputSchema": NO_ARGS,
+        "annotations": {"readOnlyHint": True},
+    },
+    {
         "name": "crew_board",
         "title": "Crew board",
         "description": (
@@ -118,17 +129,6 @@ TOOLS: Final[tuple[Json, ...]] = (
         "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
     },
 )
-PANEL_TOOL: Final[Json] = {
-    "name": "crew_panel",
-    "title": "Crew side panel",
-    "description": (
-        "Serve this thread's live board on a local port, for the host's side browser. Returns the address to open. "
-        "In T3 Code use this instead of crew_board, which draws the board inside the chat and scrolls away. "
-        "The page refreshes itself, so open it once per thread; again only when the user asks or the page is dead."
-    ),
-    "inputSchema": NO_ARGS,
-    "annotations": {"readOnlyHint": True},
-}
 BODY_MAX: Final = 64 * 1024
 TOOL_NAMES: Final = frozenset(str(t["name"]) for t in TOOLS)
 
@@ -580,8 +580,6 @@ TOOL_FNS: Final[dict[str, Callable[[Json, str], Json]]] = {
 
 def call_tool(params: Json, env: Mapping[str, str]) -> Json:
     name = params.get("name")
-    if name == PANEL_TOOL["name"] and CLAUDE_SESSION in env:
-        return panel_result(env)
     if name not in TOOL_NAMES:
         raise RpcError(INVALID_PARAMS, f"unknown tool: {name}")
     # A server may serve several leads. Only the host binds a call to a thread.
@@ -590,6 +588,8 @@ def call_tool(params: Json, env: Mapping[str, str]) -> Json:
     if sid is None:
         sid = env.get(CLAUDE_SESSION)
     thread = sid if isinstance(sid, str) and config.safe_session_id(sid) else ""
+    if name == "crew_panel":
+        return panel_result(thread)
     fn = TOOL_FNS.get(str(name))
     if fn is None:
         return status_result(thread)
@@ -621,7 +621,7 @@ def page() -> str:
     return read(HTML).replace('"__CREW_SPRITES__"', sprites())
 
 
-def panel_call(raw: bytes, env: Mapping[str, str]) -> Json | None:
+def panel_call(raw: bytes, thread: str) -> Json | None:
     try:
         value = cast("object", json.loads(raw))
     except ValueError:
@@ -630,11 +630,12 @@ def panel_call(raw: bytes, env: Mapping[str, str]) -> Json | None:
         return None
     msg = cast("Json", value)
     params = msg.get("params")
-    kept = {k: v for k, v in cast("Json", params).items() if k != "_meta"} if isinstance(params, dict) else {}
-    return handle({**msg, "params": kept}, env)  # `_meta` could name another lead's thread
+    kept = dict(cast("Json", params)) if isinstance(params, dict) else {}
+    kept["_meta"] = {"threadId": thread}  # The browser cannot choose another lead.
+    return handle({**msg, "params": kept}, {})
 
 
-def panel_handler(token: str, env: Mapping[str, str]) -> type[http.server.BaseHTTPRequestHandler]:
+def panel_handler(token: str, thread: str) -> type[http.server.BaseHTTPRequestHandler]:
     """The board page at /<token>/ and its tool calls at /<token>/rpc. The token is the only key: other local
     processes and web pages can reach the port, and the page can stop workers."""
 
@@ -667,7 +668,7 @@ def panel_handler(token: str, env: Mapping[str, str]) -> type[http.server.BaseHT
                 return
             size = self.headers.get("Content-Length", "")
             raw = self.rfile.read(int(size)) if size.isdecimal() and int(size) <= BODY_MAX else b""
-            reply = panel_call(raw, env)
+            reply = panel_call(raw, thread)
             if reply is None:
                 self.send_error(HTTPStatus.BAD_REQUEST)
                 return
@@ -679,23 +680,20 @@ def panel_handler(token: str, env: Mapping[str, str]) -> type[http.server.BaseHT
 _PANEL: dict[str, tuple[int, str]] = {}  # session -> (port, path): one server per lead, for the life of this process
 
 
-def panel_result(env: Mapping[str, str]) -> Json:
-    session = env[CLAUDE_SESSION]
-    if not config.safe_session_id(session):
-        return reply("Missing host thread ID.", {"ok": False, "message": "Missing host thread ID."})
+def panel_result(session: str) -> Json:
+    if not session:
+        return refuse("Missing host thread ID.")
     if session not in _PANEL:
         token = secrets.token_urlsafe(24)
         # HTTPServer performs a blocking reverse DNS lookup even for a numeric loopback address.
-        server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), panel_handler(token, env))
+        server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), panel_handler(token, session))
         server.daemon_threads = True
         threading.Thread(target=server.serve_forever, daemon=True).start()
         _PANEL[session] = (cast("int", server.socket.getsockname()[1]), f"/{token}/")
     port, path = _PANEL[session]
-    text = (
-        f"Board: http://127.0.0.1:{port}{path}\n"
-        f'In T3 Code open it with preview_open: target {{"kind": "environment-port", "port": {port}, "path": "{path}"}}'
-    )
-    return reply(text, {"ok": True, "port": port, "path": path})
+    target = {"kind": "environment-port", "port": port, "path": path}
+    text = f"In T3 Code call preview_open with open=true, reuseExistingTab=false and target {json.dumps(target)}"
+    return reply(text, {"ok": True, "port": port, "path": path, "target": target})
 
 
 def read_resource(params: Json, _env: Mapping[str, str]) -> Json:
@@ -711,7 +709,7 @@ def list_resources(_params: Json, _env: Mapping[str, str]) -> Json:
 METHODS: Final[dict[str, Callable[[Json, Mapping[str, str]], Json]]] = {
     "initialize": initialize,
     "ping": lambda _p, _e: {},
-    "tools/list": lambda _p, e: {"tools": [*TOOLS, PANEL_TOOL] if CLAUDE_SESSION in e else list(TOOLS)},
+    "tools/list": lambda _p, _e: {"tools": list(TOOLS)},
     "tools/call": call_tool,
     "resources/list": list_resources,
     "resources/read": read_resource,

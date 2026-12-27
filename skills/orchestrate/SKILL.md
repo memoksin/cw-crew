@@ -7,6 +7,17 @@ description: The lead (Opus in Claude Code, GPT in Codex) orchestrates lean head
 
 Opus = lead (in Codex: the GPT model; read `references/codex.md` first). Plans, writes task specs, runs workers, verifies, asks for fixes, integrates. Workers are `claude -p` processes started by `cw`. Never use the Agent tool (subagents): each one starts with a ~25–42k token context.
 
+## T3 Code crew panel
+
+For both Claude Code and Codex leads in T3 Code, open the panel automatically on the first worker in a thread. For a blocking `cw` call, open it just before launch. For background workers, open it immediately after launch, before waiting.
+
+1. Call T3's `preview_status` and `cw-crew-board`'s `crew_panel`. If this thread already has a tab for the returned path, keep it.
+2. Otherwise call T3's `preview_open` with the returned `target`, `open: true`, `reuseExistingTab: false`. Leave this dedicated tab open. Use separate tabs for browser work.
+3. If `visible` is false, check `preview_status` for that tab after it loads. If still hidden, tell the user to select Crew in the thread's browser panel. Never paste the private URL in chat.
+4. Use `crew_status` for later workers. Do not reopen on every batch or after the user closes it. Reopen on request or if the server restarted.
+
+If the panel tools are missing or fail, call `crew_board` once for the inline widget. If unavailable, use `cwls`.
+
 ## Roles
 
 | Role | Tools | Use for |
@@ -144,8 +155,6 @@ cwopen -x NAME  # close a request you settled without a resume (did it yourself,
 
 - Run every `cwgo` as its own Bash call with `run_in_background: true`, one call per worker (a loop in one call runs them one after another). The harness then notifies you when that worker finishes or asks. There is no waiter to restart, so no question is missed.
 - A notification with `OPEN REQUEST` (or a `cwwait` one listing open requests) comes first: answer and resume, or `cwopen -x NAME`. Never leave one open: the pane keeps the hand up.
-
-- In T3 Code (you have `mcp__t3-code__*` tools) the crew pane is not drawn. After you start the first worker, once per thread: call the `cw-crew-board` server's `crew_panel` tool, then `mcp__t3-code__preview_open` with the `target` it returns. The user's crew board then floats over the chat or sits in the right panel, and updates itself. Leave that tab open and do not automate it; use another tab for your own browser work. Open it again only when the user asks or the page is dead. No `preview_open`, or it fails: call `crew_board` once instead (a board in the chat). Neither tool: carry on with `cwls`.
 - The fleet dir is `$CW_FLEET`, default `~/.claude/cw-runs/fleet/<repo>`. It holds NAME.task/.out/.err/.pid/.seen.
 - Shared spec parts (project facts, phase brief) live in reusable files. Pass them before the task file.
 

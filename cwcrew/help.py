@@ -617,7 +617,8 @@ COMMANDS: Final[dict[str, str]] = {
     "cwboard": (
         "usage: cwboard [--claude]\n\n"
         "MCP server (stdio, newline-delimited JSON-RPC) of the Codex plugin: tool crew_board opens the live crew "
-        "board in the Codex app, crew_status lists the workers, crew_detail shows one worker's steps and report, "
+        "board in the Codex app, crew_panel serves it for T3 Code's browser, crew_status lists the workers, "
+        "crew_detail shows one worker's steps and report, "
         "crew_kill stops one live cw worker, crew_close_ask closes its open ask. The app starts it from "
         "codex/mcp.json. The Claude Code plugin starts it with --claude, for hosts that draw MCP Apps (T3 Code).\n\n"
         "options:\n  --claude     the lead is $CLAUDE_CODE_SESSION_ID when the host sends no threadId\n"

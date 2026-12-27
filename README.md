@@ -174,9 +174,9 @@ Claude Code opens the pane on the first active worker in this session. Use `/cre
 
 ### T3 Code
 
-T3 Code runs the plugin but does not draw Claude Code panes. There the lead opens the [crew board](#codex-board) in T3 Code's browser panel instead, after the first worker or when you ask for the crew board.
+In T3 Code, the `orchestrate` skill tells both Claude Code and Codex leads to open the [crew board](#codex-board) in a dedicated browser tab when the first worker starts. Later workers appear in the same tab. Running `cw` directly in a terminal does not open a browser.
 
-- It first floats over the chat and shows how many workers run. Its `Open in right panel` button docks it beside the chat; closing the panel floats it again. This needs `Auto-show floating preview` (T3 Code settings, on by default).
+- Enable `Auto-show floating preview` in T3 Code for the floating view. T3 controls whether the tab is visible. If hidden, select Crew in the thread's browser panel. Choose `Open in right panel` to dock it.
 - `crew_panel` serves the page on `127.0.0.1`, on a random port behind a random path, while the thread's agent session runs. After a restart ask the lead to open it again.
 - In the panel `Stop` asks for a second click. An answer is copied to the clipboard: paste it into the chat.
 - Without agent browser access the lead calls `crew_board`: the same board in the chat, under one message. It needs Claude Code 2.1.301 or later, and T3 Code asks before `Stop`, `Close ask` or an answer goes through.
@@ -201,6 +201,7 @@ Ask the lead to use workers or invoke `$orchestrate`.
 The plugin's MCP server `cwboard` (`codex/mcp.json`, `bin/cwboard`) serves the board. Tools:
 
 - `crew_board`: the live widget of worker cards (inline, fullscreen or picture-in-picture), polled every second. It shows the lead thread's running count, each worker's model, role, elapsed time and current action.
+- `crew_panel`: the same board in [T3 Code](#t3-code), with a separate local address per thread.
 - `crew_status`: the same list as data, with running and waiting counts in the text summary.
 - `crew_detail`: events and the report tail of one worker; click a card.
 - `crew_kill`: stops one worker.
