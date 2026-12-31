@@ -20,6 +20,19 @@ if TYPE_CHECKING:
 
 CLEAN = "DONE review: clean"
 BLOCK = "DONE review: 1 blocker, 0 suggest\nBLOCKER [Important] tests/test_a.py:2 - assert weakened; restore it"
+TWO = (
+    "DONE review: 2 blockers, 0 suggest\n"
+    "BLOCKER [Important] tests/test_a.py:1 - missing f check\n"
+    "BLOCKER [Important] tests/test_a.py:2 - missing g check"
+)
+MIXED = (
+    "DONE review: 2 blockers, 0 suggest\n"
+    "PRIOR tests/test_a.py:1 - fixed\n"
+    "PRIOR tests/test_a.py:2 - still open\n"
+    "BLOCKER [Important] tests/test_a.py:2 - g still unchecked\n"
+    "BLOCKER [Important] tests/test_a.py:3 - tautology"
+)
+RESOLVED = "PRIOR tests/test_a.py:1 - fixed\nPRIOR tests/test_a.py:2 - fixed"
 # a child Python needs the OS env (Windows: SYSTEMROOT); no CW_* setting of the machine running the tests
 CHILD_ENV = {k: v for k, v in os.environ.items() if not k.startswith("CW_")}
 GIT_ENV = {
@@ -292,6 +305,92 @@ def test_fix_regression_becomes_the_next_blocker(
     assert testreview.main([]) == 0
     assert "does not call f" in reviewer.calls[-1][1]
     assert "assert weakened" not in reviewer.calls[-1][1]
+
+
+@pytest.fixture
+def blocked_pair(repo: Path, logs: Path, reviewer: FakeReviewer, monkeypatch: pytest.MonkeyPatch) -> str:
+    _ = logs
+    monkeypatch.chdir(repo)
+    commit(repo, "tests/test_a.py", "f()\ng()\n")
+    first = git(repo, "rev-parse", "HEAD").strip()
+    reviewer.answer = (0, TWO)
+    assert testreview.main([]) == 1
+    commit(repo, "tests/test_a.py", "assert f() == 1\ng()\nassert True\n")
+    return first
+
+
+def test_mixed_review_advances_only_to_the_last_reviewed_fix(
+    repo: Path, logs: Path, reviewer: FakeReviewer, blocked_pair: str
+) -> None:
+    second = git(repo, "rev-parse", "HEAD").strip()
+    reviewer.answer = (0, MIXED)
+    assert testreview.main([]) == 1
+    assert pair(reviewer.calls[-1][0], "-B") == [blocked_pair]
+    assert testreview.main([]) == 1
+    assert len(reviewer.calls) == 2  # noqa: PLR2004 - unchanged blocked HEAD is cached
+    assert not markers(logs)
+    assert testreview.decide(push_event(repo), hook_env(logs)) is not None
+
+    commit(repo, "tests/test_a.py", "assert f() == 1\nassert g() == 2\n")
+    reviewer.answer = (0, CLEAN + "\nPRIOR tests/test_a.py:2 - fixed\nPRIOR tests/test_a.py:3 - fixed")
+    assert testreview.main([]) == 0
+    args, task = reviewer.calls[-1]
+    assert pair(args, "-B") == [second]
+    assert "missing f check" not in task
+    assert "g still unchecked" in task
+    assert "tautology" in task
+    assert testreview.decide(push_event(repo), hook_env(logs)) is None
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        (1, MIXED),
+        (0, MIXED.replace("PRIOR tests/test_a.py:1 - fixed\n", "")),
+        (0, MIXED + "\nPRIOR tests/test_a.py:2 - still open"),
+        (0, MIXED.replace("PRIOR tests/test_a.py:2", "PRIOR tests/test_a.py:4")),
+        (0, MIXED.replace("py:2 - g", "py:4 - g")),
+        (0, MIXED.replace("still open", "fixed")),
+        (0, MIXED.replace("2 blockers", "3 blockers")),
+        (0, MIXED.replace("py:3 - tautology", "py:3")),
+        (0, MIXED.replace("0 suggest", "1 suggest")),
+        (0, MIXED + "\nBLOCKED missing context"),
+        (0, MIXED + "\nQUESTION: intended?"),
+        (0, MIXED + "\n" + CLEAN),
+        (0, CLEAN + "\n" + RESOLVED + "\nDONE review: 1 blocker, 0 suggest"),
+        (0, "DONE review: 0 blocker, incomplete\n" + RESOLVED),
+    ],
+)
+def test_incomplete_followup_keeps_the_previous_diff_and_findings(
+    repo: Path, logs: Path, reviewer: FakeReviewer, blocked_pair: str, answer: tuple[int, str]
+) -> None:
+    reviewer.answer = answer
+    assert testreview.main([]) == 1
+    assert not markers(logs)
+    assert testreview.decide(push_event(repo), hook_env(logs)) is not None
+    commit(repo, "tests/test_a.py", "assert f() == 1\nassert g() == 2\n")
+    reviewer.answer = (0, CLEAN + "\n" + RESOLVED)
+    assert testreview.main([]) == 0
+    args, task = reviewer.calls[-1]
+    assert pair(args, "-B") == [blocked_pair]
+    assert "missing f check" in task
+    assert "missing g check" in task
+
+
+@pytest.mark.parametrize("reply", [CLEAN, BLOCK])
+def test_dirty_tree_gets_a_full_review_without_advancing(
+    repo: Path, logs: Path, reviewer: FakeReviewer, blocked_pair: str, reply: str
+) -> None:
+    dirty = repo / "untracked"
+    _ = dirty.write_text("pending", encoding="utf-8")
+    reviewer.answer = (0, reply)
+    assert testreview.main([]) == 1
+    assert pair(reviewer.calls[-1][0], "-B") == ["@{u}"]
+    assert not markers(logs)
+    dirty.unlink()
+    reviewer.answer = (0, MIXED)
+    assert testreview.main([]) == 1
+    assert pair(reviewer.calls[-1][0], "-B") == [blocked_pair]
 
 
 def test_head_change_during_review_cannot_authorize_push(
