@@ -152,6 +152,7 @@ def test_clean_or_suggest_only_passes(report: str) -> None:
         (0, BLOCK),
         (0, "BLOCKED no diff"),
         (1, CLEAN),
+        (0, CLEAN + "\nBLOCKER [Important] x:1 - incorrect summary"),
         (0, ""),
         (0, f"{CLEAN}\nQUESTION: is the timeout change intended?"),
         (0, "DONE review: 10 blocker, 0 suggest"),
@@ -199,6 +200,111 @@ def test_blocked_review_fails_and_writes_no_marker(
     reviewer.answer = (0, BLOCK)
     assert testreview.main([]) == 1
     assert "assert weakened" in capsys.readouterr().out
+    assert testreview.main([]) == 1
+    assert "unchanged blocked commit" in capsys.readouterr().err
+    assert len(reviewer.calls) == 1
+    assert markers(logs) == []
+
+
+def test_followup_reviews_the_fix_but_marks_the_whole_diff(
+    repo: Path, logs: Path, reviewer: FakeReviewer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(repo)
+    commit(repo, "tests/test_a.py", "def test_f():\n    pass\n")
+    first = git(repo, "rev-parse", "HEAD").strip()
+    reviewer.answer = (0, BLOCK)
+    assert testreview.main([]) == 1
+    assert pair(reviewer.calls[0][0], "-B") == ["@{u}"]
+    commit(repo, "tests/test_a.py", "def test_f():\n    assert f() == 1  # restored\n")
+    reviewer.answer = (0, CLEAN + "\nPRIOR tests/test_a.py:2 - fixed")
+    assert testreview.main([]) == 0
+    args, task = reviewer.calls[-1]
+    assert pair(args, "-B") == [first]
+    assert "<prior-findings>" in task
+    assert "assert weakened" in task
+    assert "regressions" in task
+    assert testreview.decide(push_event(repo), hook_env(logs)) is None
+    assert len(markers(logs)) == 1
+    assert testreview.main([]) == 0
+    assert len(reviewer.calls) == 2  # noqa: PLR2004 - one full review, one follow-up
+
+
+@pytest.mark.parametrize(
+    "reply", [CLEAN, CLEAN + "\nPRIOR tests/test_a.py:2 - still open", CLEAN + "\nPRIOR a:1 - fixed"]
+)
+def test_followup_needs_explicit_resolution(
+    repo: Path, logs: Path, reviewer: FakeReviewer, monkeypatch: pytest.MonkeyPatch, reply: str
+) -> None:
+    monkeypatch.chdir(repo)
+    commit(repo, "tests/test_a.py", "pass\n")
+    reviewer.answer = (0, BLOCK)
+    assert testreview.main([]) == 1
+    commit(repo, "tests/test_a.py", "assert f() == 1\n")
+    reviewer.answer = (0, reply)
+    assert testreview.main([]) == 1
+    assert markers(logs) == []
+    assert testreview.decide(push_event(repo), hook_env(logs)) is not None
+
+
+@pytest.mark.parametrize("change", ["new_file", "new_base", "new_spec", "bad_report", "unrelated_branch"])
+def test_changed_scope_requires_full_review(
+    repo: Path, logs: Path, reviewer: FakeReviewer, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    monkeypatch.chdir(repo)
+    spec = logs.parent / "spec.md"
+    _ = spec.write_text("original", encoding="utf-8")
+    args = ["-f", str(spec)]
+    commit(repo, "tests/test_a.py", "pass\n")
+    reviewer.answer = (0, BLOCK if change != "bad_report" else "DONE review: 1 blocker, 0 suggest")
+    assert testreview.main(args) == 1
+    if change == "new_spec":
+        _ = spec.write_text("extra requirements", encoding="utf-8")
+    elif change == "new_base":
+        args += ["-B", "HEAD~1"]
+    elif change == "unrelated_branch":
+        _ = git(repo, "checkout", "-qb", "other", "origin/main")
+    commit(repo, "tests/test_b.py" if change == "new_file" else "tests/test_a.py", "assert f() == 2\n")
+    reviewer.answer = (0, CLEAN)
+    assert testreview.main(args) == 0
+    assert pair(reviewer.calls[-1][0], "-B") == ["HEAD~1" if change == "new_base" else "@{u}"]
+    assert "<prior-findings>" not in reviewer.calls[-1][1]
+
+
+def test_fix_regression_becomes_the_next_blocker(
+    repo: Path, logs: Path, reviewer: FakeReviewer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(repo)
+    commit(repo, "tests/test_a.py", "pass\n")
+    reviewer.answer = (0, BLOCK)
+    assert testreview.main([]) == 1
+    commit(repo, "tests/test_a.py", "assert f\n")
+    reviewer.answer = (
+        0,
+        (
+            "DONE review: 1 blocker, 0 suggest\nPRIOR tests/test_a.py:2 - fixed\n"
+            "BLOCKER [Important] tests/test_a.py:1 - does not call f"
+        ),
+    )
+    assert testreview.main([]) == 1
+    assert not markers(logs)
+    commit(repo, "tests/test_a.py", "assert f() == 1\n")
+    reviewer.answer = (0, CLEAN + "\nPRIOR tests/test_a.py:1 - fixed")
+    assert testreview.main([]) == 0
+    assert "does not call f" in reviewer.calls[-1][1]
+    assert "assert weakened" not in reviewer.calls[-1][1]
+
+
+def test_head_change_during_review_cannot_authorize_push(
+    repo: Path, logs: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def move_head(_args: Sequence[str], _task: str, cwd: Path) -> tuple[int, str]:
+        commit(cwd, "app.py", "def f(): return 42\n")
+        return 0, CLEAN
+
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(testreview, "run_review", move_head)
+    commit(repo, "tests/test_a.py", "assert f() == 1\n")
+    assert testreview.main([]) == 1
     assert markers(logs) == []
 
 

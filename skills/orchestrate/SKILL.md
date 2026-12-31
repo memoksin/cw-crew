@@ -180,11 +180,11 @@ cw reviewer <<< "Focus: the migration."                         # uncommitted ch
 - Skip it: one-line fixes, docs, renames, tests-only changes, a diff you read fully in under a minute, and any run whose tests still fail (fix first; review last).
 - Pass the same spec files the coder got, and the rule lists that matter (`specs/security.md`). Expertise goes in spec files, not new roles.
 - Every finding is labeled `[Important]`, `[Nit]` (max 3) or `[Pre-existing]`. Act on Important; take Nits if cheap; Pre-existing goes to the user, not the coder.
-- A second round: pass the first round's findings with `-p file` so the reviewer checks them and does not re-raise them. Stop after 3 rounds and decide yourself.
+- A second round: pass the first round's findings with `-p file` to check only those findings and regressions in their fixes. Stop after 3 rounds and decide yourself.
 - `BLOCKER` → resume the coder with those lines (`-r <sid>`), then verify yourself. Do not re-review a small fix; a second review only when the fix rewrote the change.
 - `SUGGEST` → take what is cheap and right, drop the rest. `UNSURE` → check it yourself before acting.
 - Cost: one reviewer per diff, ~3k cold start plus the diff, usually under 5 turns (limit 20). Never resume a reviewer for a new diff: a fresh one is cheaper and keeps its context clean. Default effort `low`; `-e medium` for a risky diff in strict mode, and always for security or data-loss risk.
-- Test changes: any test change in a CI fix gets `cwtestreview -B @{u}` before `git push`. A hook denies the push until it ran clean; never bypass it (`CW_TEST_REVIEW=0` is the user's switch), revert the test change instead. `cw coder -L` runs the same review on locked tests first; see `cw help tests`.
+- Test changes: any test change in a CI fix gets `cwtestreview -B @{u}` before `git push`. After a block, commit the fixes and repeat the same command once. A focused follow-up checks each blocker and the fix diff. Stop and report remaining blockers. A hook denies the push until it ran clean; never bypass it (`CW_TEST_REVIEW=0` is the user's switch), revert the test change instead. `cw coder -L` runs the same review on locked tests first; see `cw help tests`.
 - Haiku (`CW_REVIEWER_MODEL=haiku`) only for mechanical checks against an explicit list.
 
 ## Cost model (measured)

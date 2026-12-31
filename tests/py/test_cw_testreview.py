@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 import pytest
@@ -81,3 +82,31 @@ def test_bad_reviewer_effort_stops_the_locked_coder_before_any_call(env: Env) ->
     assert r.rc == USAGE
     assert "CW_REVIEWER_EFFORT" in r.err
     assert env.calls() == []
+
+
+@pytest.mark.parametrize("provider", ["claude", "codex"])
+def test_followup_inlines_only_the_fix_and_releases_the_push_gate(env: Env, provider: str) -> None:
+    def review(report: str) -> int:
+        fake = {"CW_PRIORITY": provider, "FAKE_RESULT": report, "FAKE_TXT": json.dumps(report)[1:-1]}
+        return env.run("cwtestreview", "-B", "base", env=fake).rc
+
+    env.git("branch", "base")
+    env.git("branch", "--set-upstream-to=base", "main")
+    setup(env)
+    env.git("add", "tests")
+    env.git("commit", "-qm", "add tests")
+    assert review(BLOCK) == FAIL
+    key = "prompt" if provider == "claude" else "cxprompt"
+    assert "+++ b/tests/t2.txt" in env.read(key)
+    write(env.repo / "tests" / "t1.txt", "assert f() == 1\n")
+    env.git("commit", "-am", "assert result")
+    event = json.dumps({"cwd": str(env.repo), "tool_input": {"command": "git push"}})
+    assert "deny" in env.run("cwtestreview", "--hook", stdin=event).out
+    assert review("DONE review: clean\nPRIOR tests/t1.txt:1 - fixed") == OK
+    prompt = env.read(key)
+    assert "checks nothing" in prompt
+    assert "+assert f() == 1" in prompt
+    assert "+++ b/tests/t2.txt" not in prompt
+    hook = env.run("cwtestreview", "--hook", stdin=event)
+    assert hook.rc == OK
+    assert hook.out == ""

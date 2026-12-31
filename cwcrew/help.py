@@ -353,6 +353,12 @@ an explained behavior change in the code diff is fine.
 Gate 1, git push: the plugin's PreToolUse hook denies `git push` while the
 committed test changes since the upstream have no clean review. Run
 `cwtestreview -B @{u}`, fix or revert what it blocks, run it again, push.
+After a blocked review, commit the fixes and repeat the same command.
+On a clean branch, cw saves complete blocker reports in $CW_LOG_DIR/test-blockers.
+A descendant that changes only previously reviewed paths gets a focused check
+of the blockers and any regressions in the fixes. Each prior location needs
+an explicit fixed verdict. An unchanged blocked commit reuses the refusal.
+New paths, a changed merge base or specs, and incomplete history get a full review.
 Gate 2, cw coder -L PATH: before the coder starts (not on -r, not on -n), the
 locked files get the same review with the coder's task as context. Not clean:
 the report is printed and the coder does not start; fix the tests, run again.
@@ -579,7 +585,8 @@ COMMANDS: Final[dict[str, str]] = {
         "usage: cwtestreview [-B REF] [-f FILE]... [PATH...]\n       cwtestreview --hook < PreToolUse event\n\n"
         "A fresh reviewer checks test changes (see: cw help tests). No PATH: the test files changed since the merge "
         "base with REF (default @{u}). PATH...: those test files or dirs as they are on disk. A clean report writes "
-        "a marker, so the same changes are reviewed once. --hook is the plugin's PreToolUse hook: it denies "
+        "a marker, so the same changes are reviewed once. Commit fixes and repeat the command for a focused "
+        "follow-up (see: cw help tests). --hook is the plugin's PreToolUse hook: it denies "
         "`git push` while committed test changes have no clean review.\n\n"
         "options:\n  -B REF       base of the diff (default @{u})\n"
         "  -f FILE      spec file the reviewer reads too (repeatable)\n"
