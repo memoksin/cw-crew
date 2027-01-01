@@ -34,7 +34,10 @@ def run_cw(env: Env, *args: str, extra: dict[str, str] | None = None, cwd: Path 
 
 
 def agy_args(env: Env) -> list[str]:
-    return env.read("agyargs").splitlines()
+    args = env.read("agyargs").splitlines()
+    assert "--dangerously-skip-permissions" not in args
+    assert args[args.index("--mode") + 1] == "auto"
+    return args
 
 
 def test_scout_runs_hydrogen_in_the_box_with_quota_and_contract_2_in_meta(env: Env) -> None:

@@ -234,7 +234,7 @@ cw reviewer <<< "Focus: the migration."                         # uncommitted ch
 
 ## Permission hierarchy (rc=4): worker → lead → user
 
-Only the lead may run in bypass mode. Workers run in auto mode and never decide risky actions alone.
+Use auto mode where supported. Never bypass permissions. Keep read-only roles and sandbox restrictions intact.
 
 - Three tiers in `cw` (coder):
   - Hard deny, never grantable: git commit/push/reset/clean/merge/cherry-pick/revert/am/pull, `rm -rf`, pkill/killall/`kill -1`/`kill 0`, shutdown/reboot, diskutil, dd, mkfs.
