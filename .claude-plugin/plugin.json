@@ -1,6 +1,6 @@
 {
   "name": "cw-crew",
-  "version": "0.30.1",
+  "version": "0.31.0",
   "description": "Orchestrate lean headless Claude workers (Haiku scouts, Opus coders and reviewers; opt-in Codex tiers) with the cw CLI, and watch them live in a pixel-art side pane",
   "author": {
     "name": "Mehmet Yiğit Keskin"

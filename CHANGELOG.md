@@ -2,7 +2,10 @@
 
 See [GitHub Releases](https://github.com/memoksin/cw-crew/releases) for v0.26.0 and earlier.
 
-## Unreleased
+## 0.31.0 - 2027-01-01
+
+- Antigravity workers use auto mode instead of skipping permission checks. The sandbox and read-only scout restrictions stay in place.
+- Follow-up test reviews focus on unresolved blockers and regressions in the fixes. A mixed verdict advances the review only when it accounts for every previous blocker.
 
 - Coders and reviewers now start on the strongest level without `-M`: `opus` on Claude, `astra` on Codex. Scouts still start on `haiku` / `luna`. Pass `-M sonnet` or `-M haiku` for clearly simple work. This uses more quota per run.
 - A provider without that level runs them at level 2 and keeps its place in your order. `CW_CODER_MODEL` and `CW_REVIEWER_MODEL` keep the role on that model and on level 2; set `CW_CODER_MODEL=sonnet` for the earlier default.
