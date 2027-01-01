@@ -66,11 +66,11 @@ def test_reviewer_inlines_spec_task_and_diff(env: Env) -> None:
     assert "Check the rename." in prompt
 
 
-def test_reviewer_defaults_read_only_sonnet_low_20_turns(env: Env) -> None:
+def test_reviewer_defaults_read_only_opus_low_20_turns(env: Env) -> None:
     dirty(env)
     _ = env.run("cw", "reviewer", stdin="x")
     args = env.args()
-    for want in ("sonnet", "low", "Read,Bash", "dontAsk", "20"):
+    for want in ("opus", "low", "Read,Bash", "dontAsk", "20"):
         assert want in args
     joined = "\n".join(args)
     for tool in ("Edit", "Write", "WebFetch", "WebSearch"):

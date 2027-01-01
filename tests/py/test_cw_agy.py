@@ -100,6 +100,13 @@ def test_level_3_skips_agy(env: Env) -> None:
     assert "opus" in env.args()
 
 
+def test_strong_default_keeps_agy_when_it_is_first(env: Env) -> None:
+    r = run_cw(env, "coder")
+    assert r.rc == OK
+    assert "agy/gemini-4-hydrogen" in r.err
+    assert "skipped agy" not in r.err
+
+
 def test_reviewer_skips_agy(env: Env) -> None:
     write(env.repo / "a.txt", "one\nTHREE\n")
     r = run_cw(env, "reviewer")

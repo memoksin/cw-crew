@@ -19,6 +19,7 @@ pytestmark = [
     pytest.mark.cmd("cw"),
 ]
 SOL = "gpt-6.10-sol"
+ASTRA = "gpt-6.2-astra"
 LUNA = "gpt-6-luna"
 
 
@@ -31,7 +32,7 @@ def test_cw_json_priority_switches_routing_on_like_the_env_var(env: Env) -> None
     project_priority(env, ["codex", "claude"])
     r = env.run("cw", "coder", stdin="x")
     assert r.rc == OK
-    assert SOL in env.read("cxargs")
+    assert ASTRA in env.read("cxargs")
     assert env.args() == []
     assert "cw: provider=codex" in r.err.splitlines()
 
@@ -40,7 +41,7 @@ def test_env_priority_beats_cw_json_priority(env: Env) -> None:
     project_priority(env, ["codex", "claude"])
     r = env.run("cw", "coder", stdin="x", env={"CW_PRIORITY": "claude"})
     assert r.rc == OK
-    assert "sonnet" in env.args()
+    assert "opus" in env.args()
     assert env.read("cxargs") == ""
     assert "cw: provider=claude" in r.err.splitlines()
 
@@ -55,7 +56,7 @@ def test_cw_json_priority_scrubs_the_worker_key_like_the_env_var(env: Env) -> No
 def test_default_order_is_claude_without_a_provider_line(env: Env) -> None:
     r = env.run("cw", "coder", stdin="x")
     assert r.rc == OK
-    assert "sonnet" in env.args()
+    assert "opus" in env.args()
     assert "cw: provider=" not in r.err
 
 
@@ -67,11 +68,11 @@ def test_codex_tiers_off_dash_m_sol_runs_level_2_on_claude(env: Env) -> None:
     assert "codex tiers are off" not in r.err
 
 
-def test_codex_shorthand_defaults_scout_to_luna_and_coder_to_sol(env: Env) -> None:
+def test_codex_shorthand_defaults_scout_to_luna_and_coder_to_astra(env: Env) -> None:
     _ = env.run("cw", "scout", stdin="x", env={"CW_CODEX": "1"})
     assert LUNA in env.read("cxargs")
     _ = env.run("cw", "coder", stdin="x", env={"CW_CODEX": "1"})
-    assert SOL in env.read("cxargs")
+    assert ASTRA in env.read("cxargs")
 
 
 def test_codex_stays_in_use_below_100_percent(env: Env) -> None:

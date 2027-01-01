@@ -7,6 +7,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from cwcrew.failure import Failure
+from cwcrew.profiles import Profile
 from cwcrew.routing import (
     HANDOFF,
     AgyReading,
@@ -449,3 +450,36 @@ def test_property_next_after_never_repeats_a_provider(r: Request, rd: Readings, 
 @given(st.lists(st.sampled_from(ALL), min_size=1, max_size=4))
 def test_property_parse_priority_round_trip(ps: list[Provider]) -> None:
     assert parse_priority(":".join(ps)) == tuple(ps)
+
+
+STRONG = req(level=3, floor=2)
+
+
+def test_strong_default_drops_a_level_before_it_skips_a_provider() -> None:
+    got = decided(choose(replace(STRONG, priority=(Provider.AGY, Provider.CLAUDE)), good_readings()))
+    assert (got.provider, got.level) == (Provider.AGY, 2)
+    assert not got.skipped
+    got = decided(choose(replace(STRONG, priority=(Provider.CLAUDE,)), good_readings()))
+    assert (got.model, got.level) == ("opus", 3)
+
+
+def test_strong_default_is_strong_again_after_a_hop() -> None:
+    got = decided(choose(replace(STRONG, priority=(Provider.AGY, Provider.CLAUDE)), good_readings()))
+    nxt = next_after(got, Failure.LIMIT)
+    assert isinstance(nxt, Decision)
+    assert (nxt.provider, nxt.model) == (Provider.CLAUDE, "opus")
+
+
+def test_strong_default_takes_the_strongest_profile_model_it_may_run() -> None:
+    models = {"2": "mid", "3": "top"}
+    prof = Profile("p", "responses", "https://x.test", "env:K", models, (), {"mid": (1, 1, 1)}, allow_fallback=False)
+    ask = replace(STRONG, priority=(prof,))
+    assert decided(choose(ask, good_readings())).model == "p/top"
+    assert decided(choose(ask, good_readings(need_price=True))).model == "p/mid"
+    none = choose(replace(ask, floor=0), good_readings(need_price=True))
+    assert [k.reason for k in none.skipped] == ["unknown model price"]
+
+
+def test_floor_above_the_level_is_rejected() -> None:
+    with pytest.raises(RoutingError):
+        _ = req(level=1, floor=2)

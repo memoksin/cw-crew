@@ -106,10 +106,10 @@ The `orchestrate` skill guides the lead through delegation and verification. Eac
 | Role | Does | Tools |
 |---|---|---|
 | `scout` | Reads and reports. Claude default `haiku`, effort `low`, timeout 1200 s | read-only; web with `-w` |
-| `coder` | Edits files, runs tests. Claude default `sonnet`, effort `medium`, timeout 3600 s | edits and commands in its work dir or a worktree (`-W`) |
-| `reviewer` | Reads a git diff that `cw` inlines and reports `BLOCKER` / `SUGGEST` lines with file:line. Claude default `sonnet` | read-only, no web |
+| `coder` | Edits files, runs tests. Claude default `opus`, effort `medium`, timeout 3600 s | edits and commands in its work dir or a worktree (`-W`) |
+| `reviewer` | Reads a git diff that `cw` inlines and reports `BLOCKER` / `SUGGEST` lines with file:line. Claude default `opus` | read-only, no web |
 
-- Tiers (`-M`): `haiku`, `sonnet`, `opus` on Claude; `luna`, `sol`, `astra` on Codex; or `1`, `2`, `3`. Pick the lowest that can do the task.
+- Tiers (`-M`): `haiku`, `sonnet`, `opus` on Claude; `luna`, `sol`, `astra` on Codex; or `1`, `2`, `3`. Coders and reviewers default to `3`, scouts to `1`. Pass a lower tier for clearly simple work. Without `-M`, a provider that has no level 3 runs coders and reviewers at level 2.
 - A coder can be checked by an acceptance command (`-T`) and can be locked out of files (`-L`).
 - A worker that needs an answer or a blocked command ends with `QUESTION:` or `PERMISSION:`; resume it with `-r SID`.
 
@@ -239,11 +239,11 @@ List values are separated like `PATH`: `:`, or `;` on Windows.
 
 | Var | Default | What |
 |---|---|---|
-| `CW_SCOUT_MODEL` / `CW_CODER_MODEL` / `CW_REVIEWER_MODEL` | `haiku` / `sonnet` / `sonnet` | CLI aliases resolve to the latest Claude models; full IDs pin a version |
+| `CW_SCOUT_MODEL` / `CW_CODER_MODEL` / `CW_REVIEWER_MODEL` | `haiku` / unset / unset | CLI aliases resolve to the latest Claude models; full IDs pin a version. Unset coders and reviewers run at level 3 (`opus`, `astra`). Setting one makes it that role's level-2 model and keeps the role at level 2 without `-M` on every provider, e.g. `CW_CODER_MODEL=sonnet` to save quota |
 | `CW_SCOUT_EFFORT` / `CW_CODER_EFFORT` / `CW_REVIEWER_EFFORT` | `low` / `medium` / `low` | default effort per role (`low`, `medium`, `high`, `xhigh`, `max`); `-e` and a resumed run's effort win. `cwtestreview` reviews at the higher of `CW_REVIEWER_EFFORT` and `medium` |
 | `CW_TEST_REVIEW` | 1 | `0` = turn off the test review gates (push hook, `cw coder -L`). Environment only: a repo's `cw.json` cannot turn it off |
 | `CW_TEST_PATHS` | `tests/:test/:__tests__/:spec/:test_*:*_test.*:*.test.*:*.spec.*` | list of patterns marking a test file: `dir/` matches any directory segment, a pattern without `/` is a glob on the basename, any other a glob on the whole path. Env or `~/.config/cw-crew/cw.json` only: a repo cannot narrow it |
-| `CW_CODEX` | unset | `0` selects Claude when no order is set. `1` = shorthand for `CW_PRIORITY=codex:claude` when no order is set (scouts run `luna`, coders and reviewers `sol`). **Tasks and the files workers read go to OpenAI** |
+| `CW_CODEX` | unset | `0` selects Claude when no order is set. `1` = shorthand for `CW_PRIORITY=codex:claude` when no order is set (scouts run `luna`, coders and reviewers `astra`). **Tasks and the files workers read go to OpenAI** |
 | `CW_CODEX_MAX` | 100 | percent used (5h or weekly) at which Codex is skipped for the next provider; 100 means use Codex until the limit is fully spent |
 | `CW_PRIORITY` | `codex` in Codex, otherwise `claude` | colon-separated provider order, e.g. `codex:api:claude`, or `priority` (a list) in `cw.json`. cw uses the first available provider |
 | `CW_ROUTING` | unset | JSON object mapping `scout`, `coder` or `reviewer` to provider lists. Example `{"scout":["codex","claude"]}` |

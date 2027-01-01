@@ -37,12 +37,24 @@ def test_scout_unchanged_haiku_low_read_only_40_turns(env: Env) -> None:
     assert "<diff" not in env.prompt()
 
 
-def test_coder_unchanged_sonnet_medium_edits(env: Env) -> None:
+def test_coder_defaults_opus_medium_edits(env: Env) -> None:
     r = env.run("cw", "coder", stdin="x")
     assert r.rc == OK
     args = env.args()
-    for want in ("sonnet", "medium", "Read,Edit,Write,Bash"):
+    for want in ("opus", "medium", "Read,Edit,Write,Bash"):
         assert want in args
+
+
+def test_explicit_sonnet_wins_over_the_strong_default(env: Env) -> None:
+    _ = env.run("cw", "coder", "-M", "sonnet", stdin="x")
+    assert "sonnet" in env.args()
+    assert "opus" not in env.args()
+
+
+def test_a_coder_model_set_by_the_user_is_the_default(env: Env) -> None:
+    _ = env.run("cw", "coder", stdin="x", env={"CW_CODER_MODEL": "my-model"})
+    assert "my-model" in env.args()
+    assert "opus" not in env.args()
 
 
 def test_tier_opus_picks_the_opus_alias(env: Env) -> None:

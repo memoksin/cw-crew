@@ -4,6 +4,9 @@ See [GitHub Releases](https://github.com/memoksin/cw-crew/releases) for v0.26.0 
 
 ## Unreleased
 
+- Coders and reviewers now start on the strongest level without `-M`: `opus` on Claude, `astra` on Codex. Scouts still start on `haiku` / `luna`. Pass `-M sonnet` or `-M haiku` for clearly simple work. This uses more quota per run.
+- A provider without that level runs them at level 2 and keeps its place in your order. `CW_CODER_MODEL` and `CW_REVIEWER_MODEL` keep the role on that model and on level 2; set `CW_CODER_MODEL=sonnet` for the earlier default.
+
 ## 0.30.1 - 2026-12-28
 
 - T3 Code opens a dedicated Crew tab for the first worker when the Claude Code or Codex lead uses the orchestration skill. Each thread gets its own board. Hosts with MCP Apps can also show the board in chat.

@@ -34,7 +34,12 @@ class Prober:
         self.agy_quota: tuple[int | None, int | None] = (None, None)
         self._probed: set[str] = set()
         self._readings = routing.Readings(
-            claude=routing.ClaudeModels(scout=cfg.scout_model, coder=cfg.coder_model, reviewer=cfg.reviewer_model),
+            claude=routing.ClaudeModels(
+                cfg.scout_model,
+                cfg.coder_model or routing.ClaudeModels.coder,
+                cfg.reviewer_model or routing.ClaudeModels.reviewer,
+            ),
+            need_price=bool(cfg.api_budget_cents),
             claude_installed=shutil.which("claude") is not None,
             now=time.time(),
         )
@@ -80,8 +85,6 @@ class Prober:
         }
         if missing := required.difference(p.capabilities):
             return "missing capabilities: " + ", ".join(sorted(missing))
-        if self.cfg.api_budget_cents and (r.resume_model or p.models.get(str(r.level), "")) not in p.prices:
-            return "unknown model price"
         spent = api.spent_until(self.logdir / "dirs" / f".spent-{p.name}", self._readings.now, None)
         return "profile quota cooldown" if spent else ""
 
@@ -134,6 +137,7 @@ class Prober:
         return codex.catalog(self.logdir, plan, cached=self.dry)
 
     def _agy(self, request: routing.Request) -> routing.AgyReading:
+        request = replace(request, level=request.levels[-1], floor=0)  # the level agy would end up at
         installed = agy.installed()
         reading = agy.reading(self.cfg, is_installed=installed, five=None, week=None)
         if routing.agy_precheck(

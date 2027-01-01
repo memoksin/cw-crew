@@ -441,7 +441,6 @@ def project_rules(workdir: str, cfg: config.Config) -> str:
 
 @dataclass(frozen=True)
 class RoleSetup:
-    model: str
     sp: str
     tools: str
     maxt: int
@@ -450,7 +449,6 @@ class RoleSetup:
 
 
 def role_setup(o: Opts, cfg: config.Config) -> RoleSetup:
-    models = routing.ClaudeModels(scout=cfg.scout_model, coder=cfg.coder_model, reviewer=cfg.reviewer_model)
     if o.role == "scout":
         allow = list(RO_ALLOW)
         tools = "Read,Bash"
@@ -458,18 +456,26 @@ def role_setup(o: Opts, cfg: config.Config) -> RoleSetup:
             tools += ",WebFetch,WebSearch"
             allow += ["WebFetch", "WebSearch"]
         args = ("--permission-mode", "dontAsk", "--max-turns", "40", "--allowedTools", *allow)
-        return RoleSetup(routing.role_model(routing.Role.SCOUT, 1, models), prompts.SCOUT, tools, 40, args)
+        return RoleSetup(prompts.SCOUT, tools, 40, args)
     if o.role == "reviewer":
         args = ("--permission-mode", "dontAsk", "--max-turns", "20", "--allowedTools", *RO_ALLOW)
-        return RoleSetup(routing.role_model(routing.Role.REVIEWER, 2, models), prompts.REVIEWER, "Read,Bash", 20, args)
+        return RoleSetup(prompts.REVIEWER, "Read,Bash", 20, args)
     cwkill = str(selfcall.BIN / "cwkill")
     sp = prompts.CODER.replace("{cwkill}", cwkill)
     maxt = cfg.max_turns
     args = ("--permission-mode", "auto", "--max-turns", str(maxt), "--allowedTools", f"Bash({cwkill} *)")
     args += ("--disallowedTools", *HARD)
-    return RoleSetup(
-        routing.role_model(routing.Role.CODER, 2, models), sp, "Read,Edit,Write,Bash", maxt, args, CODER_ASK
-    )
+    return RoleSetup(sp, "Read,Edit,Write,Bash", maxt, args, CODER_ASK)
+
+
+def start_level(o: Opts, cfg: config.Config) -> tuple[int, int]:
+    """(level, floor). Without -M a fresh coder or reviewer starts at level 3; a model set for the role keeps 2."""
+    if o.tier:
+        return LEVEL[o.tier], 0
+    if o.role == "scout":
+        return 1, 0
+    own = cfg.reviewer_model if o.role == "reviewer" else cfg.coder_model
+    return (2, 0) if own or o.resume else (3, 2)
 
 
 @dataclass(frozen=True)
@@ -531,8 +537,8 @@ def codex_quota(lim: contract.CodexLimits | None) -> contract.Quota:
     return contract.Quota(home="codex", bucket=codex.BUCKET, five=five, week=week)
 
 
-def route_priority(o: Opts, cfg: config.Config, rs: RoleSetup, prober: Prober, s: Session) -> Route:
-    level = LEVEL.get(o.tier, 1 if o.role == "scout" else 2)
+def route_priority(o: Opts, cfg: config.Config, prober: Prober, s: Session) -> Route:
+    level, floor = start_level(o, cfg)
 
     def candidate(name: str) -> routing.Candidate:
         return cfg.profiles.get(name) or routing.Provider(name)
@@ -542,6 +548,7 @@ def route_priority(o: Opts, cfg: config.Config, rs: RoleSetup, prober: Prober, s
     request = routing.Request(
         role=routing.Role(o.role),
         level=level,
+        floor=floor,
         priority=tuple(candidate(p) for p in cfg.priority),
         grants=bool(o.granted),
         schema=bool(o.schema),
@@ -568,7 +575,7 @@ def route_priority(o: Opts, cfg: config.Config, rs: RoleSetup, prober: Prober, s
             routing.Provider.CODEX,
             found.model,
             o.tier,
-            str(level),
+            str(found.level),
             slug=found.model.split("/", 1)[1],
             decision=found,
             profile=found.provider,
@@ -576,7 +583,7 @@ def route_priority(o: Opts, cfg: config.Config, rs: RoleSetup, prober: Prober, s
             sp_extra=codex_note(cfg),
             keep_saved=False,
         )
-    base = Route(found.provider, rs.model, o.tier, str(level), decision=found, skipped_line=line)
+    base = Route(found.provider, found.model, o.tier, str(found.level), decision=found, skipped_line=line)
     if found.provider is routing.Provider.CODEX:
         lim = prober.codex_limits
         if not prober.catalog_read:
@@ -588,7 +595,7 @@ def route_priority(o: Opts, cfg: config.Config, rs: RoleSetup, prober: Prober, s
         five, week = prober.agy_quota
         q = contract.Quota(home="agy", bucket=agy.BUCKET, five=five, week=week)
         return replace(base, model=found.model, quota=q, keep_saved=False)
-    return replace(base, model=found.model if o.tier else rs.model)
+    return base
 
 
 def codex_note(cfg: config.Config) -> str:
@@ -1487,7 +1494,7 @@ def build_plan(argv: Sequence[str]) -> tuple[Plan, Prober]:
     session = session_of(o.resume, logdir)
     prober = Prober(cfg, logdir, Path.home(), codex_max=cfg.codex_max if cfg.codex_max is not None else 100,
                     dry=o.dry)  # fmt: skip
-    route = route_priority(o, cfg, rs, prober, session)
+    route = route_priority(o, cfg, prober, session)
     if route.skipped_line and not o.dry:
         err(route.skipped_line)
     sp = rs.sp + (f" {route.sp_extra}" if route.sp_extra else "") + project_rules(workdir, cfg)

@@ -26,7 +26,7 @@ If the panel tools are missing or fail, call `crew_board` once for the inline wi
 | `coder` | read, edit, write, shell; commit/push/reset/clean blocked | implement a spec, run its tests |
 | `reviewer` | Read, read-only Bash; no web, no edits. cw inlines the diff | second pair of eyes on a finished diff, fresh context |
 
-Override Claude models: `CW_SCOUT_MODEL`, `CW_CODER_MODEL`, `CW_REVIEWER_MODEL`. Defaults use CLI aliases (`haiku`, `sonnet`) that resolve to the latest models. The reviewer stays on its own model unless `-M` names a tier.
+Override Claude models: `CW_SCOUT_MODEL`, `CW_CODER_MODEL`, `CW_REVIEWER_MODEL`. Defaults use CLI aliases (`haiku`, `opus`) that resolve to the latest models. The reviewer stays on its own model unless `-M` names a tier.
 
 ## Mode (`CW_MODE` or `mode` in cw.json): strict by default
 
@@ -67,17 +67,17 @@ Never choose or avoid a provider to save a limit; limits are spent in order unti
 
 ## Codex tiers (`CW_CODEX=1`): spend the ChatGPT plan first
 
-Check once per session: `echo ${CW_CODEX:-0}`. On: scouts default to `luna`, coders and reviewers to `sol`. Pass `-M haiku|sonnet|opus` to stay on Claude.
+Check once per session: `echo ${CW_CODEX:-0}`. On: scouts default to `luna`, coders and reviewers to `astra` (`sol` when the plan has no Astra). Pass `-P claude -M haiku|sonnet|opus` to stay on Claude.
 
 | `-M` | Model | Window | Use | Fallback |
 |---|---|---|---|---|
 | `luna` | latest GPT Luna | catalog | scouts, web research, small exact edits | Haiku |
-| `sol` | latest GPT Sol | catalog | coders, reviewers | Sonnet |
-| `astra` | latest GPT Astra | catalog | rare; about 5x Sol. Only for a task Sol failed twice | Opus for coders |
+| `sol` | latest GPT Sol | catalog | clearly simple coding; scouts that need judgement | Sonnet |
+| `astra` | latest GPT Astra | catalog | default for coders and reviewers; about 5x Sol | Opus |
 
 Models, windows and env knobs (`CW_CODEX_MAX`, model pins): README. `cwcodex` prints percent used (5h, week) with no model call.
 
-- A limit, full context or unusable model with no file changes: cw reruns on the next provider. A coder with file changes stops with `usage_limit`, `context_limit` or `model_unavailable`: give that tree to a fresh Sonnet worker.
+- A limit, full context or unusable model with no file changes: cw reruns on the next provider. A coder with file changes stops with `usage_limit`, `context_limit` or `model_unavailable`: give that tree to a fresh Claude worker.
 - Send these to a Claude tier: more than the Codex window (huge logs, whole-repo reads), `-a` (Codex cannot run one command outside its box, and a blocked call cannot be approved), images.
 - `rm -rf` inside the work dir is not blocked: use `-W` on an important repo. No turn limit: only `-t` stops a loop.
 - Reads: one shared deny list for all providers (`CW_DENY`: paths and globs); `CW_CODEX_ONLY_DENY` keeps paths away from Codex only. Tasks and the files workers read go to OpenAI.
@@ -85,27 +85,25 @@ Models, windows and env knobs (`CW_CODEX_MAX`, model pins): README. `cwcodex` pr
 
 ## Claude tiers (`-M`)
 
-Pick the lowest tier likely to get it right on the first try.
+The strong model is the default for coding and review. Pick a lower tier only for clearly simple work.
 
 | Tier | `-M` | Scout | Coder |
 |---|---|---|---|
 | 1 | `haiku` | default: lookups, call sites, file:line answers, web research (`-w`) | — |
-| 2 | `sonnet` | reading that needs judgement, a retry after a weak haiku report | default: features, bugs, refactors, tasks needing `-a` |
-| 3 | `opus` | — | rare: see Opus coder below |
+| 2 | `sonnet` | research and reading that need judgement, a retry after a weak haiku report | clearly simple, well-specified changes with a check |
+| 3 | `opus` | rare: analysis the lead would otherwise do itself | default: features, bugs, refactors, reviews |
 
-- Defaults: scout `haiku` (`luna` with `CW_CODEX=1`), coder `sonnet`. Always pass `-M` for coders.
+- Defaults: scout `haiku` (`luna` with `CW_CODEX=1`), coder and reviewer `opus` (`astra`). A provider without level 3 runs them at level 2 instead of being skipped. `CW_CODER_MODEL` / `CW_REVIEWER_MODEL`, when the user set one, is that role's default and keeps level 2 on every provider. `-M` always wins.
 - Do not hold back tiers 2-3 when the task needs them: a failed cheap run plus a retry costs more than one right run.
-- Failed or weak result, escalation ladder: (1) make sure a runnable `-T` check exists, (2) raise effort one level (`-X` does this once on its own), (3) move one model up at a lower effort, (4) the same failure twice: replan or split the task, do not climb further.
+- Failed or weak result, escalation ladder: (1) make sure a runnable `-T` check exists, (2) raise effort one level (`-X` does this once on its own), (3) below level 3: move one model up, (4) the same failure twice: replan or split the task, do not climb further.
 
-### Opus coder (rare, expensive)
+### When to go below the strong default
 
-Default coder is Sonnet. Use an Opus coder (`-M opus`) only when the task is clearly beyond Sonnet:
+Coders and reviewers start at level 3: a clear miss by a smaller model costs more than one right run. Scouts start at level 1, because a lookup is clearly simple work. Go lower only when the task is simple on its face:
 
-- 3D spatial reasoning that tests cannot fully check: camera, IK/rig poses, collision geometry, procedural 3D layout judged by screenshots.
-- Large cross-cutting rework (many files, subtle interacting state) where a wrong design is costly to redo.
-- A Sonnet coder already failed the same task twice with a good spec.
-
-Everything else stays Sonnet: verifiable features, test-backed fixes, UI/2D work, tooling, audio. When unsure, start Sonnet; escalate to Opus only after a real failure. Tell the user which workers run on Opus and why.
+- `-M sonnet` coder: a small, well-specified change in known files with a runnable `-T` check.
+- `-M haiku` coder or reviewer: a mechanical edit, or a check against an explicit list.
+- When unsure, keep the default. Do not wait for a smaller model to fail first.
 
 ## The loop
 
@@ -185,7 +183,7 @@ cw reviewer <<< "Focus: the migration."                         # uncommitted ch
 - `SUGGEST` → take what is cheap and right, drop the rest. `UNSURE` → check it yourself before acting.
 - Cost: one reviewer per diff, ~3k cold start plus the diff, usually under 5 turns (limit 20). Never resume a reviewer for a new diff: a fresh one is cheaper and keeps its context clean. Default effort `low`; `-e medium` for a risky diff in strict mode, and always for security or data-loss risk.
 - Test changes: any test change in a CI fix gets `cwtestreview -B @{u}` before `git push`. After a block, commit the fixes and repeat the same command once. A focused follow-up checks each blocker and the fix diff. Stop and report remaining blockers. A hook denies the push until it ran clean; never bypass it (`CW_TEST_REVIEW=0` is the user's switch), revert the test change instead. `cw coder -L` runs the same review on locked tests first; see `cw help tests`.
-- Haiku (`CW_REVIEWER_MODEL=haiku`) only for mechanical checks against an explicit list.
+- Haiku (`-M haiku`) only for mechanical checks against an explicit list.
 
 ## Cost model (measured)
 

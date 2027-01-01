@@ -356,7 +356,7 @@ def test_claude_sandbox_denies_reads_and_grants_excluded_commands(env: Env) -> N
 
 def test_a_keeps_the_run_on_claude(env: Env) -> None:
     _ = env.run("cw", "coder", "-a", "Bash(ls)", stdin="x", env=codex_env())
-    assert "sonnet" in env.args()
+    assert "opus" in env.args()
     assert cxargs(env) == ""
 
 

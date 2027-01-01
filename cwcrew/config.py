@@ -122,8 +122,8 @@ class Config:
     test_review: bool = _bool(default=True)  # read from the environment only: see testreview.enabled
 
     scout_model: str = _str("haiku")
-    coder_model: str = _str("sonnet")
-    reviewer_model: str = _str("sonnet")
+    coder_model: str = _str()  # unset: a run without -M starts at the strongest level; set: it stays at level 2
+    reviewer_model: str = _str()
     scout_effort: str = _choice("low", *EFFORT_LEVELS)
     coder_effort: str = _choice("medium", *EFFORT_LEVELS)
     reviewer_effort: str = _choice("low", *EFFORT_LEVELS)

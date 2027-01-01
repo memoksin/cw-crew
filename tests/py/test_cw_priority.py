@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.cmd("cw")
 SECRET = "priority-secret-not-for-logs"  # noqa: S105 - fake key
 SOL = "gpt-6.10-sol"
+ASTRA = "gpt-6.2-astra"
 NO_CREDIT = 400
 
 
@@ -132,7 +133,7 @@ def test_codex_at_99_percent_still_runs_with_codex_off(env: Env) -> None:
     setup(env, "codex:api:claude")
     r = cw(env, "coder", FAKE_USED="99")
     assert r.rc == OK
-    assert SOL in env.read("cxargs")
+    assert ASTRA in env.read("cxargs")
     assert not started(env, "args")
     assert "cw: provider=codex" in err_lines(r)
 
@@ -243,7 +244,7 @@ def test_empty_priority_dash_p_claude_works_without_provider_line(env: Env) -> N
     setup(env, "")
     r = cw(env, "coder", "-P", "claude")
     assert r.rc == OK
-    assert "sonnet" in env.args()
+    assert "opus" in env.args()
     assert not provider_line(r)
 
 
@@ -267,15 +268,21 @@ def test_dash_p_claude_forces_claude_without_changing_level(env: Env) -> None:
 def test_plan_change_refreshes_catalog_and_no_sol_skips_codex(env: Env) -> None:
     setup(env, "codex:claude")
     assert cw(env, "coder").rc == OK
-    assert SOL in env.read("cxargs")
+    assert ASTRA in env.read("cxargs")
     (env.fake / "cxargs").unlink()
     (env.fake / "args").unlink(missing_ok=True)
     env.age(env.logs / "dirs" / ".codex-limits", codex.LIMITS_TTL + 1)
     r = cw(env, "coder", FAKE_PLAN="free", FAKE_CATALOG="luna")
     assert r.rc == OK
     assert not started(env, "cxargs")
-    assert "sonnet" in env.args()
+    assert "opus" in env.args()
     assert "skipped codex: no Codex sol model on this plan" in r.err
+
+
+def test_a_coder_model_set_by_the_user_keeps_level_2_on_codex(env: Env) -> None:
+    setup(env, "codex:claude")
+    assert cw(env, "coder", CW_CODER_MODEL="sonnet").rc == OK
+    assert SOL in env.read("cxargs")
 
 
 def test_same_plan_still_runs_luna_scouts_on_codex(env: Env) -> None:
@@ -290,7 +297,7 @@ def test_codex_model_rejected_at_run_time_reruns_on_next_provider(env: Env) -> N
     setup(env, "codex:claude")
     r = cw(env, "coder", FAKE_CX="nomodel")
     assert r.rc == OK
-    assert "sonnet" in env.args()
+    assert "opus" in env.args()
     assert "codex stopped (model_unavailable), no file changes; trying next provider" in r.err
 
 

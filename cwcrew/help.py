@@ -28,8 +28,8 @@ MEANING: Final[dict[str, str]] = {
     "coder_effort": "default effort of coders (low|medium|high|xhigh|max); -e and a resumed run win",
     "reviewer_effort": "default effort of reviewers (low|medium|high|xhigh|max); -e and a resumed run win",
     "scout_model": "Claude model alias or full ID for scouts",
-    "coder_model": "Claude model alias or full ID for coders",
-    "reviewer_model": "Claude model alias or full ID for reviewers",
+    "coder_model": "Claude model alias or full ID for coders; set, it also keeps them at level 2 (unset: 3)",
+    "reviewer_model": "Claude model alias or full ID for reviewers; set, it also keeps them at level 2 (unset: 3)",
     "codex_luna": "model behind Codex tier luna (unset: newest listed in `codex debug models`)",
     "codex_sol": "model behind Codex tier sol (unset: newest listed)",
     "codex_astra": "model behind Codex tier astra (unset: newest listed)",
@@ -167,8 +167,9 @@ cw runs one worker per call; the role fixes its tools. Task text comes on stdin.
 Usage:   cw scout|coder|reviewer [options] < task.md
 Report:  worker answer on stdout; one `[cw ...]` meta line on stderr with rc,
          sid, turns, log, accept=pass|FAIL(...). Exit codes: cw help exit-codes
-Cost:    each role has tiers 1-3 (haiku sonnet opus | luna sol astra); pick the
-         lowest that can do the task (-M). See: cw help providers
+Cost:    each role has tiers 1-3 (haiku sonnet opus | luna sol astra). Scouts start
+         at 1, coders and reviewers at 3; go lower only for clearly simple
+         work (-M). See: cw help providers
 """
 
 OPTIONS: Final = """\
@@ -216,7 +217,8 @@ present, quota left) and can serve the role/tier. -P overrides for one run.
           only; no reviewer, tier 3, -a, -S. DATA: Google gets tasks and the
           files read; its tool commands keep the network.
 
-Levels: 1 cheap lookup, 2 default work, 3 hard tasks only. When a provider is spent, the next in the order takes the \
+Levels: 1 lookups (scout default), 2 simple coding, 3 coder and reviewer default. Without -M, a provider with no
+level 3 runs coders and reviewers at level 2. When a provider is spent, the next in the order takes the \
 run (same session if possible). A spent api is skipped for 1 h, then one 1-token request checks the \
 credit before a task goes there. Secrets: the API key never reaches logs.
 """

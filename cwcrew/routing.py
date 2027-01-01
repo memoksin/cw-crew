@@ -81,10 +81,19 @@ class Request:
     pinned: Profile | None = None
     web: bool = False
     skip: tuple[Candidate, ...] = ()
+    floor: int = 0  # no -M given: a provider without `level` may run down to this level before it is skipped
+
+    @property
+    def levels(self) -> tuple[int, ...]:
+        """The levels one provider may run this request at, strongest first."""
+        return tuple(range(self.level, (self.floor or self.level) - 1, -1))
 
     def __post_init__(self) -> None:
         if not 1 <= self.level <= _LAST_LEVEL:
             msg = f"level must be 1-3, got {self.level}"
+            raise RoutingError(msg)
+        if not 0 <= self.floor <= self.level:
+            msg = f"floor must be 0-{self.level}, got {self.floor}"
             raise RoutingError(msg)
         if not self.priority and self.forced is None:
             msg = "empty provider list"
@@ -146,6 +155,7 @@ class Readings:
     now: float = 0
     claude_installed: bool = True
     blocked: dict[str, str] = field(default_factory=dict[str, str])
+    need_price: bool = False  # an API budget is set: a profile model without a price cannot run
 
 
 @dataclass(frozen=True)
@@ -165,6 +175,7 @@ class Decision:
     skipped: tuple[Skip, ...]
     request: Request
     readings: Readings
+    level: int = 0  # the level it runs at, one of request.levels
 
     def describe(self) -> str:
         """The `provider=...` line bin/cw prints to stderr."""
@@ -302,11 +313,16 @@ def _api_why(rd: Readings) -> str:
     return ""
 
 
+def _profile_why(p: Profile, r: Request, rd: Readings) -> str:
+    model = r.resume_model or p.models.get(str(r.level), "")
+    return _first(((not model, "no model for level"), (rd.need_price and model not in p.prices, "unknown model price")))
+
+
 def _why(p: Candidate, r: Request, rd: Readings) -> str:  # noqa: PLR0911
     if p.value in rd.blocked:
         return rd.blocked[p.value]
     if isinstance(p, Profile):
-        return "" if r.resume_model or str(r.level) in p.models else "no model for level"
+        return _profile_why(p, r, rd)
     if p in (Provider.CLAUDE, Provider.API) and not rd.claude_installed:
         return "claude not on PATH"
     match p:
@@ -365,9 +381,12 @@ def choose(request: Request, readings: Readings) -> Decision | NoProvider:
         return NoProvider((), note)
     skipped: list[Skip] = []
     for p in candidates(request):
-        why = _why(p, request, readings)
-        if not why:
-            return Decision(p, _model(p, request, readings), tuple(skipped), request, readings)
+        why = ""
+        for level in request.levels:
+            at = replace(request, level=level, floor=0)
+            why = _why(p, at, readings)
+            if not why:
+                return Decision(p, _model(p, at, readings), tuple(skipped), request, readings, level)
         skipped.append(Skip(p, why))
     return NoProvider(tuple(skipped))
 

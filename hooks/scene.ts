@@ -1031,7 +1031,7 @@ export function drawScene(
     const crew: Role[] = cols >= 60 ? ['scout', 'coder', 'reviewer'] : ['scout', 'coder']
     const slot = Math.floor(cols / crew.length)
     for (const [i, role] of crew.entries()) {
-      const model = role === 'scout' ? 'haiku' : 'sonnet'
+      const model = role === 'scout' ? 'haiku' : 'opus'
       const cx = Math.max(0, i * slot + Math.floor((slot - MW) / 2))
       place(lookAt(role, model, 'sleep', now, 0, i * 5), cx, HEADER_H + 1, `${role} asleep`)
       const label = `${role} · ${model}`

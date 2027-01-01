@@ -22,7 +22,7 @@ def test_defaults_equal_bash() -> None:
     assert c == Config()
     assert c.priority == ("claude",)
     assert (c.max_turns, c.auto_continue) == (80, 1)
-    assert (c.scout_model, c.coder_model, c.reviewer_model) == ("haiku", "sonnet", "sonnet")
+    assert (c.scout_model, c.coder_model, c.reviewer_model) == ("haiku", "", "")
     assert (c.timeout, c.codex_max) == (None, None)
     assert (c.agy_min, c.review_max) == (2, 60000)
     assert c.agy_model == "gemini-4-hydrogen"
@@ -40,7 +40,7 @@ def test_env_beats_project_beats_user() -> None:
     assert c.max_turns == ENV_TURNS
     assert c.coder_model == "p"
     assert c.scout_model == "u"
-    assert c.reviewer_model == "sonnet"
+    assert not c.reviewer_model
 
 
 def test_empty_env_counts_as_unset() -> None:
