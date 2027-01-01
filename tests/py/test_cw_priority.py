@@ -281,6 +281,8 @@ def test_plan_change_refreshes_catalog_and_no_sol_skips_codex(env: Env) -> None:
 
 def test_a_coder_model_set_by_the_user_keeps_level_2_on_codex(env: Env) -> None:
     setup(env, "codex:claude")
+    assert cw(env, "coder").rc == OK
+    assert ASTRA in env.read("cxargs")
     assert cw(env, "coder", CW_CODER_MODEL="sonnet").rc == OK
     assert SOL in env.read("cxargs")
 

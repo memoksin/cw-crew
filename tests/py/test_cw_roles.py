@@ -46,12 +46,16 @@ def test_coder_defaults_opus_medium_edits(env: Env) -> None:
 
 
 def test_explicit_sonnet_wins_over_the_strong_default(env: Env) -> None:
+    assert env.run("cw", "coder", stdin="x").rc == OK
+    assert "opus" in env.args()
     _ = env.run("cw", "coder", "-M", "sonnet", stdin="x")
     assert "sonnet" in env.args()
     assert "opus" not in env.args()
 
 
 def test_a_coder_model_set_by_the_user_is_the_default(env: Env) -> None:
+    assert env.run("cw", "coder", stdin="x").rc == OK
+    assert "opus" in env.args()
     _ = env.run("cw", "coder", stdin="x", env={"CW_CODER_MODEL": "my-model"})
     assert "my-model" in env.args()
     assert "opus" not in env.args()

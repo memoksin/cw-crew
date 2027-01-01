@@ -104,6 +104,8 @@ def test_level_3_skips_agy(env: Env) -> None:
 
 
 def test_strong_default_keeps_agy_when_it_is_first(env: Env) -> None:
+    assert run_cw(env, "coder", extra={"CW_PRIORITY": "claude"}).rc == OK
+    assert "opus" in env.args()
     r = run_cw(env, "coder")
     assert r.rc == OK
     assert "agy/gemini-4-hydrogen" in r.err

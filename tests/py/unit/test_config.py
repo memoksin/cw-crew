@@ -40,7 +40,7 @@ def test_env_beats_project_beats_user() -> None:
     assert c.max_turns == ENV_TURNS
     assert c.coder_model == "p"
     assert c.scout_model == "u"
-    assert not c.reviewer_model
+    assert c.reviewer_model == ""
 
 
 def test_empty_env_counts_as_unset() -> None:

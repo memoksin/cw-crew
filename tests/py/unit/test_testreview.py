@@ -259,7 +259,7 @@ def test_followup_needs_explicit_resolution(
     assert testreview.decide(push_event(repo), hook_env(logs)) is not None
 
 
-@pytest.mark.parametrize("change", ["new_file", "new_base", "new_spec", "bad_report", "unrelated_branch"])
+@pytest.mark.parametrize("change", ["unchanged", "new_file", "new_base", "new_spec", "bad_report", "unrelated_branch"])
 def test_changed_scope_requires_full_review(
     repo: Path, logs: Path, reviewer: FakeReviewer, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
@@ -268,6 +268,7 @@ def test_changed_scope_requires_full_review(
     _ = spec.write_text("original", encoding="utf-8")
     args = ["-f", str(spec)]
     commit(repo, "tests/test_a.py", "pass\n")
+    first = git(repo, "rev-parse", "HEAD").strip()
     reviewer.answer = (0, BLOCK if change != "bad_report" else "DONE review: 1 blocker, 0 suggest")
     assert testreview.main(args) == 1
     if change == "new_spec":
@@ -277,6 +278,16 @@ def test_changed_scope_requires_full_review(
     elif change == "unrelated_branch":
         _ = git(repo, "checkout", "-qb", "other", "origin/main")
     commit(repo, "tests/test_b.py" if change == "new_file" else "tests/test_a.py", "assert f() == 2\n")
+    if change == "unchanged":
+        reply = (
+            "DONE review: 0 blocker, 1 suggest\nPRIOR tests/test_a.py:2 - fixed\nSUGGEST [Nit] tests/test_a.py:1 - name"
+        )
+        reviewer.answer = (0, reply)
+        assert testreview.main(args) == 0
+        assert pair(reviewer.calls[-1][0], "-B") == [first]
+        assert "<prior-findings>" in reviewer.calls[-1][1]
+        assert len(markers(logs)) == 1
+        return
     reviewer.answer = (0, CLEAN)
     assert testreview.main(args) == 0
     assert pair(reviewer.calls[-1][0], "-B") == ["HEAD~1" if change == "new_base" else "@{u}"]

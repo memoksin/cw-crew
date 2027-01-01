@@ -463,6 +463,14 @@ def test_strong_default_drops_a_level_before_it_skips_a_provider() -> None:
     assert (got.model, got.level) == ("opus", 3)
 
 
+def test_strong_default_keeps_codex_when_only_sol_is_listed() -> None:
+    catalog = (CodexModelInfo("gpt-6.2-sol", listed=True),)
+    rd = good_readings()
+    rd = replace(rd, codex=replace(rd.codex, catalog=catalog))
+    got = decided(choose(replace(STRONG, priority=(Provider.CODEX, Provider.CLAUDE)), rd))
+    assert (got.provider, got.model, got.level) == (Provider.CODEX, "codex/gpt-6.2-sol", 2)
+
+
 def test_strong_default_is_strong_again_after_a_hop() -> None:
     got = decided(choose(replace(STRONG, priority=(Provider.AGY, Provider.CLAUDE)), good_readings()))
     nxt = next_after(got, Failure.LIMIT)
